@@ -543,6 +543,61 @@ Lo que la retro marca para la hoja y el arranque de MSG (M1–M8) no va aquí: e
 | 63 | **Las prohibiciones a los subagentes se comprueban, no solo se escriben:** <ul><li>el implementador da a sus auditores lo que necesitan ya calculado, como el radio de un cambio;</li><li>el reviewer y los auditores declaran en su respuesta cada comando fuera de lo permitido y cada acceso a la red;</li><li>un comando prohibido es un hallazgo de la parte.</li></ul> | `agents/reviewer.md`, `prompts/implementer.md` | El CLI de GitNexus con `pnpm dlx` [cf §9 P6] |
 | 64 | **Las herramientas de la app no son camino crítico:** si el modo auto rechaza `bind_pr`, la entrega da el enlace de la PR y sigue. Si `archive_session` falla por los argumentos, se repite una vez y luego se dice. Cada comando va solo en su llamada, sin `cd` delante. Es un bug de 0.3 | `skills/event/deliver.md`, `skills/status` | `bind_pr` rechazado y `archive_session` repetido en dos runs, según sus coordinadores |
 
+### 6.9 Lo que añade el run `fase4c`
+
+La fuente es la retro `C:/MSG/.claude/runs/_baton-trazas/retro-fase4c.md`, citada como [4c §n], con las filas `obs:` de `C:/MSG/.claude/runs/fase4c/decisions.md`. Esta retro sí leyó los transcripts de las 9 sesiones y midió el coste. Usa una unidad propia, la UEP: `input + 5·output + 0,1·cache_read + 1,25·cache_creation`. No hay USD, y la UEP no se compara con los USD de §2.2, que ponderan la lectura de caché a 0,05. El run está cerrado: be#32 y MSG#36 mergeadas, y el cierre fue el 2026-11-30T12:52:47Z.
+
+Es el run más largo con 0.3 que salió limpio:
+- 8 partes y 33 h 40 min de la aprobación a las PR, 50 h 23 min hasta el cierre;
+- 19 reviews y 9 Critic, con el modelo y el esfuerzo de la tabla en las 8 sesiones;
+- 0 replanes, 0 reintentos, 0 tarjetas, 0 cadenas rotas y 8 de 8 arranques aceptados a la primera;
+- una compactación del coordinador sin pérdida: siguió solo, sin que nadie dijera «sigue»;
+- cada parte verificada entre 14 y 25 s después de acabar, y la siguiente arrancada entre 17 y 58 s después;
+- 178 M UEP [4c §1, §2, §4, §10].
+
+**Lo que confirma:**
+- **Los 8 arranques fueron en turnos automáticos y sin `cwd`, y ninguno se rechazó.** Apunta a que el `cwd` era la causa de los rechazos de `fase4b` y `mcp-seguridad` (la 48), aunque no está probado [4c §4].
+- **El coordinador pesa poco en un run real:** el 5,3 % de las UEP, frente al 57 % de los implementadores, el 15,8 % de los revisores, el 5 % de los Critic y el 17 % de los subagentes de trabajo. Es lo mismo que midió fase4a (4,5 %), y no el 82 % del README. Lo que más pesó del coordinador fue la pausa de G8 (27 %) y los despertares (43 %): el coste de cada despertar crece con el contexto, y se reescribe la caché entera tras cada espera larga [4c §3].
+- **Para calcularlo hubo que leer 9 transcripts a mano.** Es la 12, la traza por evento. Los subagentes de trabajo (un `fork`, auditorías, arreglos y el informe) fueron el 17 % y no los declara ningún resultado: la traza tiene que contarlos aparte [4c §3, §8 filas 8–10].
+- **El registro de hallazgos sigue incompleto, por cuarta retro.** `findings.jsonl` tiene 18 filas, todas de reviews en NO. Faltan los 3 FAIL del Critic y los 10 🟠 de la auditoría de G7, y `state.logged` cuenta rondas y no hallazgos. Esta vez «Repeated findings» sí propuso una regla (la 53) [4c §8 fila 17].
+- **El turno de `onClose` sobrescribió `result-G8.md`,** con sus gates, reviews, `reviewer_usage` y la desviación (la 49). `state.presses` anota 5 de los 10 mensajes de la persona. `lastSentAt`, los contadores y `branchSha` no se movieron tras la entrega ni tras el cierre. Hubo 80 ediciones de `state.json`, unas 7 por despertar (la 20) [4c §5, §6, §8 filas 16, 18].
+- **Fallos conocidos que siguen sin arreglar:**
+  - `branch.createdBy` editado a mano por octava vez;
+  - el texto del hook `deliver` por sexta vez;
+  - el brief con rangos de línea por sexta vez;
+  - `gates: []` por tercera retro.
+- **Los 28 revisores y Critic corrieron en segundo plano**, aunque se pidieron en primer plano, con el `.output` a 0 bytes. Las partes esperaron con un bucle sobre el transcript del subagente. Es el sexto run (la 41) [4c §4, §8 fila 5].
+- **El modo auto denegó `bind_pr` por segundo run seguido.** baton supo del merge porque la persona lo dijo, 16 h 40 min después (la 64) [4c §8 fila 14].
+
+**Lo nuevo:**
+- **La regla de un comando por llamada no se cumple, y nada la hace cumplir.** Las 8 partes encadenaron con `&&`, entre 16 y 124 comandos cada una, sin una sola denegación del clasificador en G1–G7. También hubo `sed -i` en G2, G3 y G4. Las únicas denegaciones del run fueron `bind_pr` y un `git switch … | tail` de G8 sin veredicto. Una regla que se incumple siempre sin consecuencias enseña a ignorar las demás [4c §8 filas 6–7].
+- **Una notificación tardía despertó dos veces.** Una notificación de un reviewer ya entregado reactivó G7 después de su resultado. Su segundo «finished a turn» llegó junto con el de G8, y el coordinador lo ignoró a mano [4c §4, §8 fila 15].
+- **Las reviews se guardan copiándolas.** Los informes de review de G7 ocupaban de 51 a 62 KB, y G7 los guardó con `Copy-Item` desde el archivo de la herramienta, con el hash comprobado. Reescribirlos con `Write` cuesta decenas de miles de tokens de salida por parte [4c §3, §8 fila 9].
+- **Responder a las preguntas del plan reescribió el plan.** Al lanzar, el coordinador pasó de «PROVISIONAL» a «CONFIRMADA» con 25 `Edit` sobre la hoja. El hash del plan cambió, hubo que repetir el dry run, y ese turno costó 938 k UEP [4c §6, §9 M1].
+- **Una pausa que solo prepara costó 4 mensajes de la persona y el 27 % del coordinador:**
+  - una pregunta con tres pasos que la persona contestó con «Hecho» sin el sudo, y hubo que repreguntar;
+  - el `state` del flujo OAuth caducó mientras se esperaba el sudo, y hubo que repetirlo;
+  - una pausa que solo prepara aún pidió un «sí, arráncala».
+
+  La persona adelantó la pausa porque se iba unos días, y el coordinador lo hizo a mano [4c §5, §9 M2].
+- **El Critic dio FAIL con un único P3 en G3, G4 y G6.** Cada uno costó una ronda de review y otra de Critic. En total, ≈ 12 M UEP (7 %) fueron a rondas tras un NO o un FAIL sin P1 ni P2. La retro dice que el contenido era real (cifras de estado y una regla de seguridad), y no propone quitarlas sin más [4c §3, §9 P10].
+- **Lo que la retro deja para más adelante:**
+  - gates por repo;
+  - recursos exclusivos: la pila Docker de 6 GB admite una sola E2E a la vez, y las 8 partes la usan (`uses: docker-stack`);
+  - CI local: G7 dejó 27 TRX con 0 fallidos;
+  - cierre con QA de clientes reales [4c §9].
+
+Lo que es solo de MSG no va aquí: el límite de Identity, la limpieza de miembros y conexiones de prueba, y los clientes que dejan una propuesta `Ready` tras un «no».
+
+| # | Propuesta | Cambia | Evidencia |
+|---|---|---|---|
+| 65 | **La regla de shell se reescribe para lo que de verdad importa:** se prohíben las escrituras por shell (`>`, `sed -i`, `Set-Content`), que sí rompen la codificación y esquivan Write y Edit. Encadenar lecturas con `&&` se permite. Se mantiene la advertencia de no poner `cd` ni tuberías delante de un comando con efecto, que es lo que el clasificador dejó sin veredicto. Así la regla se puede cumplir, y el coordinador deja de anotarla como `obs` | `prompts/implementer.md` (regla 5), `skills/run` y `skills/event` (la misma regla del coordinador) | `&&` en 8 de 8 partes y 0 denegaciones; `cd && gh` y `git switch … \| tail` sin veredicto [4c §8 fila 6; cf §8 fila 22] |
+| 66 | **Las notificaciones de una parte terminada no despiertan:** después del resultado final, el implementador ignora las `task-notification` de subagentes ya entregados y no abre turno. El coordinador ignora un aviso de una parte en `done`, con una fila `obs` y sin releer nada (la 21). Es un bug de 0.3 | `prompts/implementer.md`, `skills/event` | El segundo «finished a turn» de G7 [4c §8 fila 15] |
+| 67 | **La review se guarda copiando el archivo, no reescribiéndolo:** el implementador guarda cada review con una copia del archivo de salida de la herramienta (`Copy-Item` o `cp`, comprobando el hash), y no la vuelve a escribir. El reviewer sigue de solo lectura | `prompts/implementer.md` («The review loop») | Reviews de 51–62 KB en G7 [4c §9 P8] |
+| 68 | **Las respuestas a las preguntas del plan van a `settled.md`, no al plan:** la propuesta lista las preguntas abiertas del plan. La persona las contesta con el sí, y cada respuesta va a `settled.md` con la pregunta y sus palabras. El plan no cambia, así que su hash tampoco. `/baton:plan` escribe esas preguntas en una sección propia, con un valor por defecto cuando lo hay | `skills/run` (propuesta y lanzamiento), `skills/plan`, `templates/` | 25 `Edit` sobre la hoja, el hash cambiado y un segundo dry run [4c §9 M1] |
+| 69 | **Pausas que solo preparan:** el plan puede marcar una pausa como `prep`, cuando la persona hace unos pasos y la parte arranca sola cuando acaba. Los pasos van en lista, con una pregunta por paso, y los que caducan (un flujo OAuth) van después de los que esperan a la persona (un sudo). La persona puede adelantar la pausa mientras corren otras partes, y no hace falta delegar `plan-pause` | `skills/plan`, `skills/event` (pausas), `prompts/supervisor.md` (`plan-pause`), con la 10 | La pausa de G8: 4 mensajes, el OAuth repetido y un «sí, arráncala» [4c §9 M2] |
+| 70 | **A decidir: ¿el Critic da FAIL con solo P3?** Una opción es que el FAIL del Critic exija un P1 o un P2, y que un P3 vaya como nota a la siguiente ronda o al informe. El riesgo es dejar pasar un P3 de criterio que sí era un defecto. Es una política, y la decide la persona al planificar 0.4 | `agents/reviewer.md`, `prompts/implementer.md`, con la 29 y la 43 | 3 FAIL de un solo P3; ≈ 12 M UEP en rondas sin P1 ni P2 [4c §9 P10] |
+
 **Orden recomendado para el plan de 0.4:**
 0. Una primera parte con los bugs de 0.3, que las dos retros piden como 0.3.1:
    - el `cwd` (13, ya visto en fase4a);
@@ -557,10 +612,11 @@ Lo que la retro marca para la hoja y el arranque de MSG (M1–M8) no va aquí: e
    - `branchCreatedBy` por plan, no en el perfil, y `branchSha` rellenado en cada `done`;
    - el informe y el registro de hallazgos completos (53) y los dos contadores por parte (54);
    - las herramientas de la app fuera del camino crítico (64);
+   - la regla de shell que se puede cumplir (65), las notificaciones de una parte terminada (66) y la review copiada (67);
    - un id de run de más de 18 caracteres.
 
    Son cambios pequeños, y hacen fiable la medida de todo lo demás.
-1. Las propuestas 1–4 (calidad de lo que se entrega), con la 19 dentro de la 2, la 44, la 46, la 50 y la 63 con la 1, la 45 con la 2, la 57 con la 2 y la 19, y la 61 y la 62 con la 4. Las 51, 52, 55, 56, 58, 59 y 60 van con las 5–8. Atacan la causa del correctivo, que es el 77 % del coste.
+1. Las propuestas 1–4 (calidad de lo que se entrega), con la 19 dentro de la 2, la 44, la 46, la 50 y la 63 con la 1, la 45 con la 2, la 57 con la 2 y la 19, y la 61 y la 62 con la 4. Las 51, 52, 55, 56, 58, 59, 60, 68 y 69 van con las 5–8. La 70 es una política: se decide con la persona antes de escribir el plan. Atacan la causa del correctivo, que es el 77 % del coste.
 2. Las 5–8 (que baton lleve el correctivo y la mecánica).
 3. Las 9–13. La 15 va con la 9, porque las dos tocan `models.md` y el modelo de las partes difíciles.
 4. Las 14, 16 y 17: cambios pequeños de prompts, plantilla y precios. La 14 es la que más ahorra, porque su fila es la más cara del run.
