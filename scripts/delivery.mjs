@@ -12,10 +12,13 @@
 // the profile's `sizeAlert.kinds` (the defaults below otherwise; a file goes to the first kind
 // whose globs match it, in the order detectors, tests, docs, and to `code` when none does). It
 // compares each repo with the last earlier delivery of that repo in the `delivery.size` lists
-// of the states given (`--state`, the run's and an earlier iteration's), else with the plan's
+// of the states given (`--state`, the run's and an earlier iteration's; only entries with an
+// `outcome`, written when that delivery published or was settled, so a delivery stopped before
+// it never compares with itself on its retry), else with the plan's
 // `scope.<repo>` in the first state: an **alert** when the files grew past `sizeAlert` (more than
 // `ratio` times the files of before, or more than `files` files more; ×1.5 or +200 by default).
-// It prints the entry to push to `delivery.size` (`entry`, with `"at": "$now"`). Exit 1: an alert.
+// It prints the entry to push to `delivery.size` (`entry`, with `"at": "$now"` and `outcome: null`,
+// which the coordinator sets to `published`, `branch` or `none` when it pushes it). Exit 1: an alert.
 // `emails` reads the lines the delivery adds: in the net diff (`<base>...<head>`), each e-mail
 // address whose domain is not a test domain (the profile's `testDomains`, `--domains`, or the
 // defaults of RFC 2606 and 6761) is a **hit**, and the delivery stops (exit 1). An address that a
@@ -120,12 +123,16 @@ export function sizeOf(files, kinds) {
   return { ...total, kinds: byKind };
 }
 
-/** The last earlier delivery of each repo in the states' `delivery.size` lists, by time. */
+/**
+ * The last earlier delivery of each repo in the states' `delivery.size` lists, by time. An entry
+ * counts only with an `outcome` (the delivery published or was settled): one pushed before its
+ * delivery stopped is not "the delivery before" (review r1 of part 8, F-01).
+ */
 export function previousOf(states) {
   const entries = [];
   for (const s of states) {
     const list = s && s.delivery && Array.isArray(s.delivery.size) ? s.delivery.size : [];
-    for (const e of list) if (e && typeof e === 'object' && e.repos) entries.push(e);
+    for (const e of list) if (e && typeof e === 'object' && e.repos && typeof e.outcome === 'string' && e.outcome) entries.push(e);
   }
   entries.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
   const last = {};
@@ -183,7 +190,7 @@ export function size(repos, { head = 'HEAD', states = [], profile = null, kind =
     }
   }
   out.rule = alertRule ? { ratio: alertRule.ratio, files: alertRule.files } : null;
-  out.entry = { at: '$now', kind, repos: out.repos };
+  out.entry = { at: '$now', kind, outcome: null, repos: out.repos };
   return out;
 }
 

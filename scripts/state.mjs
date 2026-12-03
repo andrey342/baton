@@ -17,7 +17,7 @@ export const RUN_STATUSES = ['proposed', 'running', 'waiting', 'paused', 'closin
 export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
 export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource'];
 export const CLOSING_PHASES = ['review', 'deliver', 'close'];
-export const EVENTS =['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'update'];
+export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'update'];
 const LAUNCHED = ['running', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FUTURE_ALLOWED = new Set(['resumeAt']);
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
@@ -257,6 +257,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       const at = `delivery.size[${n}]`;
       if (!isObj(e) || typeof e.at !== 'string' || !isObj(e.repos)) { errors.push(`${at}: needs { at, kind, repos }`); return; }
       if (e.kind !== undefined && !['final', 'partial'].includes(e.kind)) errors.push(`${at}.kind: "${e.kind}" is not final or partial`);
+      if (e.outcome !== undefined && e.outcome !== null && !['published', 'branch', 'none'].includes(e.outcome)) errors.push(`${at}.outcome: "${e.outcome}" is not published, branch or none`);
       for (const [repo, c] of Object.entries(e.repos)) {
         if (!isObj(c) || !isCount(c.files) || !isCount(c.added) || !isCount(c.deleted)) errors.push(`${at}.repos.${repo}: needs the counts files, added and deleted`);
       }

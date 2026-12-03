@@ -11,8 +11,9 @@
 // into batches of at most `--size` files (25 by default), in path order, so a folder stays
 // together where it fits. It checks that the batches add up to the diff before it prints or
 // writes them (`--out`, UTF-8), and fails otherwise. With `--only <list>` (a text file, one
-// path per line, `<repo>:<path>` when there are several repos) it deals only those files of
-// the diff, as the second round of the final review does (D-78); a listed file the diff does
+// path per line, `<repo>:<path>` when the split has several repos; the final review writes one
+// bare list per repo) it deals only those files of the diff, as the second round of the final
+// review does (D-78); a listed file the diff does
 // not have fails the split. The file keeps the list, and `check` holds the batches to it.
 // `check` reads a batches file that `split` wrote and compares it with the diff of each repo
 // from the base the file names to HEAD now: it fails when a batch lost a file, holds a file

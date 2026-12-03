@@ -284,6 +284,9 @@ test('parseOnly reads one path per line, with the repo when there are several', 
   assert.deepEqual(parseOnly('src/a.mjs\n\n# note\nb.md\r\n', ['root']), ['root:b.md', 'root:src/a.mjs']);
   assert.deepEqual(parseOnly('backend:src/a.cs\nroot:docs/x.md\n', ['root', 'backend']), ['backend:src/a.cs', 'root:docs/x.md']);
   assert.throws(() => parseOnly('src/a.cs\n', ['root', 'backend']));
+  // The final review's call: one repo per split, with its own bare list (review r1 of part 8, F-02).
+  assert.deepEqual(parseOnly('docs/x.md\nroot:src/y.mjs\n', ['root']), ['root:docs/x.md', 'root:src/y.mjs']);
+  assert.deepEqual(parseOnly('src/a.cs\n', ['backend']), ['backend:src/a.cs']);
 });
 
 test('split --only deals only the listed files, check holds the batches to that list, and inventory --batch takes a batch as the scope', () => {

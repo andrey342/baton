@@ -72,11 +72,14 @@ test('growth: more than ×1.5 or more than +200 files is an alert', () => {
   assert.equal(sizeAlertOf({ sizeAlert: { ratio: 3 } }).files, 200);
 });
 
-test('previousOf takes the latest delivery of each repo across states', () => {
-  const a = { delivery: { size: [{ at: '2026-11-01T10:00:00Z', repos: { root: { files: 5 }, backend: { files: 9 } } }] } };
-  const b = { delivery: { size: [{ at: '2026-11-03T10:00:00Z', repos: { root: { files: 7 } } }] } };
+test('previousOf takes the latest delivery of each repo across states, only with an outcome', () => {
+  const a = { delivery: { size: [{ at: '2026-11-01T10:00:00Z', outcome: 'published', repos: { root: { files: 5 }, backend: { files: 9 } } }] } };
+  const b = { delivery: { size: [{ at: '2026-11-03T10:00:00Z', outcome: 'branch', repos: { root: { files: 7 } } }] } };
   assert.deepEqual(previousOf([b, a]), { root: { at: '2026-11-03T10:00:00Z', files: 7 }, backend: { at: '2026-11-01T10:00:00Z', files: 9 } });
   assert.deepEqual(previousOf([{}, null]), {});
+  // An entry pushed before its delivery stopped (no outcome) is not the delivery before.
+  b.delivery.size.push({ at: '2026-11-04T10:00:00Z', outcome: null, repos: { root: { files: 30 } } }, { at: '2026-11-05T10:00:00Z', repos: { root: { files: 31 } } });
+  assert.deepEqual(previousOf([b, a]).root, { at: '2026-11-03T10:00:00Z', files: 7 });
 });
 
 test('test domains and addresses', () => {
@@ -84,10 +87,12 @@ test('test domains and addresses', () => {
   assert.equal(isTestDomain('mail.example.com'), true);
   assert.equal(isTestDomain('qa.test'), true);
   assert.equal(isTestDomain('notexample.com'), false);
-  assert.equal(isTestDomain('acme.io'), false);
-  assert.deepEqual(addressesIn('mail jane.doe@acme-corp.io and dev@example.com', undefined), ['jane.doe@acme-corp.io']);
+  assert.equal(isTestDomain('acme.invalid', ['example.com']), false);
+  assert.equal(isTestDomain('acme.invalid'), true);
+  // Addresses on reserved names only (RFC 2606), with a test-domain list that leaves `.invalid` out.
+  assert.deepEqual(addressesIn('mail jane.doe@acme.invalid and dev@example.com', ['example.com']), ['jane.doe@acme.invalid']);
   assert.deepEqual(addressesIn('![logo](img/logo@2x.png)'), []);
-  assert.deepEqual(addressesIn('ana@acme.io', ['acme.io']), []);
+  assert.deepEqual(addressesIn('ana@acme.invalid', ['example.com', 'acme.invalid']), []);
 });
 
 test('addedLines gives each added line its file, line and commit', () => {
@@ -110,7 +115,8 @@ test('delivery.mjs size: a redelivery with four times the files alerts, and the 
   assert.deepEqual(Object.fromEntries(Object.entries(first.out.repos.root.kinds).map(([k, v]) => [k, v.files])), { code: 1, tests: 1, detectors: 1, docs: 1 });
   assert.equal(first.out.against.root, null);
   assert.equal(first.out.entry.at, '$now');
-  fs.writeFileSync(state, JSON.stringify({ delivery: { size: [{ at: '2026-11-01T10:00:00Z', kind: 'partial', repos: { root: first.out.repos.root } }] } }));
+  assert.equal(first.out.entry.outcome, null);
+  fs.writeFileSync(state, JSON.stringify({ delivery: { size: [{ at: '2026-11-01T10:00:00Z', kind: 'partial', outcome: 'published', repos: { root: first.out.repos.root } }] } }));
   const more = {};
   for (let i = 0; i < 12; i += 1) more[`src/m${i}.js`] = `m${i}\n`;
   commit(more);
@@ -121,6 +127,14 @@ test('delivery.mjs size: a redelivery with four times the files alerts, and the 
   assert.equal(again.out.against.root.against, 'previous');
   assert.equal(again.out.against.root.ratio, 4);
   assert.ok(again.out.reasons[0].startsWith('root: 16 files'), again.out.reasons[0]);
+  // A final delivery stopped before publishing (an e-mail hit) left an entry without an outcome:
+  // its retry still compares with the published partial and alerts (review r1 of part 8, F-01).
+  const withStopped = JSON.parse(fs.readFileSync(state, 'utf8'));
+  withStopped.delivery.size.push({ ...again.out.entry, at: '2026-11-02T10:00:00Z' });
+  fs.writeFileSync(state, JSON.stringify(withStopped));
+  const retry = run('size', '--repo', `root=${dir}@${base}`, '--state', state);
+  assert.equal(retry.code, 1, JSON.stringify(retry.out));
+  assert.equal(retry.out.against.root.files, 4);
   // The plan's scope stands in for a first delivery.
   fs.writeFileSync(state, JSON.stringify({ scope: { root: 20 } }));
   assert.equal(run('size', '--repo', `root=${dir}@${base}`, '--state', state).code, 0);
@@ -136,23 +150,26 @@ test('delivery.mjs size: a redelivery with four times the files alerts, and the 
 test('delivery.mjs emails: an address in the diff stops, one only in the history asks for a squash', () => {
   const { dir, base, commit } = labRepo();
   commit({ 'src/a.js': 'const admin = "dev@example.com";\n' });
-  const clean = run('emails', '--repo', `root=${dir}@${base}`);
+  // `--domains example.com` leaves `.invalid` out of the test domains, so a reserved name stands in for a real one.
+  const domains = ['--domains', 'example.com'];
+  const clean = run('emails', '--repo', `root=${dir}@${base}`, ...domains);
   assert.equal(clean.code, 0, clean.err);
   assert.deepEqual(clean.out.hits, []);
   assert.equal(clean.out.squash, false);
-  const leak = commit({ 'src/b.js': '// ask jane.doe@acme-corp.io\nexport const b = 1;\n' }, 'leak');
-  const stopped = run('emails', '--repo', `root=${dir}@${base}`);
+  const leak = commit({ 'src/b.js': '// ask jane.doe@acme.invalid\nexport const b = 1;\n' }, 'leak');
+  const stopped = run('emails', '--repo', `root=${dir}@${base}`, ...domains);
   assert.equal(stopped.code, 1);
-  assert.deepEqual(stopped.out.hits, [{ repo: 'root', file: 'src/b.js', line: 1, address: 'jane.doe@acme-corp.io' }]);
-  // The profile's test domains take it as test data.
+  assert.deepEqual(stopped.out.hits, [{ repo: 'root', file: 'src/b.js', line: 1, address: 'jane.doe@acme.invalid' }]);
+  // The default test domains, and a profile that lists it, take it as test data.
+  assert.equal(run('emails', '--repo', `root=${dir}@${base}`).code, 0);
   const profile = path.join(tmpDir(), 'baton.json');
-  fs.writeFileSync(profile, JSON.stringify({ testDomains: ['example.com', 'acme-corp.io'] }));
+  fs.writeFileSync(profile, JSON.stringify({ testDomains: ['example.com', 'acme.invalid'] }));
   assert.equal(run('emails', '--repo', `root=${dir}@${base}`, '--profile', profile).code, 0);
   // A later commit removes it: the diff is clean, the history is not.
   commit({ 'src/b.js': 'export const b = 1;\n' }, 'fix');
-  const fixed = run('emails', '--repo', `root=${dir}@${base}`);
+  const fixed = run('emails', '--repo', `root=${dir}@${base}`, ...domains);
   assert.equal(fixed.code, 0);
   assert.deepEqual(fixed.out.hits, []);
   assert.equal(fixed.out.squash, true);
-  assert.deepEqual(fixed.out.history, [{ repo: 'root', commit: leak, file: 'src/b.js', address: 'jane.doe@acme-corp.io' }]);
+  assert.deepEqual(fixed.out.history, [{ repo: 'root', commit: leak, file: 'src/b.js', address: 'jane.doe@acme.invalid' }]);
 });

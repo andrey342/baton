@@ -171,13 +171,14 @@ test('the final review is a closing phase, and the delivery keeps one size entry
   c.closing.phase = 'review';
   assert.deepEqual(validateState(c), []);
   // A size entry pushed with "$now", as /baton:event does.
-  const s = applyEvent(runningState(), { event: 'update', push: { 'delivery.size': { at: '$now', kind: 'final', repos: { root: { files: 16, added: 40, deleted: 2, kinds: {} } } } } }, { now: NOW });
+  const s = applyEvent(runningState(), { event: 'update', push: { 'delivery.size': { at: '$now', kind: 'final', outcome: 'published', repos: { root: { files: 16, added: 40, deleted: 2, kinds: {} } } } } }, { now: NOW });
   assert.equal(s.delivery.size[0].at, NOW);
   assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
   const bad = readTemplate();
-  bad.delivery.size = [{ at: NOW, kind: 'twice', repos: { root: { files: -1 } } }];
+  bad.delivery.size = [{ at: NOW, kind: 'twice', outcome: 'stopped', repos: { root: { files: -1 } } }];
   const errors = validateState(bad);
   assert.ok(errors.some((e) => e.startsWith('delivery.size[0].kind')));
+  assert.ok(errors.some((e) => e.startsWith('delivery.size[0].outcome')));
   assert.ok(errors.some((e) => e.startsWith('delivery.size[0].repos.root')));
   const scope = readTemplate();
   scope.scope = { root: 'many' };
