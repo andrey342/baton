@@ -14,6 +14,7 @@ En la 0.3 el diseño B pasa a ser el de por defecto (`sessions: "per-part"`), y 
 - **La autoridad** (D-67): filas con id, `authority.allow`, `alwaysAsk` y `neverDelegate`, la delegación durante el run (y con el sí de la propuesta), `humanBeforePublish: "ask-once"` y los choques con las decisiones de runs anteriores.
 - **El plan tolerante** (D-68): `partHeading`, `decided`, la aceptación en línea, las pausas dentro de una parte y `/baton:plan --adapt`, que escribe un mapa con el hash del plan sin tocarlo.
 - **Pausa y continuación** (D-69): «para» pausa y «stop» termina, el aviso a los 8 mensajes o despertares y la parada a los 9, retomar desde otro chat, y archivar las sesiones solo con el sí del usuario.
+- **Eventos sin ruido y el vigilante** (D-75, 0.3.1): el fin de turno de una parte ya `done` y un `status: reviewing` se contestan sin lecturas; cada evento reconcilia con `list_sessions`; una parte `working` parada sin resultado recibe un solo «continue» y después se escala. No hay despertar de respaldo, porque la sonda S5 no se midió.
 
 ### El estado de una pausa
 

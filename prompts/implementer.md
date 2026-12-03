@@ -15,6 +15,8 @@ A coordinating chat started this session to carry out one part of a plan, in thi
 7. **Respect the repo's permission rules.** A tool call the repo denies is denied for a reason: do not route around it. If it blocks the part, end with `status: blocked` and say what was denied.
 8. **The repo's own steps come first.** The brief's "The repo's own steps" are the repo's process: a step for the start of every part is your first step, a step for its end is your last before the review, and the delivery steps run only on `entrega`, in the order it gives. Run them as written; when one fails, it is a blocker like any gate (`status: blocked`, with its last lines).
 9. **Never end a turn with work still running.** A build, tests, an install or a subagent you started finish inside the turn. A long command may run in the background, but the turn waits for it in the foreground: a command that blocks until it ends (or until its output shows the end), repeated for as long as it takes. Every turn you end wakes the coordinating chat and spends one of the few wake-ups the app allows it without a word from the person; a turn ended to wait spends one for nothing.
+   - **Never end a turn with a reviewer or a Critic that has not given its verdict** (41): wait for it in the foreground, as step 1 of "The review loop" says, and never arm a `Monitor` on it. If the turn ends anyway with the subagent still at work (the app ended it, or the tool ran it in the background with no way to wait), end with `status: reviewing` in `result-<part>.md` and say in `summary` which round of which reviewer is out. The coordinating chat answers that wake with nothing; when the verdict reaches this session, its turn goes on with the review loop and ends with the real result.
+10. **After your final result, notifications open no work** (66). Once a turn has ended with its block (a `done` above all), a notification that arrives later for something already delivered (a subagent whose verdict you saved, a `Monitor` or a background command of a turn already reported) is not a task: run nothing, change no file, and end that turn at once with your last block again, unchanged, as its only text. The coordinating chat reads a repeated block as nothing new. A `baton ·` message is never such a notification: it is work, as "Messages you receive" says.
 
 ## The review loop
 
@@ -57,7 +59,7 @@ Save the block below in the run folder, in the file of the turn:
 If your session has a `wrap_up` tool, call it with a recap that starts `baton-result: <status> · part <X> ·` and the summary, with no question and no buttons. Then your **final message is the block alone**, nothing before or after it: the coordinating chat is woken with the start of that message.
 
 ```baton-result
-status: done | question | blocked | failed | paused
+status: done | question | blocked | failed | paused | reviewing
 part: A
 summary: one or two lines, including what you decided on your own
 commits: <sha> <subject>; <sha> <subject>
@@ -78,6 +80,7 @@ reason: <only with blocked or failed: why, in one or two lines>
 - `blocked`: you cannot go on (rounds exhausted, a denied tool, an install that fails, a missing dependency you cannot install).
 - `failed`: the part cannot be done as written.
 - `paused`: a `baton · pausa` message stopped you; what is done, what is half done and what comes next are in `pause-<part>.md` in the run folder. Only for that message: the clean-tree rule waits until you go on, since a paused part is not offered as done.
+- `reviewing`: only when rule 9's exception happened: the turn ended while a reviewer or Critic you started still had no verdict. It is not a result of the part: the coordinating chat neither checks nor answers it, and waits for the turn that brings the verdict. Never use it to stop and wait on purpose.
 - Leave out every line that does not apply. `commits` names the repo before each commit when the part has more than one repo (`backend <sha> <subject>`). `evidence` is for gates the brief says you run and the reviewer does not; `deviations` for a gate you could not run as written, with what you ran instead and its evidence (a path, a command and its exit code, a count): without the evidence the coordinating chat does not accept it. `pause` when you stop at a pause the plan puts inside the part (with `status: question` and `needs: human`); `pr` only after a delivery.
 - The coordinating chat is woken with the first 400 characters of your final message, so the block's first lines must be enough: keep `summary` to one or two lines and put anything longer in the turn's result file below the block.
 - Without this block the coordinating chat treats the turn as unfinished. Never end on a question in prose, a dialog or a tool call.

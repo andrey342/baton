@@ -23,9 +23,10 @@ For each open run, and the last finished one, a few lines:
 - the parts: `✓ A <title> (review r2 OK)`, `● B <title> (at work)`, `○ C <title> (pause before)`;
 - what waits for the person, in full, when `waiting` is set, and how to answer (reply in this chat, or the button offered);
 - the implementer session as a link, `[baton · <title>](#local_<id>)`, and whether it still exists (`mcp__ccd_session_mgmt__get_session`, when you have it): v1, `worker`; v2, the `session` of each part that has one, with the part's implementer model and effort;
-- `messagesSinceUser`, decisions so far (each part's `supervisorDecisions` and `rows`; a state of 0.3.0, its `decisions`), and the delivery (mode, pull request URL, worktree removed or kept) when done.
+- `messagesSinceUser`, decisions so far (each part's `supervisorDecisions` and `rows`; a state of 0.3.0, its `decisions`), and the delivery (mode, pull request URL, worktree removed or kept) when done;
+- **the watchdog** (35), for each part `working` with a `session.id`: its `get_session` above, and `find "<workerRunDir>" -maxdepth 1 -name "result-<X>.md" -newermt "<lastSentAt>"` in the same message. A session that is not running (`isRunning: false`), that took the last message and stopped or never opened a turn for one sent more than 10 minutes ago, with no result file written after `lastSentAt`, is said as «stopped without a result». A `state: needs_input` session is said as waiting for an approval in its own window, with its link.
 
-A report changes nothing: do not send messages, start sessions or deliver from it. End with what the person can say next ("sigue" to pick it up, "para" to pause it, "stop" to end it).
+A report changes nothing: it sends no message, starts no session and delivers nothing. The one exception is a part stopped without a result, which gets what "The watchdog" in `${CLAUDE_PLUGIN_ROOT}/skills/event/SKILL.md` says (load it unless its text is already in this conversation): the first time, the one «continue» message, with `stalled` set; when the part already has `stalled` and is still stopped, no second message, but its escalation and buttons. That is the person's turn, so their word resets the counts first (STATE `update` with `person`). End with what the person can say next ("sigue" to pick it up, "para" to pause it, "stop" to end it).
 
 ## pause
 
