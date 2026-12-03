@@ -488,7 +488,7 @@ Todas siguen siendo reglas de la hoja. Lo que piden es pasarlas a baton.
 | 53 | **«Repeated findings» bien calculado:** el informe cuenta las categorías de `findings.jsonl` por plan, sobre todos los planes, con un script, y propone una regla para cada categoría que sale en 2 planes o más, como ya pide `deliver.md`. El registro incluye los hallazgos de las Critic y la hora de cada ronda (completa la 8). Es un bug de 0.3 | `skills/event` («Logging findings»), `skills/event/deliver.md` («The report»), `scripts/` | «None yet» con `docs` en 6 planes; F-01 fuera del registro [cg §9 P2] |
 | 54 | **Dos contadores por parte:** `supervisorDecisions` para el límite de seis, y `rows` para todo lo demás (observaciones, escalaciones y respuestas). Es un bug de 0.3 | `templates/state.json`, `prompts/supervisor.md` («Safeguards») | C5 con 16 filas y ninguna decisión del supervisor tomada solo [cg §9 P3] |
 | 55 | **Al lanzar, ofrecer la delegación de `machine-environment`:** la propuesta pregunta «mientras no estés, ¿delego las preguntas de entorno con la opción recomendada?». Solo esa fila; nunca `scope` | `skills/run` (propuesta), `prompts/supervisor.md` («Delegation») | 6 h 25 min de noche; F-01 como contraejemplo [cg §9 P5] |
-| 56 | **Archivar las sesiones verificadas:** una clave de perfil `archiveVerifiedSessions`, para que la persona lo decida una vez por repo y no en cada run. Hay que medir antes si archivar libera memoria | `templates/baton.json`, `skills/event`, con la 52 | C1–C4 vivas con el host al 85 % [cg §9 P7] |
+| 56 | **Archivar las sesiones verificadas:** una clave de perfil `archiveVerifiedSessions`, para que la persona lo decida una vez por repo y no en cada run. Hay que medir antes si archivar libera memoria; en `post4c-idem` bajó el host del 87 % al 73 % (§6.10) | `templates/baton.json`, `skills/event`, con la 52 | C1–C4 vivas con el host al 85 % [cg §9 P7] |
 | 57 | **El Critic antes de lo caro:** en una parte de cierre, el orden es congelar el código, hacer la review y el Critic, y solo después las repeticiones que certifican. Un cambio posterior vuelve a pasar por review y Critic solo en lo cambiado. Va en la plantilla de cierre de `/baton:plan` y en el bucle del implementador | `skills/plan`, `prompts/implementer.md` («The review loop»), con la 19 | 2 h 44 min de E2E que dejaron de valer por F-01 [cg M1, §10.2] |
 | 58 | **Las lecciones entre partes se escriben como clase:** cuando el coordinador pasa una lección a `settled.md`, escribe la regla general («todo script con parámetro array», «todo proceso que construye en `bin`/`obj`, también los auditores») y no solo el ejemplo | `skills/event` (las lecciones en `settled.md`) | Dos lecciones escritas como ejemplo que no protegieron la parte siguiente [cg §10.4, M5] |
 
@@ -598,14 +598,60 @@ Lo que es solo de MSG no va aquí: el límite de Identity, la limpieza de miembr
 | 69 | **Pausas que solo preparan:** el plan puede marcar una pausa como `prep`, cuando la persona hace unos pasos y la parte arranca sola cuando acaba. Los pasos van en lista, con una pregunta por paso, y los que caducan (un flujo OAuth) van después de los que esperan a la persona (un sudo). La persona puede adelantar la pausa mientras corren otras partes, y no hace falta delegar `plan-pause` | `skills/plan`, `skills/event` (pausas), `prompts/supervisor.md` (`plan-pause`), con la 10 | La pausa de G8: 4 mensajes, el OAuth repetido y un «sí, arráncala» [4c §9 M2] |
 | 70 | **A decidir: ¿el Critic da FAIL con solo P3?** Una opción es que el FAIL del Critic exija un P1 o un P2, y que un P3 vaya como nota a la siguiente ronda o al informe. El riesgo es dejar pasar un P3 de criterio que sí era un defecto. Es una política, y la decide la persona al planificar 0.4 | `agents/reviewer.md`, `prompts/implementer.md`, con la 29 y la 43 | 3 FAIL de un solo P3; ≈ 12 M UEP en rondas sin P1 ni P2 [4c §9 P10] |
 
+### 6.10 Lo que añade el run `post4c-idem`
+
+La fuente es la retro `C:/MSG/.claude/runs/_baton-trazas/retro-post4c-idem.md`, citada como [idem §n], con las filas `obs:` de `C:/MSG/.claude/runs/post4c-idem/decisions.md`. Mide el coste en UEP, como la de `fase4c`, y es comparable solo con ella. Se escribió con el run en `closing`. Según su coordinador, el cierre terminó el 2026-12-03 con `onClose` en exit 0 y la sesión de I3 archivada. be#33 y MSG#37 están mergeadas.
+
+Fue un run corto que se partió por el entorno, no por baton:
+- 3 partes, 9 reviews y 2 Critic (4 NO, 0 FAIL);
+- 1 reintento del supervisor en I3, por rondas agotadas, y 0 replanes;
+- 0 arranques rechazados y 0 tarjetas;
+- 51 h 04 min de la aprobación a las PR, 33 h 26 min de ellas con I3 parada;
+- 91,4 M UEP: coordinadores 11,2 %, implementadores 58,3 %, revisores 15,6 %, Critic 5 % y subagentes de trabajo 10 % [idem §1, §2, §3].
+
+**Por qué se paró.** La VM de Docker se colgó a mitad de Generators.E2E (HCS 0x800705aa) con 21 sesiones de Claude vivas, y solo un reinicio del PC la arreglaba. El coordinador era un chat de Remote Control, sin `start_session`, que arrancaba las partes con `create_session`. Dejó de recibir turnos cuando se desactivó Remote Control en ese chat. 30 h 50 min después, tras el reinicio, un coordinador nuevo de escritorio retomó leyendo solo `state.json`, `decisions.md`, `settled.md` y `result-I3.md`. Vio que la sesión de I3 ya no existía y arrancó otra con el mismo brief y los mismos SHA, sin perder estado [idem §4, §5].
+
+**Lo que confirma:**
+- **El relevo desde los archivos funciona.** Es la prueba más dura de D-09 hasta ahora: otro chat, otra máquina de sesiones y una parte desaparecida. Lo que faltó para hacerlo barato fue saber qué transcript era de quién (va en la 74) [idem §4, §9 M4].
+- **Las respuestas en `settled.md` dejaron intacto el hash del plan.** La hoja ya aplicaba la 68, y funcionó [idem §8].
+- **Archivar libera memoria, y ya está medido.** Archivar I1 e I2, que llevaban 4 h en reposo, bajó el commit del host del 87 % al 73 %. Cada sesión en reposo ocupa de 0,5 a 1 GB. La medida que pedía la 56 ya está hecha, y la retro propone archivar por defecto o preguntarlo en la propuesta [idem §9 M2].
+- **La memoria vuelve a ser lo que más cuesta, por cuarto run.** Hubo dos escaladas de memoria en I3 y una VM colgada con el host lejos del límite. Va con la 52 y la 59: medir la VM y contar las sesiones vivas, no solo el host [idem §9 M1, M3].
+- **Fallos conocidos que siguen sin arreglar:**
+  - `branch.createdBy` editado a mano por novena vez;
+  - `state.presses` anota 6 de 10 mensajes;
+  - `result-I3.md` sin `reviewer_usage`, que I1 e I2 sí traen (la 49);
+  - `bind_pr` denegado por tercer run («Unsanctioned Communication»), y `archive_session` repetido con el campo `session` que propone el error (la 64);
+  - la regla de un comando por llamada rota en las tres partes, y en PowerShell `;` es sintaxis normal (la 65);
+  - `task-pr.ps1` lanzado desde bash perdía «—» y 🟡, y hubo que repetirlo desde PowerShell. El texto del hook `deliver` tiene que decir también desde qué shell se ejecuta [idem §6, §8].
+- **Revisores en primer plano, a veces.** I1, I2 y la I3 original los corrieron en primer plano (14 de 14). La I3 nueva, arrancada con `start_session`, los corrió en segundo plano (2 de 2). Parece que depende de cómo se creó la sesión. Va con la 41 [idem §4].
+
+**Lo nuevo:**
+- **Una sesión de `start_session` en el checkout compartido no pudo escribir en `.claude/`.** El hook de la app respondió «PreToolUse:Write hook error … only shares the folder». I3 dejó sus reviews, su resultado y el resultado del cierre en `AppData\…\side-session-notes\<coordinador>\`, sin decir la ruta. El coordinador los copió a mano cuatro veces. Escribir en `.agents/runs` sí funcionó. En `fase4c` las 8 partes escribieron en `.claude/runs` sin problemas, así que parece un cambio reciente de la app. Rompe el canal de archivos entero, y es el bug más grave de esta retro [idem §7 fila 6, §8 B1].
+- **Los despertares de respaldo cuestan más que lo que ahorran cuando la nota llega.** El coordinador 1 programó 3 check-ins y además llegó un mensaje de progreso no pedido. Los cuatro fueron inútiles y se llevaron el 15,5 % de su coste, porque cada despertar relee un contexto cada vez mayor [idem §3, §8 B5].
+- **Con un merge commit en GitHub, el gitlink de la raíz queda un commit por detrás del `develop` del submódulo.** El árbol es el mismo. La sesión lo devolvió como pregunta con `needs: human`, y el coordinador lo resolvió con las reglas: mover el gitlink pedía un commit en `develop`, y la 4c había cerrado igual [mensaje del coordinador, B6].
+- **El coordinador cerró aplicaciones de la persona,** ChatGPT y RazerCortex, bajo una delegación de memoria, y la persona lo deshizo. El clasificador denegó también un `Stop-Process` de Chrome y una edición de `.wslconfig`. Una delegación de `machine-environment` no cubre las aplicaciones ni la configuración de la persona [idem §5 #3, §4].
+- **La persona preguntó dos veces «¿qué ha pasado?»** mientras el coordinador esperaba. Remote Control no mostraba el último mensaje, y C1 no usaba `wrap_up`. Va con la 13 [idem §5, §9 M7].
+
+Lo que es solo de MSG no va aquí: applypilot, el reinicio del PC y la configuración de WSL.
+
+| # | Propuesta | Cambia | Evidencia |
+|---|---|---|---|
+| 71 | **La carpeta de la parte tiene que poder escribirse:** antes de arrancar la primera parte, el coordinador comprueba que una sesión puede escribir en `workerRunDir`. Si no, usa una carpeta fuera de `.claude` (por ejemplo `.agents/runs/<run>`, configurable en el perfil). `/baton:event` lee también la carpeta de notas de la app cuando falta un archivo esperado, y dice de dónde lo sacó. Es un bug de 0.3, y va el primero del paso 0 | `skills/run`, `skills/event`, `prompts/implementer.md`, `templates/baton.json` | 4 copias a mano en I3 [idem §8 B1] |
+| 72 | **Un solo respaldo, largo, y que se cancele:** si baton programa un despertar de respaldo (la 7), programa uno, con una espera larga, y lo cancela cuando llega la nota de la parte. Nunca programa una serie | `skills/run`, `skills/event`, con la 7 | 3 check-ins inútiles, el 15,5 % del coordinador 1 [idem §8 B5] |
+| 73 | **El gitlink tras un merge commit es lo esperado:** en «The close», si el gitlink de la raíz es ancestro del HEAD de la base del submódulo y `git diff --stat` entre los dos sale vacío, el cierre lo da por bueno y lo dice en su línea, sin preguntar. Amplía la 33 | `skills/run/hooks.md` («The close», paso 2), con la 33 | La pregunta `needs: human` del cierre de I3 [B6] |
+| 74 | **El estado guarda lo que hace falta para un relevo y para la traza:** `parts[].startedAt` y `doneAt`, el id de la sesión y el de su transcript, y una lista `coordinators[]` con cada chat que llevó el run y desde cuándo. Va con la 12 | `templates/state.json`, `skills/run`, `skills/event`, con la 12 | El relevo funcionó, pero hubo que cruzar transcripts por el prompt [idem §9 M4] |
+| 75 | **Lo que la máquina hace bajo `machine-environment` se limita a lo del run:** con esa fila delegada, el coordinador puede archivar o parar sesiones del propio run y contenedores que el perfil declara. Cerrar aplicaciones de la persona, tocar su configuración (`.wslconfig`) o reiniciar sigue siendo suyo | `prompts/supervisor.md` («Delegation»), con la 55 | ChatGPT y RazerCortex cerrados y reabiertos por la persona [idem §5 #3] |
+
 **Orden recomendado para el plan de 0.4:**
 0. Una primera parte con los bugs de 0.3, que las dos retros piden como 0.3.1:
+   - la carpeta de la parte que se puede escribir (71), primero, porque sin ella se rompe el canal de archivos;
    - el `cwd` (13, ya visto en fase4a);
    - el esfuerzo del primer turno (18);
    - el despertar de respaldo y la reconciliación (7 y 21);
    - el estado con script y hora real (8 y 20);
    - los hallazgos completos, en un solo formato;
-   - el texto del hook `deliver`;
+   - el texto del hook `deliver`, con la shell desde la que se ejecuta;
+   - el gitlink tras un merge commit (73);
    - la ronda reservada para el Critic (43);
    - el estado validado tras cada escritura (42);
    - la aprobación escrita primero (47), el arranque sin `cwd` propio (48) y un resultado por turno (49);
@@ -616,7 +662,7 @@ Lo que es solo de MSG no va aquí: el límite de Identity, la limpieza de miembr
    - un id de run de más de 18 caracteres.
 
    Son cambios pequeños, y hacen fiable la medida de todo lo demás.
-1. Las propuestas 1–4 (calidad de lo que se entrega), con la 19 dentro de la 2, la 44, la 46, la 50 y la 63 con la 1, la 45 con la 2, la 57 con la 2 y la 19, y la 61 y la 62 con la 4. Las 51, 52, 55, 56, 58, 59, 60, 68 y 69 van con las 5–8. La 70 es una política: se decide con la persona antes de escribir el plan. Atacan la causa del correctivo, que es el 77 % del coste.
+1. Las propuestas 1–4 (calidad de lo que se entrega), con la 19 dentro de la 2, la 44, la 46, la 50 y la 63 con la 1, la 45 con la 2, la 57 con la 2 y la 19, y la 61 y la 62 con la 4. Las 51, 52, 55, 56, 58, 59, 60, 68, 69 y 75 van con las 5–8, y la 72 con la 7. La 74 va con la 12. La 70 es una política: se decide con la persona antes de escribir el plan. Atacan la causa del correctivo, que es el 77 % del coste.
 2. Las 5–8 (que baton lleve el correctivo y la mecánica).
 3. Las 9–13. La 15 va con la 9, porque las dos tocan `models.md` y el modelo de las partes difíciles.
 4. Las 14, 16 y 17: cambios pequeños de prompts, plantilla y precios. La 14 es la que más ahorra, porque su fila es la más cara del run.
