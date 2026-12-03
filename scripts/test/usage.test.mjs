@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { messageCost, subagentKind, usage } from '../usage.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, '..', 'usage.mjs');
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'baton-usage-'));
+const jsonl = (rows) => `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`;
+// One assistant message: 1M input tokens and 1M output tokens make the price easy to read.
+const msg = (id, model, u = { input_tokens: 1e6, output_tokens: 1e6 }) => ({ type: 'assistant', timestamp: '2026-12-03T12:00:00Z', message: { id, model, usage: u } });
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
+// usage() rounds each sum to the cent.
+const cents = (a, b) => assert.ok(Math.abs(a - b) <= 0.005 + 1e-9, `${a} ≈ ${b} to the cent`);
+
+test('each model is priced from prompts/models.md: Fable 5.2 and 5.1 apart, Haiku 5.5 with its tier above 100K', () => {
+  const M = { input_tokens: 1e6, output_tokens: 1e6 };
+  close(messageCost(M, 'claude-opus-5-5'), 24);
+  close(messageCost(M, 'claude-sonnet-5-5'), 12);
+  close(messageCost(M, 'claude-fable-5-2'), 48);
+  close(messageCost(M, 'claude-fable-5-1'), 60);
+  close(messageCost(M, 'claude-haiku-4-5'), 6);
+  // Haiku 5.5: the prompt of this request passes 100K tokens, so it costs 0.50/2.50.
+  close(messageCost(M, 'claude-haiku-5-5'), 3);
+  close(messageCost({ input_tokens: 50_000, output_tokens: 1e6 }, 'claude-haiku-5-5'), 0.005 + 0.5);
+  // A cache write is 1.25 times the input; a cache read, the model's own price.
+  close(messageCost({ cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 }, 'claude-opus-5-5'), 5 + 0.2);
+  assert.equal(messageCost(M, '<synthetic>'), 0);
+});
+
+test('a subagent is a reviewer, a Critic, the explorer or work, from its meta', () => {
+  assert.equal(subagentKind({ agentType: 'baton:reviewer', description: 'Review part 12 round 2' }), 'reviewer');
+  assert.equal(subagentKind({ agentType: 'baton:reviewer', description: 'Critic part 3 round 1' }), 'critic');
+  assert.equal(subagentKind({ agentType: 'general-purpose', description: 'Revisión de la parte B' }), 'reviewer');
+  assert.equal(subagentKind({ agentType: 'baton:explorer', description: 'Find the callers' }), 'explorer');
+  assert.equal(subagentKind({ agentType: 'Explore', description: 'Find the callers' }), 'work');
+  assert.equal(subagentKind({}), 'work');
+});
+
+function lab() {
+  const root = tmpDir();
+  const projects = path.join(root, 'projects');
+  const proj = path.join(projects, 'C--repo');
+  fs.mkdirSync(proj, { recursive: true });
+  const title = (t) => [{ type: 'custom-title', customTitle: t }, { type: 'agent-name', agentName: t }];
+  const start = (part) => ({ type: 'queue-operation', content: `baton · part ${part} from root ${'a'.repeat(40)}: read and follow C:/repo/.baton/runs/demo-run/brief.md` });
+  // Part A: its session, with a reviewer, a Critic, the explorer and a work subagent; one message repeated.
+  fs.writeFileSync(path.join(proj, 'a1.jsonl'), jsonl([start('A'), ...title('baton · Demo · A'), msg('m1', 'claude-sonnet-5-5'), msg('m1', 'claude-sonnet-5-5'), msg('m2', 'claude-opus-5-5')]));
+  const subs = path.join(proj, 'a1', 'subagents');
+  fs.mkdirSync(subs, { recursive: true });
+  const sub = (name, meta, rows) => {
+    fs.writeFileSync(path.join(subs, `${name}.jsonl`), jsonl(rows));
+    fs.writeFileSync(path.join(subs, `${name}.meta.json`), JSON.stringify(meta));
+  };
+  sub('agent-r', { agentType: 'baton:reviewer', description: 'Review part A round 1' }, [msg('r1', 'claude-opus-5-5')]);
+  sub('agent-c', { agentType: 'baton:reviewer', description: 'Critic part A round 1' }, [msg('c1', 'claude-fable-5-2'), msg('m2', 'claude-opus-5-5')]);
+  sub('agent-e', { agentType: 'baton:explorer', description: 'Find the callers' }, [msg('e1', 'claude-haiku-5-5', { input_tokens: 10_000, output_tokens: 1e6 })]);
+  sub('agent-w', { agentType: 'general-purpose', description: 'Edit the module' }, [msg('w1', 'claude-opus-5-5')]);
+  // Part B: a session the coordinator replaced and the one that took its place, same title.
+  fs.writeFileSync(path.join(proj, 'b1.jsonl'), jsonl([start('B'), ...title('baton-demo-run-b'), msg('b1', 'claude-opus-5-5')]));
+  fs.writeFileSync(path.join(proj, 'b2.jsonl'), jsonl([start('B'), ...title('baton · Demo · B'), msg('b2', 'claude-opus-5-5')]));
+  // Another run's part A (same title, another run id), and the coordinator's chat with a subagent.
+  fs.writeFileSync(path.join(proj, 'x1.jsonl'), jsonl([{ type: 'queue-operation', content: 'baton · part A from root: read and follow C:/repo/.baton/runs/other/brief.md' }, ...title('baton · Other · A'), msg('x1', 'claude-opus-5-5')]));
+  fs.writeFileSync(path.join(proj, 'co.jsonl'), jsonl([...title('Lanza el plan demo'), msg('k1', 'claude-opus-5-5')]));
+  fs.mkdirSync(path.join(proj, 'co', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'co', 'subagents', 'agent-k.jsonl'), jsonl([msg('k2', 'claude-sonnet-5-5')]));
+  const state = {
+    run: 'demo-run', title: 'Demo', startedAt: '2020-01-01T00:00:00Z',
+    coordinator: { sessionId: 'local_c' },
+    parts: [
+      { id: 'A', status: 'done', session: { id: 'local_a', name: 'baton-demo-run-a' } },
+      { id: 'B', status: 'done', session: { id: 'local_b2', name: 'baton-demo-run-b' }, replacedSessions: ['local_b1'] },
+      { id: 'C', status: 'working', session: null },
+      { id: 'D', status: 'pending', session: null },
+    ],
+  };
+  const stateFile = path.join(root, 'state.json');
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  return { projects, state, stateFile };
+}
+
+test('usage gives the cost by role and by part, work subagents apart, each message counted once (12, D-84)', () => {
+  const { projects, state } = lab();
+  const u = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(u.roles.implementer.usd, 12 + 24 + 24 + 24); // m1 once, m2, b1, b2
+  cents(u.roles.reviewer.usd, 24);
+  cents(u.roles.critic.usd, 48); // c1; m2 is counted in its own session already
+  cents(u.roles.explorer.usd, 0.001 + 0.5);
+  cents(u.roles.work.usd, 24);
+  cents(u.roles.coordinator.usd, 24);
+  cents(u.roles.coordinatorSubagents.usd, 12);
+  assert.equal(u.roles.implementer.messages, 4);
+  assert.equal(u.parts.A.transcripts, 1);
+  assert.equal(u.parts.B.transcripts, 2, 'the replaced session counts for its part');
+  cents(u.parts.A.critic.usd, 48);
+  cents(u.parts.A.implementer.usd, 36);
+  assert.ok(!u.transcripts.some((t) => t.file.endsWith('x1.jsonl')), "another run's part A is not this run's");
+  assert.equal(u.coordinatorFound, true);
+  assert.deepEqual(u.partsWithoutTranscript, ['C'], 'a part at work with no transcript found is said; a pending one is not');
+  cents(u.total, 12 + 24 * 3 + 24 + 48 + 0.501 + 24 + 24 + 12);
+});
+
+test('the command line prints the JSON, and says the coordinator was not found without its title', () => {
+  const { projects, stateFile } = lab();
+  const r = spawnSync(process.execPath, [script, stateFile, '--projects', projects], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const u = JSON.parse(r.stdout);
+  assert.equal(u.coordinatorFound, false);
+  assert.equal(u.roles.coordinator.usd, 0);
+  assert.equal(spawnSync(process.execPath, [script, stateFile, '--bogus', 'x'], { encoding: 'utf8' }).status, 2);
+  assert.equal(spawnSync(process.execPath, [script], { encoding: 'utf8' }).status, 2);
+});

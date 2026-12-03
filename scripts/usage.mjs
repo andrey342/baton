@@ -1,0 +1,239 @@
+#!/usr/bin/env node
+// baton's cost per role, from the transcripts of a run's sessions (proposals 12 and 74, D-84).
+//
+//   node usage.mjs <state.json> --projects <dir> [--coordinator-title <title> ...] [--transcript <role>[:<part>]=<file.jsonl> ...]
+//
+// The app's get_usage gives the account's plan limits and a session's context window, not what a
+// session spent, so the report's cost per role is computed here, the way docs/analysis/scripts/
+// fase4a-cost.py computed fase4a's: every assistant message of the run's transcripts and of their
+// subagents, counted once (by message.id) and priced by its model at the official per-token price
+// (prompts/models.md). The result is an equivalent API price in USD, not what a subscription paid.
+//
+// Which transcripts: under --projects (the app's projects folder, ~/.claude/projects), each top-level
+// <id>.jsonl changed since the run started whose title (its custom-title or agent-name record) is
+// a part's session name or ends with " · <part>", and whose first lines name the run (its id, as the
+// start prompt's brief path holds it): every one found is that part's, a session the coordinator
+// replaced included. A part's `session.transcript`, when the state has it, is taken as is. The
+// coordinator's chats are found by their title (--coordinator-title, one per chat that led the run,
+// as get_session "self" gives it). --transcript adds any other file by hand. A subagent is in
+// <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
+// Node 18 or later, no dependencies.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export class UsageError extends Error {}
+
+// USD per million tokens: input, output and cache read (official, cached 2026-11-03; prompts/models.md).
+// Matched on the model id, most specific first. A cache write costs 1.25 times the input. The cache
+// read of a model without an official one is 0.05 times its input, what the app's cost-state showed
+// in fase4a-fix. Haiku 5.5 costs five times more when the request's prompt passes 100K tokens.
+export const PRICES = [
+  ['fable-5-2', { in: 8, out: 40, read: 0.2 }],
+  ['mythos-5-2', { in: 8, out: 40, read: 0.2 }],
+  ['fable', { in: 10, out: 50, read: 0.5 }],
+  ['mythos', { in: 10, out: 50, read: 0.5 }],
+  ['opus', { in: 4, out: 20, read: 0.2 }],
+  ['sonnet', { in: 2, out: 10, read: 0.1 }],
+  ['haiku-4-5', { in: 1, out: 5, read: 0.1 }],
+  ['haiku', { in: 0.1, out: 0.5, read: 0.005 }],
+];
+const HAIKU_LONG = { in: 0.5, out: 2.5, read: 0.025 };
+const HAIKU_TIER = 100_000;
+const CACHE_WRITE = 1.25;
+
+export const ROLES = ['coordinator', 'coordinatorSubagents', 'implementer', 'work', 'explorer', 'reviewer', 'critic'];
+const HEAD_LINES = 200;
+
+/** The USD of one message's usage on a model; 0 for a model with no price (`<synthetic>`). */
+export function messageCost(usage, model) {
+  const m = String(model || '').toLowerCase();
+  const hit = PRICES.find(([k]) => m.includes(k));
+  if (!hit || !usage) return 0;
+  const n = (k) => (Number.isFinite(usage[k]) ? usage[k] : 0);
+  let p = hit[1];
+  if (hit[0] === 'haiku' && n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens') > HAIKU_TIER) p = HAIKU_LONG;
+  return (n('input_tokens') * p.in + CACHE_WRITE * n('cache_creation_input_tokens') * p.in + n('cache_read_input_tokens') * p.read + n('output_tokens') * p.out) / 1e6;
+}
+
+/** A subagent's kind, from its .meta.json: critic, reviewer, explorer (baton:explorer) or work. */
+export function subagentKind(meta) {
+  const type = String(meta?.agentType || '').toLowerCase();
+  const desc = String(meta?.description || '').toLowerCase();
+  if (/critic/.test(type) || /critic/.test(desc)) return 'critic';
+  if (/reviewer/.test(type) || /\breview|\brevis/.test(desc)) return 'reviewer';
+  if (/(^|:)explorer$/.test(type)) return 'explorer';
+  return 'work';
+}
+
+function* lines(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  for (const l of text.split('\n')) {
+    if (!l.trim()) continue;
+    try { yield JSON.parse(l); } catch { /* a torn line */ }
+  }
+}
+
+/** The titles a transcript gave itself (custom-title, agent-name) and whether its first lines hold `needle`. */
+export function transcriptHead(file, needle = null) {
+  const titles = new Set();
+  let named = needle === null;
+  const text = fs.readFileSync(file, 'utf8');
+  let n = 0;
+  for (const l of text.split('\n')) {
+    if (n++ >= HEAD_LINES) break;
+    if (!named && l.includes(needle)) named = true;
+    if (!l.includes('"custom-title"') && !l.includes('"agent-name"')) continue;
+    try {
+      const d = JSON.parse(l);
+      if (typeof d.customTitle === 'string') titles.add(d.customTitle);
+      if (typeof d.agentName === 'string') titles.add(d.agentName);
+    } catch { /* a torn line */ }
+  }
+  return { titles: [...titles], named };
+}
+
+function candidates(projects, since) {
+  const out = [];
+  if (!projects || !fs.existsSync(projects)) return out;
+  const sinceMs = since ? Date.parse(since) : 0;
+  for (const dir of fs.readdirSync(projects, { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    const folder = path.join(projects, dir.name);
+    for (const f of fs.readdirSync(folder, { withFileTypes: true })) {
+      if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+      const file = path.join(folder, f.name);
+      if (fs.statSync(file).mtimeMs >= sinceMs) out.push(file);
+    }
+  }
+  return out;
+}
+
+/** Which transcripts belong to whom: [{ file, role: 'coordinator'|'implementer', part }]. */
+export function findTranscripts(state, { projects = null, coordinatorTitles = [], extra = [] } = {}) {
+  const found = [];
+  const seen = new Set();
+  const add = (file, role, part = null) => {
+    const key = path.resolve(file).toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push({ file, role, part });
+  };
+  for (const e of extra) add(e.file, e.role, e.part ?? null);
+  const parts = Array.isArray(state.parts) ? state.parts : [];
+  for (const p of parts) {
+    const t = p?.session?.transcript;
+    if (typeof t === 'string' && fs.existsSync(t)) add(t, 'implementer', p.id);
+  }
+  const files = candidates(projects, state.startedAt);
+  for (const file of files) {
+    const head = transcriptHead(file, state.run ? String(state.run) : null);
+    if (!head.titles.length) continue;
+    if (head.titles.some((t) => coordinatorTitles.includes(t))) { add(file, 'coordinator'); continue; }
+    if (!head.named) continue;
+    const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t.endsWith(` · ${p.id}`)));
+    if (part) add(file, 'implementer', part.id);
+  }
+  return found;
+}
+
+const zero = () => ({ usd: 0, messages: 0, models: {} });
+
+/** The cost of a run by role and by part, from the transcripts found. */
+export function usage(state, opts = {}) {
+  const transcripts = findTranscripts(state, opts);
+  const roles = Object.fromEntries(ROLES.map((r) => [r, zero()]));
+  const parts = {};
+  const ids = new Set();
+  const count = (bucket, d) => {
+    const m = d.message || {};
+    if (d.type !== 'assistant' || !m.usage || !m.id || ids.has(m.id)) return;
+    ids.add(m.id);
+    const usd = messageCost(m.usage, m.model);
+    for (const b of bucket) {
+      b.usd += usd;
+      b.messages += 1;
+      if (m.model) b.models[m.model] = (b.models[m.model] || 0) + 1;
+    }
+  };
+  const partBucket = (id, role) => {
+    if (!parts[id]) parts[id] = { transcripts: 0, ...Object.fromEntries(['implementer', 'work', 'explorer', 'reviewer', 'critic'].map((r) => [r, zero()])) };
+    return parts[id][role];
+  };
+  // Main transcripts first, so a message copied into a subagent's file counts for its own session.
+  for (const t of transcripts) {
+    if (t.part) {
+      partBucket(t.part, 'implementer');
+      parts[t.part].transcripts += 1;
+    }
+    const into = t.role === 'coordinator' ? [roles.coordinator] : [roles.implementer, ...(t.part ? [partBucket(t.part, 'implementer')] : [])];
+    for (const d of lines(t.file)) count(into, d);
+  }
+  for (const t of transcripts) {
+    const dir = path.join(path.dirname(t.file), path.basename(t.file, '.jsonl'), 'subagents');
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort()) {
+      const metaFile = path.join(dir, f.replace(/\.jsonl$/, '.meta.json'));
+      let meta = {};
+      try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch { /* no meta: work */ }
+      const kind = t.role === 'coordinator' ? 'coordinatorSubagents' : subagentKind(meta);
+      const into = [roles[kind], ...(t.part && kind !== 'coordinatorSubagents' ? [partBucket(t.part, kind)] : [])];
+      for (const d of lines(path.join(dir, f))) count(into, d);
+    }
+  }
+  const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100 });
+  const missing = (Array.isArray(state.parts) ? state.parts : [])
+    .filter((p) => p && p.status !== 'pending' && !(parts[p.id]?.transcripts))
+    .map((p) => p.id);
+  const total = Object.values(roles).reduce((s, b) => s + b.usd, 0);
+  return {
+    prices: 'prompts/models.md, official prices cached 2026-11-03; equivalent API price, not what a subscription paid',
+    total: Math.round(total * 100) / 100,
+    roles: Object.fromEntries(Object.entries(roles).map(([k, b]) => [k, round(b)])),
+    parts: Object.fromEntries(Object.entries(parts).map(([id, p]) => [id, { transcripts: p.transcripts, ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'transcripts').map(([k, b]) => [k, round(b)])) }])),
+    transcripts: transcripts.map((t) => ({ role: t.role, part: t.part, file: t.file })),
+    coordinatorFound: transcripts.some((t) => t.role === 'coordinator'),
+    partsWithoutTranscript: missing,
+  };
+}
+
+const USAGE = 'usage: node usage.mjs <state.json> --projects <dir> [--coordinator-title <title> ...] [--transcript <role>[:<part>]=<file.jsonl> ...]';
+
+export function main(argv) {
+  try {
+    const [stateFile, ...rest] = argv;
+    if (!stateFile) throw new UsageError(USAGE);
+    const opts = { projects: null, coordinatorTitles: [], extra: [] };
+    for (let i = 0; i < rest.length; i += 2) {
+      const [k, v] = [rest[i], rest[i + 1]];
+      if (v === undefined) throw new UsageError(`${k} needs a value\n${USAGE}`);
+      if (k === '--projects') opts.projects = v;
+      else if (k === '--coordinator-title') opts.coordinatorTitles.push(v);
+      else if (k === '--transcript') {
+        const m = /^(coordinator|implementer)(?::([^=]+))?=(.+)$/.exec(v);
+        if (!m || !fs.existsSync(m[3])) throw new UsageError(`--transcript wants <coordinator|implementer>[:<part>]=<an existing file>; got ${v}`);
+        opts.extra.push({ role: m[1], part: m[2] ?? null, file: m[3] });
+      } else throw new UsageError(`unknown option ${k}\n${USAGE}`);
+    }
+    if (!fs.existsSync(stateFile)) throw new UsageError(`${stateFile} does not exist`);
+    const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    process.stdout.write(`${JSON.stringify(usage(state, opts), null, 1)}\n`);
+    return 0;
+  } catch (e) {
+    process.stderr.write(`${e instanceof UsageError ? e.message : e.stack || e}\n`);
+    return e instanceof UsageError ? 2 : 1;
+  }
+}
+
+function realPath(p) {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+if (process.argv[1] && samePath(realPath(process.argv[1]), realPath(fileURLToPath(import.meta.url)))) {
+  if (Number(process.versions.node.split('.')[0]) < 18) {
+    process.stderr.write(`baton's scripts need Node 18 or later; this is ${process.versions.node}\n`);
+    process.exit(1);
+  }
+  process.exitCode = main(process.argv.slice(2));
+}

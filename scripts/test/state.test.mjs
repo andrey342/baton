@@ -504,7 +504,45 @@ test('apply writes the file only when the result is valid', () => {
   const out = applyFile(file, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'A' } } });
   assert.equal(out.status, 'waiting');
   assert.deepEqual(validateFile(file), []);
-  assert.deepEqual(fs.readdirSync(dir), ['state.json'], 'no temporary file left');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['events.jsonl', 'state.json'], 'no temporary file left, and the trace next to the state');
+  assert.equal(fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').length, 1, 'the refused event left no line');
+});
+
+test('applying an event adds its line to events.jsonl: when, origin, part, decision, counters and start (12, D-84)', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  const trace = path.join(dir, 'events.jsonl');
+  fs.writeFileSync(file, JSON.stringify(runningState()));
+  applyFile(file, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, wake: true, rows: 1, trace: { decision: 'review OK, next part' } }, { now: new Date(NOW) });
+  let lines = fs.readFileSync(trace, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0], {
+    at: NOW, event: 'done', origin: 'session', part: 'A', decision: 'review OK, next part', start: null, status: 'running',
+    counters: { messagesSinceUser: 0, wakesSinceUser: 1, presses: 3, part: { rows: 1, supervisorDecisions: 0, rounds: 2, criticRounds: 0, retries: 0 } },
+    coordinator: 'local_coord1',
+  });
+  // A list of events adds one line each, in order, with the counters each one left; the state is written first.
+  applyFile(file, [
+    { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { origin: 'session' } },
+    { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, sent: 1, trace: { start: 'card' } },
+    { event: 'update', person: 'sigue' },
+  ], { now: new Date(NOW) });
+  lines = fs.readFileSync(trace, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => [l.event, l.part, l.origin, l.start, l.counters.messagesSinceUser]), [
+    ['done', 'A', 'session', null, 0],
+    ['next', 'B', 'session', null, 0],
+    ['session', 'B', null, 'card', 1],
+    ['update', 'B', 'person', null, 0],
+  ]);
+  // A trace the script does not know is refused with the event: no state and no line written.
+  const before = fs.readFileSync(file, 'utf8');
+  for (const bad of [{ origin: 'cron' }, { start: 'teleport' }, { decision: 'x'.repeat(301) }, { why: 'x' }, 'text']) {
+    assert.throws(() => applyFile(file, { event: 'update', wake: true, trace: bad }), StateError);
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.equal(fs.readFileSync(trace, 'utf8').trim().split('\n').length, 4);
+  // The trace never enters the state.
+  assert.ok(!('trace' in JSON.parse(before)));
 });
 
 test('a list of events is applied in order and written once, or not at all', () => {

@@ -7,7 +7,8 @@
 //
 // Node 18 or later, no dependencies. The time always comes from this
 // machine's clock, in UTC: an event never carries its own time, and the
-// token "$now" anywhere in an event's values is replaced by it.
+// token "$now" anywhere in an event's values is replaced by it. Each event
+// applied also adds one line to events.jsonl next to the state (the trace, D-84).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,6 +29,15 @@ export const PAUSE_REASONS = ['person', 'usage-limit'];
 export const CLOSING_PHASES = ['review', 'deliver', 'close'];
 export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
 export const REOPEN_KINDS = ['fix', 'addendum'];
+// The trace (12, D-84): each event applied adds a line to events.jsonl, next to state.json, with
+// what opened the turn (`origin`), what was decided, and how a part's session was reached (`start`).
+// person: a message or button of the person (a /baton:status included); session: another session's
+// turn end or message; notification: a subagent's, a task's or a Monitor's notice in this chat.
+export const TRACE_ORIGINS = ['person', 'session', 'notification'];
+// start_session, the card, a message to a live session of the run, create_session, the implementer
+// as a subagent (D-81), or a start the app refused.
+export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
+const TRACE_DECISION_MAX = 300;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
 const FUTURE_ALLOWED = new Set(['resumeAt']);
@@ -565,6 +575,48 @@ function switchCoordinator(state, coordinator, now) {
   state.coordinator = { sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null };
 }
 
+// `trace` is only for events.jsonl: it never enters the state.
+function checkTrace(trace) {
+  if (trace === undefined) return;
+  if (!isObj(trace)) throw new StateError('"trace" is { origin, decision, start }, each optional');
+  for (const k of Object.keys(trace)) {
+    if (!['origin', 'decision', 'start'].includes(k)) throw new StateError(`"trace" has no field "${k}": only origin, decision and start`);
+  }
+  if (trace.origin !== undefined && trace.origin !== null && !TRACE_ORIGINS.includes(trace.origin)) throw new StateError(`"trace.origin" must be one of ${TRACE_ORIGINS.join(', ')}; got "${trace.origin}"`);
+  if (trace.start !== undefined && trace.start !== null && !TRACE_STARTS.includes(trace.start)) throw new StateError(`"trace.start" must be one of ${TRACE_STARTS.join(', ')}; got "${trace.start}"`);
+  if (trace.decision !== undefined && trace.decision !== null && (typeof trace.decision !== 'string' || trace.decision.length > TRACE_DECISION_MAX)) {
+    throw new StateError(`"trace.decision" is a short text (at most ${TRACE_DECISION_MAX} characters): the decision in a few words, as its decisions.md row says it`);
+  }
+}
+
+/**
+ * The line an applied event adds to events.jsonl (12, D-84): when, what opened the turn, the part,
+ * the decision, the counters as the event left them, and how a session was reached. Without a
+ * `trace.origin`, an event with `person` came from the person and one with `wake` from a session.
+ */
+export function traceLine(state, ev, now) {
+  const t = isObj(ev.trace) ? ev.trace : {};
+  const partId = typeof ev.part === 'string' ? ev.part : (state.current ?? null);
+  const part = (state.parts || []).find((p) => isObj(p) && p.id === partId) || null;
+  const origin = t.origin ?? (ev.person !== undefined ? 'person' : ev.wake === true ? 'session' : null);
+  return {
+    at: now,
+    event: ev.event,
+    origin,
+    part: partId,
+    decision: t.decision ?? null,
+    start: t.start ?? null,
+    status: state.status ?? null,
+    counters: {
+      messagesSinceUser: state.messagesSinceUser ?? 0,
+      wakesSinceUser: state.wakesSinceUser ?? 0,
+      presses: Array.isArray(state.presses) ? state.presses.length : 0,
+      part: part ? { rows: part.rows ?? 0, supervisorDecisions: part.supervisorDecisions ?? 0, rounds: part.rounds ?? 0, criticRounds: part.criticRounds ?? 0, retries: part.retries ?? 0 } : null,
+    },
+    coordinator: state.coordinator?.sessionId ?? null,
+  };
+}
+
 /**
  * Apply one event to a state (a copy is returned; the input is not changed).
  * `state` is null for "propose" on a run folder with no state yet.
@@ -573,6 +625,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   if (!isObj(rawEvent)) throw new StateError('the event must be a JSON object');
   const ev = replaceNow(rawEvent, now);
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
+  checkTrace(ev.trace);
   let s = state === null ? null : structuredClone(state);
 
   if (ev.event === 'propose') {
@@ -1010,9 +1063,11 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   }
   const stamp = nowIso(now);
   let next = state;
+  const trace = [];
   events.forEach((ev, n) => {
     try {
       next = applyEvent(next, ev, { now: stamp });
+      trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;
       throw e;
@@ -1023,6 +1078,13 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   writeAtomic(stateFile, next);
   const out = summary(next);
   if (repaired.length) out.repaired = repaired.map((k) => `duplicate key kept once: ${k}`);
+  // The trace is written after the state, so a lost line never loses the state; a failure is said.
+  const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');
+  try {
+    fs.appendFileSync(traceFile, trace.map((l) => `${JSON.stringify(l)}\n`).join(''), 'utf8');
+  } catch (e) {
+    out.trace = `not written to ${traceFile}: ${e.message}`;
+  }
   return out;
 }
 
