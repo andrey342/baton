@@ -2,7 +2,7 @@
 
 **Run a written plan part by part from one chat in the Claude desktop app. You approve a model for each part. Each part gets its own nested session, a fresh read-only reviewer checks it until OK, and the chat checks the work itself. It answers what the plan settles and asks you the rest, then delivers across one or several repos the way they ask.**
 
-baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state, `scripts/findings.mjs`, that logs the reviews' findings, and, from 0.4, `scripts/batches.mjs`, that checks a review's inventory and deals an audit into batches that add up to the diff, and `scripts/delivery.mjs`, that measures a delivery's size and finds e-mail addresses in it before it is published. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
+baton is a Claude Code plugin: five skills, two agents (the reviewer, and from 0.4 the explorer, a read-only helper on Haiku for the implementers' lookups), three prompts, some templates and, from 0.3.1, small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state and, from 0.4, adds a line per event to the run's trace, `events.jsonl`, `scripts/findings.mjs`, that logs the reviews' findings, and, from 0.4, `scripts/batches.mjs`, that checks a review's inventory and deals an audit into batches that add up to the diff, `scripts/delivery.mjs`, that measures a delivery's size and finds e-mail addresses in it before it is published, and `scripts/usage.mjs`, that prices the run's sessions for the report's cost per role. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
 
 ```text
 you ──/baton:run docs/plans/x.md──▶ this chat (coordinator)
@@ -148,7 +148,7 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 | `untrackedPolicy` | `stop` | Untracked files at the start of a checkout run: `stop`, `ignore` or `exclude-local` (excluded in `info/exclude` until the close). |
 | `gates`, `install`, `reviewRounds` | by stack, by lockfile, `3` | As in 0.2. From 0.4 (D-79) a gate may also be an object, `{ "run", "requiresEnv", "ci" }`; a string still works. Every gate reports the tests it ran, skipped and left out on a condition (a variable, a category): those left out count as not run, never as green, and need a declared deviation. `requiresEnv` names the variables some tests need; `ci: true` marks the gate that stands for your CI, which also runs before each delivery that publishes. |
 | `requirements` | none | What you must have before a run (0.4, D-83): `{ "what", "check" }` (a command that only reads, judged by its exit code; `null` when nothing can check it) or `{ "env": "<VAR>" }` (checked as set, never printed). The proposal lists them, with every gate's `requiresEnv`, before your yes. |
-| `models.start`, `modes` | `inherit`/`high`, `sonnet`/`medium` | Where the proposal starts. You always approve the table. |
+| `models.start`, `modes` | `inherit`/`medium` (`high` before 0.4), `sonnet`/`medium` | Where the proposal starts; it raises a part to `high` when the part is long or its acceptance is subtle. You always approve the table. |
 | `plan.partHeading`, `plan.decided` | none | See "The plan". |
 | `rules`, `notes` | detected | Rule files and the repo's own processes, passed to every brief. |
 
@@ -157,9 +157,13 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 - **0.3 round** (four parts, CLI, Sonnet coordinator): 3.51 USD. Coordinator 2.88 USD (82 %), implementers 0.48 (14 %), reviewers 0.16 (4.5 %, about 0.04 per round). In v0.1 the split was 73 / 24 / 3 %, with the coordinator in the app. B's and C's reviewers are estimated from their tokens, since they share the implementer's model. Its cost grows with its own conversation, since each event reads it again: 0.09 to 0.32 USD per turn in this round, and 0.75 for the delivery of three pull requests.
 - **0.2:** a part's event went from 8.3 calls and 0.39 USD to 3.1 calls and 0.20 USD with an Opus chat.
 
+- **fase4a, MSG** (a real run, `docs/analysis/fase4a.es.md` table 2.2, at the official prices since 0.4): 3,107 USD at the analysis's cache formula, about 2,025 at the app's. Coordinator 4.6 %, implementer sessions 28.1 %, the implementers' work subagents 31.2 % (almost all on Opus), every kind of review 33.1 %.
+
 How to choose:
 - **Run the chat you launch from in Sonnet** unless a part needs an Opus implementer: the app never starts a session on a model above the chat's, and the proposal marks such rows.
-- **Cheap parts on Haiku.** The proposal puts each part where its risk is, and you can lower a row ("C en Haiku") without weakening its reviewer.
+- **Cheap parts on Haiku.** The proposal puts each part where its risk is, and you can lower a row ("C en Haiku") without weakening its reviewer. Above 100K tokens of prompt Haiku 5.5 costs five times more, so its weight counts it at 0.25 in parts sized M or L.
+- **From 0.4** (D-84): implementers start at `medium` effort; a closing part that fixes code goes on Opus, or is split into «evidence» and «fixes»; Critics and audits start on Opus high, with Fable 5.2 (`fable`, 8/40 USD per million tokens) only as an option for round 1 of the Critic of the most concurrent part; and a raise goes in order: a check that proves the failing criterion, one level more of effort, then the next model with less effort. Implementers look things up with `baton:explorer` on Haiku, never `Explore` on their own model.
+- **What a run cost** (from 0.4, D-84): the report gives the cost per role (coordinator, implementers, their work subagents and the explorer apart, reviewers, Critics), from `node scripts/usage.mjs` over the sessions' transcripts, and the run's trace, `events.jsonl`, has one line per event (what opened it, the part, the decision, the counters, the start or card). The app's `get_usage` gives only the account's plan limits, which the report adds.
 
 ## 0.3.1
 
@@ -230,7 +234,7 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 
 ## Files
 
-- **In your checkout,** `.baton/runs/<run>/` (the profile's `runsDir`; a session that the app starts may not write under `.claude/`, so runs left `.claude/runs/` in 0.3.1, where earlier runs stay and are still read): `state.json`, `decisions.md`, `report.md`, and at the end a copy of the sessions' files.
+- **In your checkout,** `.baton/runs/<run>/` (the profile's `runsDir`; a session that the app starts may not write under `.claude/`, so runs left `.claude/runs/` in 0.3.1, where earlier runs stay and are still read): `state.json`, `events.jsonl` (the trace, a line per event, from 0.4), `decisions.md`, `report.md`, and at the end a copy of the sessions' files.
   - `.baton/runs/findings.jsonl` collects review and Critic findings across plans, one line each with its round's time, written by `node scripts/findings.mjs log`; `findings.mjs repeated` finds the categories in two or more plans, and each becomes a proposed rule in the report.
   - `.baton/runs/_maps/` holds `--adapt`'s maps.
 - **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md` (the part's `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (later turns of that session, each in its own file), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md`, `pause-<part>.md` and, for a part that audits by batches, `batches-<part>.json` (written by `node scripts/batches.mjs split`). A reopened run (0.4, D-80) appends its `FIX-<n>` and addendum parts to `brief.md`, under "Parts added after the delivery", and keeps each addendum's sheet as `addendum-<k>.md`; their files carry their ids (`result-FIX-1.md`).

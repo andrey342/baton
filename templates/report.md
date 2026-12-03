@@ -111,9 +111,23 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Cost
 
-- Implementer session: <tokens by model, or "see the session's usage card">
-- Reviewer subagents: <tokens / USD from the subagent notifications>
-- Supervisor: decisions made in this chat, no extra process
+<The cost per role (12, 74, D-84), from `node PLUGIN/scripts/usage.mjs` over the run's transcripts, never counted by hand: USD at the official prices of `prompts/models.md`, the equivalent API price and not what a subscription paid. The implementers' work subagents and the explorer go on rows of their own. What the script could not find (a part without a transcript, a coordinator whose title was not found) is "not measured", never 0.>
+
+| Role | USD | % | Messages | Models |
+|---|---|---|---|---|
+| Coordinator (this chat) | 12.40 | 9 % | 310 | Opus 5.5 |
+| Coordinator's subagents | 3.10 | 2 % | 60 | Opus 5.5 |
+| Implementer sessions | 61.20 | 45 % | 1 420 | Opus 5.5, Sonnet 5.5 |
+| Implementers' work subagents | 30.05 | 22 % | 640 | Opus 5.5 |
+| Explorer (`baton:explorer`) | 0.40 | 0.3 % | 120 | Haiku 5.5 |
+| Reviewers | 22.60 | 17 % | 700 | Opus 5.5 |
+| Critics | 6.30 | 5 % | 130 | Opus 5.5 |
+| **Total** | **136.05** | | | |
+
+- **Per part:** B 48.20 (implementer 30.10, work 9.40, reviewer 6.20, Critic 2.50) · A 12.30 · … ; not measured: <parts>
+- **Each part's own count:** the results' `reviewer_usage`, per round
+- **Your plan's usage** (`get_usage`, at the delivery): 5-hour <n> %, weekly <n> %
+- **Trace:** [events.jsonl](<runDir>/events.jsonl), <n> lines: one per event, with what opened it, the part, the decision, the counters and the start or card
 
 ## What needed you
 

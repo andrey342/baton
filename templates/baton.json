@@ -47,7 +47,7 @@
   "reviewRounds": 3,
   "models": {
     "start": {
-      "implementer": { "model": "inherit", "effort": "high" },
+      "implementer": { "model": "inherit", "effort": "medium" },
       "reviewer": { "model": "sonnet", "effort": "medium" },
       "critic": null
     }

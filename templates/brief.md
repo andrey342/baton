@@ -45,6 +45,10 @@ Answers settled while the plan runs are appended to `{{workerRunDir}}/settled.md
 
 {{parts}}
 
+## Subagents
+
+To search the repo, read a long log or sum up a test run, use `baton:explorer` (read-only, on Haiku), never the built-in `Explore`, which runs on your own model; a subagent that edits or decides stays on your part's model. Rule 12 of `implementer.md`.
+
 ## For the reviewer
 
 Review loop: at most {{reviewRounds}} rounds per part. Reviewer subagent: `baton:reviewer` when that type is listed, else `general-purpose` with the text of `{{workerRunDir}}/reviewer.md` (without its frontmatter) at the top of the prompt. Model, effort and skills: the part's **Reviewer** line above, approved by the person with the plan's model table; `run_in_background: false` when the Agent tool takes it, and in any case wait for the verdict before you end the turn.
