@@ -66,6 +66,10 @@
     },
     {
       "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseDeliver": ["backend"],
+      "prep": { "steps": [
+        { "text": "Add your account to the docker-users group (sudo)", "expires": false, "doneAt": "2026-11-01T11:30:00Z", "words": "hecho" },
+        { "text": "Sign in to the staging organization in the browser (the OAuth flow's link expires in 10 minutes)", "expires": true, "doneAt": null }
+      ] },
       "implementer": { "model": "sonnet", "effort": "high", "skills": [], "reason": "Documentation with the design already chosen", "actual": null },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Documentation" },
       "critic": null, "weight": "M", "uses": [], "pauses": [],
@@ -94,6 +98,15 @@
   "closing": { "phase": null, "steps": [], "sessions": [] },
   "archiveSessions": true,
   "machineParts": null,
+  "openQuestions": [
+    { "id": "Q1", "question": "Which database do the tests run against?", "default": "SQLite in memory", "parts": ["P2"], "answer": "PostgreSQL in Docker", "answeredBy": "person", "words": "Q1: Postgres en Docker", "at": "2026-11-01T10:05:10Z" },
+    { "id": "Q2", "question": "Keep the old /login route for one release?", "default": "yes", "parts": null, "answer": "yes", "answeredBy": "default", "words": "Sí, lanza cada parte en su sesión con esta tabla", "at": "2026-11-01T10:05:10Z" }
+  ],
+  "sheetReview": [
+    { "id": "R1", "list": "requirement", "part": "P2", "text": "DB_TEST_URL set (the gate npm test needs it)", "evidence": "unset in this chat's environment", "state": "missing", "answer": "la pongo antes de P2", "answeredBy": "person", "words": "R1: la pongo antes de P2", "at": "2026-11-01T10:05:10Z" },
+    { "id": "R2", "list": "classifier", "part": "P2", "text": "The data reset of P2.8 (delegated): auto mode's classifier will likely deny it in the session", "evidence": "lim N4", "state": "warn", "answer": null, "answeredBy": null }
+  ],
+  "prepAhead": null,
   "paused": null,
   "messagesSinceUser": 1,
   "wakesSinceUser": 3,

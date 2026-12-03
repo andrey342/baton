@@ -18,7 +18,11 @@ import { fileURLToPath } from 'node:url';
 export const RUN_STATUSES = ['proposed', 'running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered', 'stopped', 'dry-run'];
 export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
 // `machine`: a part held before its start because the machine check is below the person's threshold (52, 59, D-82).
-export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource', 'machine'];
+// `prep`: a part held by a prep pause until the person has done its steps (69, D-83).
+export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource', 'machine', 'prep'];
+// The sheet review's five lists, shown before the yes (10, 31, 37, 39, D-83).
+export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier'];
+const ANSWERED_BY = ['person', 'default'];
 // Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
 export const PAUSE_REASONS = ['person', 'usage-limit'];
 export const CLOSING_PHASES = ['review', 'deliver', 'close'];
@@ -33,8 +37,10 @@ const RUN_ID_MAX = 40;
 const SESSION_NAME_MAX = 24;
 // Fields only the script's own event logic writes: `set` and `parts` may not touch them.
 // The parts change only through `parts` (by id) and the part events.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions']);
+// `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
+// are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -234,6 +240,94 @@ function checkReopens(state, ids, errors) {
 }
 
 /**
+ * The plan's open questions (68) and the sheet review's items (10, 31, 37, 39, D-83): written by
+ * the proposal, answered only through an event's `answers`. A question answered by its default
+ * says so; in a launched run every open question holds an answer, the person's or its default.
+ */
+function checkSheet(state, ids, errors) {
+  const seen = new Set();
+  const answered = (item, at, withDefault) => {
+    if (item.answer === null || item.answer === undefined) {
+      if (item.answeredBy !== null && item.answeredBy !== undefined) errors.push(`${at}.answeredBy: set without an answer`);
+      return false;
+    }
+    if (typeof item.answer !== 'string' || !item.answer) errors.push(`${at}.answer: must be the answer's text, or null`);
+    const by = withDefault ? ANSWERED_BY : ['person'];
+    if (!by.includes(item.answeredBy)) errors.push(`${at}.answeredBy: must be one of ${by.join(', ')}`);
+    if (item.answeredBy === 'default' && (typeof item.default !== 'string' || !item.default)) errors.push(`${at}.answeredBy: "default" for a question with no default`);
+    if (typeof item.at !== 'string') errors.push(`${at}.at: the time of the answer is missing`);
+    return true;
+  };
+  const list = (key, each) => {
+    const v = state[key];
+    if (v === undefined || v === null) return;
+    if (!Array.isArray(v)) { errors.push(`${key}: must be a list, or null`); return; }
+    v.forEach((item, n) => {
+      const at0 = `${key}[${n}]`;
+      if (!isObj(item) || typeof item.id !== 'string' || !item.id) { errors.push(`${at0}.id: missing`); return; }
+      const at = `${key}.${item.id}`;
+      if (seen.has(item.id)) errors.push(`${at}: the id is used twice (open questions and the sheet review share their ids)`);
+      seen.add(item.id);
+      if (item.part !== undefined && item.part !== null && !ids.has(item.part)) errors.push(`${at}.part: "${item.part}" is not a part`);
+      if (Array.isArray(item.parts)) for (const id of item.parts) if (!ids.has(id)) errors.push(`${at}.parts: "${id}" is not a part`);
+      each(item, at);
+    });
+  };
+  const launched = LAUNCHED.includes(state.status);
+  list('openQuestions', (q, at) => {
+    if (typeof q.question !== 'string' || !q.question) errors.push(`${at}.question: missing`);
+    if (q.default !== null && q.default !== undefined && (typeof q.default !== 'string' || !q.default)) errors.push(`${at}.default: the default's text, or null`);
+    if (!answered(q, at, true) && launched) errors.push(`${at}: a launched run has an answer for every open question, the person's or its default (68)`);
+  });
+  list('sheetReview', (r, at) => {
+    if (!SHEET_LISTS.includes(r.list)) errors.push(`${at}.list: "${r.list}" is not one of ${SHEET_LISTS.join(', ')}`);
+    if (typeof r.text !== 'string' || !r.text) errors.push(`${at}.text: missing`);
+    answered(r, at, false);
+  });
+}
+
+/**
+ * A `prep` pause before a part (69, D-83): the person's steps, those that expire after those
+ * that wait for them, done in that order. `doneAt` holds a time once the person says a step is done.
+ */
+function checkPrep(part, label, errors) {
+  const prep = part.prep;
+  if (prep === undefined || prep === null) return;
+  const at = `${label}.prep`;
+  if (!isObj(prep) || !Array.isArray(prep.steps) || prep.steps.length === 0) { errors.push(`${at}: needs { steps }, the person's steps in order`); return; }
+  if (!part.pauseBefore) errors.push(`${at}: a prep pause is a pause before the part (pauseBefore)`);
+  let expiring = false;
+  let open = false;
+  prep.steps.forEach((st, n) => {
+    const sat = `${at}.steps[${n}]`;
+    if (!isObj(st) || typeof st.text !== 'string' || !st.text) { errors.push(`${sat}.text: missing`); return; }
+    if (typeof st.expires !== 'boolean') errors.push(`${sat}.expires: true or false`);
+    if (st.expires) expiring = true;
+    else if (expiring) errors.push(`${sat}: a step that waits for the person comes before the steps that expire`);
+    const done = st.doneAt !== null && st.doneAt !== undefined;
+    if (done && typeof st.doneAt !== 'string') errors.push(`${sat}.doneAt: a time, or null`);
+    if (done && open) errors.push(`${sat}: done before a step ahead of it`);
+    if (!done) open = true;
+  });
+}
+
+/** `waiting` (kind prep) or `prepAhead`: the part with a prep pause and the step asked, not done yet. */
+function checkPrepPointer(state, ptr, at, errors) {
+  const part = isObj(ptr) && Array.isArray(state.parts) ? state.parts.find((p) => isObj(p) && p.id === ptr.part) : null;
+  if (!part || !isObj(part.prep) || !Array.isArray(part.prep.steps)) { errors.push(`${at}.part: names a part with a prep pause`); return; }
+  const n = ptr.step;
+  if (!Number.isInteger(n) || n < 1 || n > part.prep.steps.length) errors.push(`${at}.step: one of part ${part.id}'s ${part.prep.steps.length} prep steps`);
+  else if (isObj(part.prep.steps[n - 1]) && part.prep.steps[n - 1].doneAt) errors.push(`${at}.step: step ${n} of part ${part.id} is done already`);
+}
+
+/** The 1-based number of a prep step that exists in a part, or an error. */
+function prepStepOf(part, step, what) {
+  if (!isObj(part?.prep) || !Array.isArray(part.prep.steps)) throw new StateError(`${what}: part ${part?.id} has no prep pause`);
+  if (!Number.isInteger(step) || step < 1 || step > part.prep.steps.length) throw new StateError(`${what}: step ${step} is not one of part ${part.id}'s ${part.prep.steps.length} prep steps`);
+  return step;
+}
+
+/**
  * Every problem in a state, as a list of strings; empty when it is valid.
  * `text` is the file as read, for the duplicate-key check.
  */
@@ -307,6 +401,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
     }
     if (v031) for (const k of ['supervisorDecisions', 'rows']) if (!isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    checkPrep(part, label, errors);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
       if (v031 && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "${part.status}"`);
@@ -333,7 +428,11 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (state.status === 'waiting') {
     if (!isObj(state.waiting) || !WAITING_KINDS.includes(state.waiting.kind)) errors.push(`waiting.kind: a run "waiting" needs one of ${WAITING_KINDS.join(', ')}`);
     else if (state.waiting.kind === 'machine' && !ids.has(state.waiting.part)) errors.push('waiting.part: a run waiting on the machine check names the part it holds');
+    else if (state.waiting.kind === 'prep') checkPrepPointer(state, state.waiting, 'waiting', errors);
   }
+  // A prep pause's step asked ahead, while the parts before it run (69, D-83).
+  if (state.prepAhead !== undefined && state.prepAhead !== null) checkPrepPointer(state, state.prepAhead, 'prepAhead', errors);
+  checkSheet(state, ids, errors);
   // The parts the profile's machine check runs before, as the proposal read them against the plan (D-82).
   if (state.machineParts !== undefined && state.machineParts !== null) {
     if (!Array.isArray(state.machineParts)) errors.push('machineParts: a list of part ids, or null without a machine check');
@@ -489,6 +588,16 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (before && before.authority?.delegated?.length && !s.authority?.delegated) {
       s.authority = { ...(s.authority || {}), delegated: before.authority.delegated };
     }
+    // An answer given to an earlier proposal stays with the same question (or item), same id and text (D-83).
+    if (before) {
+      for (const [key, text] of [['openQuestions', 'question'], ['sheetReview', 'text']]) {
+        if (!Array.isArray(s[key]) || !Array.isArray(before[key])) continue;
+        s[key] = s[key].map((item) => {
+          const old = before[key].find((o) => isObj(o) && isObj(item) && o.id === item.id && o[text] === item[text]);
+          return old && old.answer ? { ...item, answer: old.answer, answeredBy: old.answeredBy, words: old.words ?? null, at: old.at } : item;
+        });
+      }
+    }
     s.parts = (s.parts || []).map((p) => {
       const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, ...p };
       newPartFields(part);
@@ -513,12 +622,13 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   } else {
     if (!isObj(s)) throw new StateError(`event "${ev.event}" needs an existing state`);
   }
+  if (ev.answers !== undefined && ev.event !== 'approve') applyAnswers(s, ev.answers, now);
 
   if (ev.event === 'approve') {
     if (s.status !== 'proposed') throw new StateError(`only a "proposed" run is approved; this one is "${s.status}"`);
     if (s.proposal?.approvedAt) throw new StateError(`the table is already approved (${s.proposal.approvedAt})`);
     if (typeof ev.words !== 'string' || !ev.words) throw new StateError('"approve" needs "words": the person\'s yes, verbatim');
-    for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake']) {
+    for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'answers', 'prepStep']) {
       if (ev[k] !== undefined) throw new StateError(`"approve" is written alone (47): "${k}" goes in the next event`);
     }
     s.proposal.approvedAt = now;
@@ -537,6 +647,9 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (!s.proposal?.approvedAt) throw new StateError('the table is not approved: no launch without proposal.approvedAt');
     const part = findPart(s, ev.part, 'launch');
     if (!isObj(ev.startSha)) throw new StateError('"launch" needs "startSha": one commit per repo of the first part');
+    // Every open question of the plan is answered before the launch, by the person or by its default (68).
+    const open = (Array.isArray(s.openQuestions) ? s.openQuestions : []).filter((q) => isObj(q) && !q.answer).map((q) => q.id);
+    if (open.length) throw new StateError(`open questions without an answer: ${open.join(', ')}; write them with "answers" (the person's words, or "default": true) before the launch (68)`);
     s.status = 'running';
     s.current = part.id;
     part.status = 'working';
@@ -624,6 +737,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     newPartFields(part);
     part.retries += 1;
   }
+  if (ev.prepStep !== undefined) applyPrepStep(s, ev.prepStep, now);
   if (ev.set !== undefined) {
     if (!isObj(ev.set)) throw new StateError('"set" is an object of "dotted.path": value');
     for (const [k, v] of Object.entries(ev.set)) {
@@ -664,8 +778,57 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   return s;
 }
 
+/**
+ * `answers` (68, D-83): the person's answers to the plan's open questions and to the sheet review's
+ * items, while the run is proposed. Each is `{ id, words }` (their words verbatim; `answer`, when
+ * given, is the answer in short, else the words) or `{ id, default: true }` for a question the
+ * person's yes left to the plan's default (`words` may then hold that yes).
+ */
+function applyAnswers(s, answers, now) {
+  if (s.status !== 'proposed') throw new StateError(`"answers" are written while the run is proposed; this one is "${s.status}" (an answer after the launch is a settled.md line)`);
+  if (!Array.isArray(answers) || answers.length === 0) throw new StateError('"answers" is a list of { id, words } or { id, default: true }');
+  for (const a of answers) {
+    if (!isObj(a) || typeof a.id !== 'string' || !a.id) throw new StateError('each answer needs the "id" of its question or item');
+    const q = (Array.isArray(s.openQuestions) ? s.openQuestions : []).find((x) => isObj(x) && x.id === a.id);
+    const r = q ? null : (Array.isArray(s.sheetReview) ? s.sheetReview : []).find((x) => isObj(x) && x.id === a.id);
+    const item = q || r;
+    if (!item) throw new StateError(`no open question or sheet review item "${a.id}"`);
+    if (a.default === true) {
+      if (!q) throw new StateError(`"${a.id}" is a sheet review item: only an open question has a default`);
+      if (typeof q.default !== 'string' || !q.default) throw new StateError(`open question ${a.id} has no default: it needs the person's words`);
+      item.answer = q.default;
+      item.answeredBy = 'default';
+      item.words = typeof a.words === 'string' && a.words ? a.words : null;
+    } else {
+      if (typeof a.words !== 'string' || !a.words) throw new StateError(`answer ${a.id} needs "words": the person's, verbatim`);
+      item.answer = typeof a.answer === 'string' && a.answer ? a.answer : a.words;
+      item.answeredBy = 'person';
+      item.words = a.words;
+    }
+    item.at = now;
+  }
+}
+
+/**
+ * `prepStep` (69, D-83): `{ part, step, words }`, the person's word that a step of a prep pause is
+ * done. Steps are done in their order; the step asked ahead (`prepAhead`) is cleared when it is this one.
+ */
+function applyPrepStep(s, ps, now) {
+  if (!isObj(ps)) throw new StateError('"prepStep" is { part, step, words }');
+  if (!LAUNCHED.includes(s.status)) throw new StateError(`a prep step is done in a launched run; this one is "${s.status}"`);
+  const part = findPart(s, ps.part, 'prepStep');
+  const n = prepStepOf(part, ps.step, 'prepStep');
+  if (typeof ps.words !== 'string' || !ps.words) throw new StateError('"prepStep" needs "words": the person\'s, verbatim');
+  const steps = part.prep.steps;
+  if (steps[n - 1].doneAt) throw new StateError(`prep step ${n} of part ${part.id} is done already`);
+  const ahead = steps.findIndex((st) => !st.doneAt);
+  if (ahead !== n - 1) throw new StateError(`prep step ${ahead + 1} of part ${part.id} comes first: the steps are done in order`);
+  steps[n - 1] = { ...steps[n - 1], doneAt: now, words: ps.words };
+  if (isObj(s.prepAhead) && s.prepAhead.part === part.id && s.prepAhead.step === n) s.prepAhead = null;
+}
+
 function refuseExtras(ev, what) {
-  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry']) {
+  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep']) {
     if (ev[k] !== undefined) throw new StateError(`${what} is written alone (47): "${k}" goes in the next event`);
   }
 }

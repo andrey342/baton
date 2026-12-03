@@ -165,6 +165,94 @@ test('validate asks each status for its fields', () => {
   assert.ok(errors.some((e) => e.startsWith('parts.P1.doneAt')));
 });
 
+test('the plan\'s open questions and the sheet review are answered with "answers", and the launch needs every question answered (68, D-83)', () => {
+  const T = (m) => `2026-12-03T10:0${m}:00Z`;
+  const withSheet = (s) => applyEvent(s, {
+    event: 'propose',
+    state: {
+      ...structuredClone(s), proposal: undefined,
+      openQuestions: [
+        { id: 'Q1', question: 'Which database?', default: 'SQLite', parts: ['A'], answer: null, answeredBy: null },
+        { id: 'Q2', question: 'Who signs the release?', default: null, parts: null, answer: null, answeredBy: null },
+      ],
+      sheetReview: [{ id: 'R1', list: 'requirement', part: 'B', text: 'DB_URL set', evidence: 'unset', state: 'missing', answer: null, answeredBy: null }],
+    },
+  }, { now: T(1) });
+  let s = withSheet(proposedState());
+  assert.deepEqual(validateState(s, { now: new Date(T(9)) }), []);
+  // Written only through answers: set and push are refused.
+  assert.throws(() => applyEvent(s, { event: 'update', set: { 'openQuestions': [] } }, { now: T(2) }), /may not set/);
+  // A question without a default needs the person's words; an unknown id is refused.
+  assert.throws(() => applyEvent(s, { event: 'update', answers: [{ id: 'Q2', default: true }] }, { now: T(2) }), /no default/);
+  assert.throws(() => applyEvent(s, { event: 'update', answers: [{ id: 'Q9', words: 'x' }] }, { now: T(2) }), /no open question/);
+  assert.throws(() => applyEvent(s, { event: 'update', answers: [{ id: 'R1', default: true }] }, { now: T(2) }), /only an open question/);
+  // A change answers one; a new proposal of the same question keeps it.
+  s = applyEvent(s, { event: 'revise', person: 'change', answers: [{ id: 'R1', words: 'R1: la pongo yo' }] }, { now: T(2) });
+  assert.equal(s.sheetReview[0].answer, 'R1: la pongo yo');
+  s = withSheet(s);
+  assert.equal(s.sheetReview[0].answeredBy, 'person');
+  // The yes is written alone (47): its answers go in the next event, before the launch.
+  s = applyEvent(s, { event: 'approve', words: 'sí, lanza; Q2: Ana' }, { now: T(3) });
+  assert.throws(() => applyEvent(s, { event: 'approve', words: 'sí', answers: [{ id: 'Q2', words: 'Ana' }] }, { now: T(3) }), /alone|already approved/);
+  const launch = { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } };
+  assert.throws(() => applyEvent(s, launch, { now: T(4) }), /open questions without an answer: Q1, Q2/);
+  s = applyEvent(s, { event: 'update', answers: [{ id: 'Q1', default: true, words: 'sí, lanza; Q2: Ana' }, { id: 'Q2', answer: 'Ana', words: 'sí, lanza; Q2: Ana' }] }, { now: T(4) });
+  assert.deepEqual(s.openQuestions.map((q) => [q.id, q.answer, q.answeredBy]), [['Q1', 'SQLite', 'default'], ['Q2', 'Ana', 'person']]);
+  s = applyEvent(s, launch, { now: T(5) });
+  assert.deepEqual(validateState(s, { now: new Date(T(9)) }), []);
+  // After the launch an answer is a settled.md line, not the state's.
+  assert.throws(() => applyEvent(s, { event: 'update', answers: [{ id: 'R1', words: 'x' }] }, { now: T(6) }), /proposed/);
+  // Written by hand, a launched run with an open question unanswered is refused.
+  const bad = structuredClone(s);
+  bad.openQuestions[1].answer = null;
+  bad.openQuestions[1].answeredBy = null;
+  assert.ok(validateState(bad, { now: new Date(T(9)) }).some((e) => e.startsWith('openQuestions.Q2: a launched run')));
+  const dup = structuredClone(s);
+  dup.sheetReview[0].id = 'Q1';
+  assert.ok(validateState(dup, { now: new Date(T(9)) }).some((e) => e.includes('the id is used twice')));
+});
+
+test('a prep pause: steps in order, those that expire last, done one by one with the person\'s words (69, D-83)', () => {
+  const t = readTemplate();
+  assert.deepEqual(validateState(t), []);
+  // The template's P3: the sudo step done, the OAuth step left; the run waits on it.
+  t.status = 'waiting';
+  t.waiting = { kind: 'prep', part: 'P3', step: 2 };
+  assert.deepEqual(validateState(t), []);
+  t.waiting.step = 1;
+  assert.ok(validateState(t).some((e) => e === 'waiting.step: step 1 of part P3 is done already'));
+  t.waiting = { kind: 'prep', part: 'P2', step: 1 };
+  assert.ok(validateState(t).some((e) => e.startsWith('waiting.part')));
+  // A step that expires before one that waits for the person, or a step done out of order, is refused.
+  const o = readTemplate();
+  o.parts[2].prep.steps.reverse();
+  assert.ok(validateState(o).some((e) => e.includes('comes before the steps that expire')));
+  const g = readTemplate();
+  g.parts[2].prep.steps[0].doneAt = null;
+  g.parts[2].prep.steps[1].doneAt = '2026-11-01T11:40:00Z';
+  assert.ok(validateState(g).some((e) => e.includes('done before a step ahead of it')));
+  const np = readTemplate();
+  delete np.parts[2].pauseBefore;
+  assert.ok(validateState(np).some((e) => e.includes('a prep pause is a pause before the part')));
+  // prepStep marks the step, in order, and clears the step asked ahead.
+  const s = readTemplate();
+  s.prepAhead = { part: 'P3', step: 2 };
+  assert.deepEqual(validateState(s), []);
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { P3: { 'prep.steps': [] } } }, { now: NOW }), /may not set/);
+  assert.throws(() => applyEvent(s, { event: 'update', prepStep: { part: 'P3', step: 1, words: 'hecho' } }, { now: NOW }), /done already/);
+  assert.throws(() => applyEvent(s, { event: 'update', prepStep: { part: 'P3', step: 2 } }, { now: NOW }), /words/);
+  assert.throws(() => applyEvent(s, { event: 'update', prepStep: { part: 'P2', step: 1, words: 'hecho' } }, { now: NOW }), /no prep pause/);
+  const r = applyEvent(s, { event: 'update', person: 'hecho', prepStep: { part: 'P3', step: 2, words: 'hecho, ya entré' } }, { now: NOW });
+  assert.equal(r.parts[2].prep.steps[1].doneAt, NOW);
+  assert.equal(r.parts[2].prep.steps[1].words, 'hecho, ya entré');
+  assert.equal(r.prepAhead, null);
+  assert.deepEqual(validateState(r, { now: new Date(NOW) }), []);
+  // In order: with step 1 open, step 2 is refused.
+  const f = readTemplate();
+  f.parts[2].prep.steps[0].doneAt = null;
+  assert.throws(() => applyEvent(f, { event: 'update', prepStep: { part: 'P3', step: 2, words: 'hecho' } }, { now: NOW }), /step 1 of part P3 comes first/);
+});
+
 test('a part held by the machine check, and a run paused for the usage limit with its reset (D-82)', () => {
   const m = readTemplate();
   m.status = 'waiting';
