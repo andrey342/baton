@@ -3,23 +3,41 @@ import json, os, sys, glob, collections, datetime
 ROOT = sys.argv[1]
 T = os.path.join(ROOT, 'transcripts')
 ses = json.load(open(os.path.join(ROOT, 'sesiones.json'), encoding='utf-8'))
+# Cache-read factor on the input price: 0.1 is the retro's formula, which the analysis's tables use;
+# 0.05 is what the app's cost-state showed (fase4a-fix). Optional third argument.
+CACHE_READ = float(sys.argv[3]) if len(sys.argv) > 3 else 0.1
 
-# USD per million tokens (input, output), as the retro used (prompts/models.md); Fable valued as Opus
-PRICE = {'opus': (4, 20), 'fable': (4, 20), 'sonnet': (2, 10), 'haiku': (1, 5)}
+# USD per million tokens (input, output), official prices cached 2026-11-03 (prompts/models.md).
+# Matched on the model id, most specific first: Fable 5.2 costs 8/40, Fable 5.1 and 5 cost 10/50
+# (fase4a's Fable messages are claude-fable-5-1). Until 2026-12-03 Fable was valued as Opus and Haiku
+# as Haiku 4.5 (1/5).
+PRICE = [
+    ('fable-5-2', (8, 40)), ('mythos-5-2', (8, 40)),
+    ('fable', (10, 50)), ('mythos', (10, 50)),
+    ('opus', (4, 20)), ('sonnet', (2, 10)),
+    ('haiku-4-5', (1, 5)), ('haiku', (0.10, 0.50)),
+]
+# Haiku 5.5's tier: a request whose prompt passes 100K tokens costs 0.50/2.50, five times more.
+HAIKU_LONG = (0.50, 2.50)
+HAIKU_TIER = 100_000
 
-def fam(model):
+def price(model, u):
     m = (model or '').lower()
-    for k in PRICE:
+    for k, p in PRICE:
         if k in m:
-            return k
+            if k == 'haiku':
+                prompt = u.get('input_tokens', 0) + u.get('cache_creation_input_tokens', 0) + u.get('cache_read_input_tokens', 0)
+                if prompt > HAIKU_TIER:
+                    return HAIKU_LONG
+            return p
     return None
 
 def cost(u, model):
-    f = fam(model)
-    if not f:
+    p = price(model, u)
+    if not p:
         return 0.0
-    pi, po = PRICE[f]
-    i = u.get('input_tokens', 0) + 1.25 * u.get('cache_creation_input_tokens', 0) + 0.1 * u.get('cache_read_input_tokens', 0)
+    pi, po = p
+    i = u.get('input_tokens', 0) + 1.25 * u.get('cache_creation_input_tokens', 0) + CACHE_READ * u.get('cache_read_input_tokens', 0)
     return (i * pi + u.get('output_tokens', 0) * po) / 1e6
 
 owner = {}  # cli id -> (role, part)
@@ -41,7 +59,9 @@ def add(key, d):
     a = agg[key]
     if ts and d.get('type')=='assistant' and u and mid and mid not in seen:
         ph = 'A' if ts < '2026-10-31T03:18:36' else ('B' if ts < '2026-10-31T09:30' else 'C')
-        PH[(key if key.startswith('coord') else key.split(':')[0], ph)] += cost(u, m.get('model'))
+        # a phase row per role of table 2.2: the part is dropped, a subagent keeps its kind
+        role = key if key.startswith('coord') else ':'.join(key.split(':')[:2 if key.startswith('impl-sub') else 1])
+        PH[(role, ph)] += cost(u, m.get('model'))
     if ts:
         a['first'] = min(a['first'] or ts, ts)
         a['last'] = max(a['last'] or ts, ts)
@@ -111,7 +131,9 @@ for k, a in sorted(agg.items()):
     out[k] = {'usd': round(a['usd'], 2), 'msgs': a['msgs'], 'out': a['out'], 'in_total': a['in'] + a['cw'] + a['cr'], 'models': dict(a['models']), 'first': a['first'], 'last': a['last']}
 json.dump({'agg': out, 'subs': {k: v for k, v in subdesc.items()}}, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 print('PHASES'); [print(k, round(v,2)) for k,v in sorted(PH.items())]
+for ph in 'ABC':
+    print('PHASE', ph, round(sum(v for (r, p), v in PH.items() if p == ph), 2))
 tot = sum(a['usd'] for a in agg.values())
-print('TOTAL', round(tot, 2))
+print('TOTAL', round(tot, 2), 'cache read', CACHE_READ)
 for k, a in sorted(out.items(), key=lambda x: -x[1]['usd']):
     print(f"{k:40} {a['usd']:9.2f} {a['msgs']:6} {a['first'][:16] if a['first'] else ''} {a['last'][:16] if a['last'] else ''} {a['models']}")

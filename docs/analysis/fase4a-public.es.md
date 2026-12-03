@@ -22,7 +22,7 @@ Este resumen es para el post de redes. Lleva solo cifras del proceso y fallos de
 | Revisiones y auditorías frescas después | 93 subagentes |
 | Coste estimado (equivalente de API; se pagó con suscripción) | ~2.000 USD |
 | Coste antes / después de la primera entrega | 21 % / 79 % |
-| Peso del coordinador en el coste | 4,5 % |
+| Peso del coordinador en el coste | 4,6 % |
 | Peso de la revisión, en todas sus formas, en el coste | 33 % |
 | Tamaño de la PR más grande | de ~310 archivos en la primera entrega a ~1.900 en la última |
 
@@ -35,7 +35,7 @@ Este resumen es para el post de redes. Lleva solo cifras del proceso y fallos de
   - la persona dejó al coordinador decidir mientras dormía, y todo quedó apuntado con sus palabras literales;
   - nada se saltó una denegación de seguridad;
   - el merge y los borrados irreversibles siempre fueron de la persona.
-- **El coordinador salió barato:** un 4,5 % del coste, aunque su contexto se compactó 12 veces sin perder el estado.
+- **El coordinador salió barato:** un 4,6 % del coste, aunque su contexto se compactó 12 veces sin perder el estado.
 
 ## Qué falló
 

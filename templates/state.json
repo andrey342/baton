@@ -27,10 +27,19 @@
     "root": { "path": "C:/path/to/repo", "branch": "feat/example", "base": "main", "baseSha": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36", "branchSha": "bf54f0bb9fcc79755a125f402d359e4454b55063", "createdBy": "baton" },
     "backend": { "path": "C:/path/to/repo/backend", "branch": "feat/example", "base": "develop", "baseSha": "06b81e55c92e2f277ea6103765188548b6b4c487", "branchSha": null, "createdBy": "baton" }
   },
-  "gates": ["npm test"],
+  "gates": ["npm run lint", { "run": "npm test", "requiresEnv": ["DB_TEST_URL"], "ci": true }],
   "install": "npm ci",
   "reviewRounds": 3,
-  "delivery": { "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null },
+  "delivery": {
+    "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null,
+    "size": [
+      { "at": "2026-11-01T09:59:00Z", "kind": "partial", "outcome": "published", "repos": { "backend": { "files": 12, "added": 340, "deleted": 18, "kinds": { "code": { "files": 7, "added": 260, "deleted": 18 }, "tests": { "files": 4, "added": 70, "deleted": 0 }, "detectors": { "files": 0, "added": 0, "deleted": 0 }, "docs": { "files": 1, "added": 10, "deleted": 0 } } } } }
+    ],
+    "finalReview": [],
+    "emails": null
+  },
+  "scope": { "backend": 30, "root": 10 },
+  "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": ["Preconditions reproducible from an empty organization"], "skills": { "backend": ["backend-review"] } },
   "parts": [
     {
       "id": "P1", "title": "First piece", "repos": ["root"], "status": "done",
@@ -53,10 +62,14 @@
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
-      "rounds": 0, "criticRounds": 0, "reservedRound": null, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null
+      "rounds": 0, "criticRounds": 0, "reservedRound": null, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []
     },
     {
       "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseDeliver": ["backend"],
+      "prep": { "steps": [
+        { "text": "Add your account to the docker-users group (sudo)", "expires": false, "doneAt": "2026-11-01T11:30:00Z", "words": "hecho" },
+        { "text": "Sign in to the staging organization in the browser (the OAuth flow's link expires in 10 minutes)", "expires": true, "doneAt": null }
+      ] },
       "implementer": { "model": "sonnet", "effort": "high", "skills": [], "reason": "Documentation with the design already chosen", "actual": null },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Documentation" },
       "critic": null, "weight": "M", "uses": [], "pauses": [],
@@ -80,8 +93,20 @@
   "branchCreatedBy": "baton",
   "untrackedPolicy": "exclude-local",
   "closedAt": null,
+  "reopens": [],
+  "addendum": null,
   "closing": { "phase": null, "steps": [], "sessions": [] },
-  "archiveSessions": false,
+  "archiveSessions": true,
+  "machineParts": null,
+  "openQuestions": [
+    { "id": "Q1", "question": "Which database do the tests run against?", "default": "SQLite in memory", "parts": ["P2"], "answer": "PostgreSQL in Docker", "answeredBy": "person", "words": "Q1: Postgres en Docker", "at": "2026-11-01T10:05:10Z" },
+    { "id": "Q2", "question": "Keep the old /login route for one release?", "default": "yes", "parts": null, "answer": "yes", "answeredBy": "default", "words": "Sí, lanza cada parte en su sesión con esta tabla", "at": "2026-11-01T10:05:10Z" }
+  ],
+  "sheetReview": [
+    { "id": "R1", "list": "requirement", "part": "P2", "text": "DB_TEST_URL set (the gate npm test needs it)", "evidence": "unset in this chat's environment", "state": "missing", "answer": "la pongo antes de P2", "answeredBy": "person", "words": "R1: la pongo antes de P2", "at": "2026-11-01T10:05:10Z" },
+    { "id": "R2", "list": "classifier", "part": "P2", "text": "The data reset of P2.8 (delegated): auto mode's classifier will likely deny it in the session", "evidence": "lim N4", "state": "warn", "answer": null, "answeredBy": null }
+  ],
+  "prepAhead": null,
   "paused": null,
   "messagesSinceUser": 1,
   "wakesSinceUser": 3,

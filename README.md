@@ -2,7 +2,7 @@
 
 **Run a written plan part by part from one chat in the Claude desktop app. You approve a model for each part. Each part gets its own nested session, a fresh read-only reviewer checks it until OK, and the chat checks the work itself. It answers what the plan settles and asks you the rest, then delivers across one or several repos the way they ask.**
 
-baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, two small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state, and `scripts/findings.mjs`, that logs the reviews' findings. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
+baton is a Claude Code plugin: five skills, two agents (the reviewer, and from 0.4 the explorer, a read-only helper on Haiku for the implementers' lookups), three prompts, some templates and, from 0.3.1, small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state and, from 0.4, adds a line per event to the run's trace, `events.jsonl`, `scripts/findings.mjs`, that logs the reviews' findings, and, from 0.4, `scripts/batches.mjs`, that checks a review's inventory and deals an audit into batches that add up to the diff, `scripts/delivery.mjs`, that measures a delivery's size and finds e-mail addresses in it before it is published, and `scripts/usage.mjs`, that prices the run's sessions for the report's cost per role. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
 
 ```text
 you ──/baton:run docs/plans/x.md──▶ this chat (coordinator)
@@ -25,7 +25,7 @@ you ──«Sí, lanza cada parte…»───────▶ │ 2. launch: br
 - **Node 18 or later** on the `PATH`: the chat writes the run's state through `scripts/state.mjs` (D-73). Without it, `/baton:run` shows its proposal but does not launch.
 - For pull requests: an `origin` remote and `gh` signed in, in each repo.
 
-Tested on Windows 10, in the Claude desktop app for 0.2 and with the Claude Code CLI 2.1.296 for 0.3 (see "Results of the 0.3 round").
+Tested on Windows 10: in the Claude desktop app for 0.2, and with the Claude Code CLI for 0.3 (2.1.296) and 0.4 (2.1.334). See "Results of the 0.4 round" and "Results of the 0.3 round".
 
 ## Install
 
@@ -60,13 +60,14 @@ claude plugin marketplace remove baton --scope user
 1. **Open the repo** in a Code session, in **auto** mode.
 2. **Set it up (optional).** `/baton:setup` (or "configura baton") reads `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `.claude/rules`, the repo's skills and settings and the stack. It says what it found and writes `.claude/baton.json` with only what it detected. `/baton:run` does the same reading on its first run.
 3. **Write the plan.** Talk it through, then `/baton:plan` (or "escribe el plan") saves it from the template. It first checks your answers in earlier runs and shows any clash. A plan written in another format stays as it is: `/baton:plan --adapt <plan>` reads it and writes a map baton uses instead (see "The plan").
-4. **The proposal.** `/baton:run docs/plans/my-plan.md` (or "ejecuta el plan…") creates nothing yet. It shows a table with one row per part: the model and effort of its implementer, its reviewer and an optional Critic, a weight, and a reason that cites the plan section it rests on. Answer «Quiero cambiar algo» or your own words ("baja C a Haiku", "Critic en B") and it shows the table again. `--dry-run` shows the table and what the launch would do.
-5. **The launch: your yes.** «Sí, lanza cada parte en su sesión con esta tabla». The app lets a chat start a session only in a turn you typed, so the yes is always your message. It may carry a delegation too ("…; autorizo el borrado de B.2").
-6. **Follow it in the sidebar.** Each part runs in its own session `baton · <plan title> · <part>`, on the model you approved. Each time one ends a turn, your chat handles it with `/baton:event` (it loads by itself) and says one line. It does not take the session's word: it checks every repo's tree, the commits, the saved reviews and the Critic, then starts the next part. When the app will not let it start a session (a broken chain of automated turns), it leaves a card for you to click.
-7. **When something needs you**, the chat asks with buttons and sends a push notification: a question the plan does not settle, a pause the plan wrote, a blocked part, or a word to go on after nine messages or wake-ups (a push warns at eight). Answer in the chat; your words reach the session verbatim.
+4. **The proposal.** `/baton:run docs/plans/my-plan.md` (or "ejecuta el plan…") creates nothing yet. It shows a table with one row per part: the model and effort of its implementer, its reviewer and an optional Critic, a weight, and a reason that cites the plan section it rests on. Answer «Quiero cambiar algo» or your own words ("baja C a Haiku", "Critic en B") and it shows the table again. `--dry-run` shows the table and what the launch would do. Above the table (from 0.4, D-83) it reviews the sheet as you will live it: what you must have (logins, GitHub Apps, the variables your gates need, checked as set or not, never printed), the steps you will do and those that would bring down your sessions (a restart, `wsl --shutdown`), criteria a part cannot meet on its own, the plan's assumptions with the evidence it found or did not, and delegated actions that auto mode will deny in the session anyway. Then the plan's open questions, each with its default.
+5. **The launch: your yes.** «Sí, lanza cada parte en su sesión con esta tabla». The app lets a chat start a session only in a turn you typed, so the yes is always your message. It may carry a delegation too ("…; autorizo el borrado de B.2"), and your answers to the open questions ("…; Q1: Postgres"): a question you leave takes its default, and one with no default needs your answer before the launch. The answers go to the run's `settled.md` with the question and your words; the plan file is never edited, so its hash stays the same.
+6. **Follow it in the sidebar.** Each part runs in its own session `baton · <plan title> · <part>`, on the model you approved. Each time one ends a turn, your chat handles it with `/baton:event` (it loads by itself) and says one line. It does not take the session's word: it checks every repo's tree, the commits, the saved reviews and the Critic, then starts the next part. When the app will not let it start a session (a broken chain of automated turns), it leaves a card for you to click, and when it will not take a card either (Remote Control), it sends the part to a live session of the run ("Limits of the app").
+7. **When something needs you**, the chat asks with buttons and sends a push notification: a question the plan does not settle, a pause the plan wrote, a blocked part, or a word to go on after nine messages or wake-ups (a push warns at eight). Answer in the chat; your words reach the session verbatim. A pause marked `(prep)` (from 0.4, D-83) only waits for your hands: it asks its steps one at a time, those that expire (an OAuth link) last, and the part starts by itself after your last «Hecho», with no other yes. «adelanta la pausa de C» asks its steps that do not expire while the parts before it run.
 8. **Pause and go on.** "para" (or `/baton:status pause`) pauses: the sessions at work save their state in `pause-<part>.md`. "sigue" or "continúa" picks the run up again, from this chat or from another one, which then becomes the coordinator. "stop" ends the run, keeping its branches.
 9. **Delivery** follows the repos, in `deliveryOrder`. You get the branches as they are, a pull request per repo (the report as its body, the sibling pull requests linked), or a local merge. A pause can deliver some repos first (`deliver: backend`). The repo's own scripts can do the publishing (a `deliver` hook). Nothing is ever forced or deleted.
 10. **Report and close.** `.baton/runs/<run>/report.md` holds the parts, commits per repo, gates, reviews, every decision with its reason, what you answered and what needed you. Once you merge, "cierra" (`/baton:status close`) runs the repo's close hooks, takes each repo back to its base and removes local exclusions.
+11. **Something wrong in the pull request, or more to add** (from 0.4, D-80). Before you merge, «he visto esto en la PR: …» reopens the delivered run: a part `FIX-1` with your words as its brief, on rows you already approved, with its own review rounds, findings and place in the report, on the same branch; the run is `reopened` while it works, then delivered again to the same pull requests, reviewing only what changed. New work rather than a correction is an addendum: `/baton:run --addendum <sheet>` shows a table of the sheet's parts alone, and your yes adds them to the same run, branch and pull requests. Only your own words reopen a run, never a review comment.
 
 ## The plan
 
@@ -105,7 +106,8 @@ deliver: frontend
 - **Parts** are headings starting with Part, Parte, Phase, Fase, Step or Paso and an id. A plan numbered its own way gives `partHeading=<regex with a group id>` on its `baton:` line, or `plan.partHeading` in the profile; for MSG, `^(?:\d+(?:\.\d+)*\s+)?(?<id>P\d+|CA)\b`. The title is never a part.
 - **Acceptance** is the list under a heading or label saying Acceptance, Aceptación, Criteria, Criterios, Done when or Verification, or one line "**Aceptación P1:** …".
 - **`**Repos:**`** names the repos a part works in. Without it, the proposal reads them from the paths the part names.
-- **Pauses.** A heading or line starting with Pause, Pausa, Stop here or Human decision pauses before the next part; `deliver: <repos>` delivers those first. A line that stops before a step ("Parada antes de P2.8") pauses inside the part.
+- **Pauses.** A heading or line starting with Pause, Pausa, Stop here or Human decision pauses before the next part; `deliver: <repos>` delivers those first. A line that stops before a step ("Parada antes de P2.8") pauses inside the part. A pause whose heading says `(prep)` lists the steps you do before the part, those that expire marked `(expires)`: the part starts after your last «Hecho».
+- **Open questions, Requirements and Assumptions** (from 0.4, D-83) are optional sections. An open question is `**Q1** (parts B, C): <question> — default: <answer>`: you answer it with your yes, or it takes its default, and the answer goes to `settled.md`, never into the plan. Requirements and assumptions are checked where a read can, and listed before your yes.
 - **The `baton:` line** takes `mode=cheap|normal|thorough`, `models=B:opus/high`, `delivery=branch|pr|merge|none`, `branch=`, `base=`, `partHeading=` and `decided=§5,§13` (numbered sections that count as decided).
 - **What the plan settles** ("Already decided", the parts, the repo's rules) is what the chat answers from. Anything else comes to you, and your answers go to `settled.md`, which the reviewer reads too.
 - **`/baton:plan --adapt <plan>`** is for a plan in its own format, such as a versioned document. It never changes the plan. It shows the parts, repos, criteria, pauses and partial deliveries it understood, asks what is doubtful, and writes `.baton/runs/_maps/<plan>.json` with the plan's `git hash-object`. `/baton:run` uses the map while the hash matches, and says so when the plan changed.
@@ -120,6 +122,7 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 
 - **The repo can tune it** in `authority`: `allow` hands it rows (`publish` for a repo that wants pull requests without asking), `alwaysAsk` adds its own, and `neverDelegate` keeps rows for you (`ui-design` and `install-software` by default).
 - **You can delegate during the run:** «autorizo el reset de P2.8, la pausa A→B y push/PR». The chat says what it took and refuses in one line what cannot be delegated (credentials and permissions never are). It writes your words to `settled.md` under `## Delegated by the person`, and decides those stops itself with a row "decided under delegation". At your next word, it lists what it decided that way.
+- **The machine, while you are away** (0.4, D-82): the proposal offers to delegate one row, `machine-environment`, with the recommended option («delego machine-environment con la opción recomendada»); never `scope`. Under it the chat may archive or stop the run's own sessions and the containers the profile declares as the run's, and measure again; closing your applications, touching your configuration (`.wslconfig`, Docker's settings) or restarting stays yours. A question of `machine-environment` or `red-gate-environment` also offers «…, and the same for the next ones like it», which turns your answer into a delegation for that kind of stop.
 - **Publishing:** `humanBeforePublish: true` asks before each push, pull request or merge. `"ask-once"` asks once, with everything the run will publish listed.
 - **Earlier runs:** the proposal shows where the plan contradicts something you decided in an earlier run, with your words quoted.
 
@@ -131,16 +134,21 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 |---|---|---|
 | `workspace` | `worktree` | `worktree`: the plan works in its own worktree (one repo). `checkout`: in the folder you use, needed with several repos; one open run per checkout. |
 | `sessions` | `per-part` | `per-plan` keeps 0.2's single session for the whole plan. |
-| `repos` | `root` at `.` | `name`, `path`, `base`, `rules` and `reviewSkills` per repo. |
+| `repos` | `root` at `.` | `name`, `path`, `base`, `rules` and `reviewSkills` per repo. A repo's `reviewSkills` are in the reviewer and Critic rows of every part that touches it, shown in the table, and loaded in every round. |
+| `testDomains` | `example.com`, `example.org`, `example.net`, `.example`, `.test`, `.invalid`, `.localhost` | The e-mail domains the reviewer's personal-data pass and the delivery's e-mail check take as test data; a leading `.` covers every name under it. An address outside them in what a delivery adds stops it before anything is published. |
+| `roles.finalReview` | Opus high, no first round | The final review of each repo's pull request before it is published (0.4, D-78): `model`, `effort`, `firstRound` (`{ "model", "effort" }` for round 1 alone, or null), `axes` (what it checks across every part) and `skills`. `null` turns it off. A plan's `baton: finalReview=…`, `finalReviewFirst=…` override it, and the table shows it. |
+| `sizeAlert` | `×1.5` or `+200` files | When a delivery grew past this against the one before (or the plan's `scope=`), baton asks before publishing. `kinds` holds the globs of `tests`, `detectors` (and baselines) and `docs` for the report's breakdown; the rest is code. `null` turns it off. |
 | `base`, `branchPrefix`, `branch` | the checkout's branch, `baton/` | The plan's branch (the same name in every repo); `branch.createdBy`: `baton`, `hook`, `part:<id>` or `part:first` (each plan's first part). A plan's `baton: branchCreatedBy=…` overrides it for that plan. |
 | `delivery`, `deliveryOrder`, `merge` | `branch`, the repos' order, `never` | `branch`, `pr`, `merge` or `none`, repo by repo in that order. |
 | `humanBeforePublish` | `false` | `true` asks before each publication, `"ask-once"` once for the run. |
 | `authority` | see above | `allow`, `alwaysAsk`, `neverDelegate`. |
-| `hooks` | none | `onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`: the repo's own scripts, run by the chat or by the part's session, with markers such as `{{repoRunId}}` and `{{repo}}`, and the `shell` each runs from (`pwsh` or `bash`, by default `bash`). |
+| `hooks` | none | `onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`: the repo's own scripts, run by the chat or by the part's session, with markers such as `{{repoRunId}}` and `{{repo}}`, and the `shell` each runs from (`pwsh` or `bash`, by default `bash`). `beforePart` may be **the machine check** (0.4, D-82; the template's `$beforePart` is an example): before each part with Docker or E2E, the chat measures the host's free memory and the Docker VM's (`docker run --rm alpine free -m`), lists the run's live sessions and the containers that are not the run's (never touching them), writes it to `machine-<part>.md`, and below your thresholds (`hostFreeMB`, `vmFreeMB`, yours to set; without them it asks nothing) asks you before the part starts. |
+| `archiveVerifiedSessions` | `true` | Archive each part's session once its part is verified done and nothing more goes to it (0.5 to 1 GB each), never one at work and never the last part's before the close. The proposal shows it, and you can say no when approving. |
 | `runsDir` | `.baton/runs` | The folder that holds the runs, in the checkout and in the worktree. Outside `.claude/`, where a session the app starts may not write. |
 | `untrackedPolicy` | `stop` | Untracked files at the start of a checkout run: `stop`, `ignore` or `exclude-local` (excluded in `info/exclude` until the close). |
-| `gates`, `install`, `reviewRounds` | by stack, by lockfile, `3` | As in 0.2. |
-| `models.start`, `modes` | `inherit`/`high`, `sonnet`/`medium` | Where the proposal starts. You always approve the table. |
+| `gates`, `install`, `reviewRounds` | by stack, by lockfile, `3` | As in 0.2. From 0.4 (D-79) a gate may also be an object, `{ "run", "requiresEnv", "ci" }`; a string still works. Every gate reports the tests it ran, skipped and left out on a condition (a variable, a category): those left out count as not run, never as green, and need a declared deviation. `requiresEnv` names the variables some tests need; `ci: true` marks the gate that stands for your CI, which also runs before each delivery that publishes. |
+| `requirements` | none | What you must have before a run (0.4, D-83): `{ "what", "check" }` (a command that only reads, judged by its exit code; `null` when nothing can check it) or `{ "env": "<VAR>" }` (checked as set, never printed). The proposal lists them, with every gate's `requiresEnv`, before your yes. |
+| `models.start`, `modes` | `inherit`/`medium` (`high` before 0.4), `sonnet`/`medium` | Where the proposal starts; it raises a part to `high` when the part is long or its acceptance is subtle. You always approve the table. |
 | `plan.partHeading`, `plan.decided` | none | See "The plan". |
 | `rules`, `notes` | detected | Rule files and the repo's own processes, passed to every brief. |
 
@@ -149,9 +157,14 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 - **0.3 round** (four parts, CLI, Sonnet coordinator): 3.51 USD. Coordinator 2.88 USD (82 %), implementers 0.48 (14 %), reviewers 0.16 (4.5 %, about 0.04 per round). In v0.1 the split was 73 / 24 / 3 %, with the coordinator in the app. B's and C's reviewers are estimated from their tokens, since they share the implementer's model. Its cost grows with its own conversation, since each event reads it again: 0.09 to 0.32 USD per turn in this round, and 0.75 for the delivery of three pull requests.
 - **0.2:** a part's event went from 8.3 calls and 0.39 USD to 3.1 calls and 0.20 USD with an Opus chat.
 
+- **fase4a, MSG** (a real run, `docs/analysis/fase4a.es.md` table 2.2, at the official prices since 0.4): 3,107 USD at the analysis's cache formula, about 2,025 at the app's. Coordinator 4.6 %, implementer sessions 28.1 %, the implementers' work subagents 31.2 % (almost all on Opus), every kind of review 33.1 %.
+
 How to choose:
 - **Run the chat you launch from in Sonnet** unless a part needs an Opus implementer: the app never starts a session on a model above the chat's, and the proposal marks such rows.
-- **Cheap parts on Haiku.** The proposal puts each part where its risk is, and you can lower a row ("C en Haiku") without weakening its reviewer.
+- **Cheap parts on Haiku.** The proposal puts each part where its risk is, and you can lower a row ("C en Haiku") without weakening its reviewer. Above 100K tokens of prompt Haiku 5.5 costs five times more, so its weight counts it at 0.25 in parts sized M or L.
+- **From 0.4** (D-84): implementers start at `medium` effort; a closing part that fixes code goes on Opus, or is split into «evidence» and «fixes»; Critics and audits start on Opus high, with Fable 5.2 (`fable`, 8/40 USD per million tokens) only as an option for round 1 of the Critic of the most concurrent part; and a raise goes in order: a check that proves the failing criterion, one level more of effort, then the next model with less effort. Implementers look things up with `baton:explorer` on Haiku, never `Explore` on their own model.
+- **0.4 round** (four parts and a `FIX-1`, CLI, Sonnet coordinator): 9.78 USD, from `scripts/usage.mjs`. Coordinator 7.62 USD (78 %), implementers 1.29 (13 %), reviewers and the final review's auditors 0.78 (8 %), Critics 0.10 (1 %). The coordinator's turn cost 0.31 to 0.49 USD for most events, 0.97 for the first delivery of three pull requests and 0.80 for the redelivery.
+- **What a run cost** (from 0.4, D-84): the report gives the cost per role (coordinator, implementers, their work subagents and the explorer apart, reviewers, Critics), from `node scripts/usage.mjs` over the sessions' transcripts, and the run's trace, `events.jsonl`, has one line per event (what opened it, the part, the decision, the counters, the start or card). The app's `get_usage` gives only the account's plan limits, which the report adds.
 
 ## 0.3.1
 
@@ -170,16 +183,76 @@ A release of fixes for what broke in real use of 0.3 (the MSG runs analysed in `
   - the shell rule forbids writing files through the shell and lets reads be chained;
   - each hook says the shell it runs from (`shell`: `pwsh` or `bash`).
 
-**Not yet seen live.** 0.3.1 was built by a plan that baton 0.3.0 ran, so no coordinator has run 0.3.1's skills in the app yet. Its scripts are covered by `node --test scripts/`, and the rest only by reading. Not yet seen:
+**Not yet seen live.** 0.3.1 was built by a plan that baton 0.3.0 ran, so no coordinator ran 0.3.1's skills until the 0.4 round, from the CLI with the app's tools stubbed (below). That round saw:
+- starts in event turns with `cwd` left out;
+- the reconciling with `list_sessions` at the parts' events (the two final-review events skipped it, D-85);
+- the watchdog's single «continue».
+
+Still not seen:
 - the write check refused, and a file taken from the app's notes folder;
-- a start with `cwd` left out in an automatic turn;
-- a quiet wake, the reconciling with `list_sessions`, and the watchdog's «continue»;
+- a quiet wake;
 - a late Critic FAIL under the new rule;
 - `bind_pr` refused with the delivery going on, and `archive_session` retried;
 - the close's pull and gitlink check;
 - a hook run from `pwsh`.
 
 The app probes S3 to S6 were not run (D-71), so the effort warning stays and no backup wake is scheduled.
+
+## What 0.4 adds
+
+Quality of what is delivered, and the app's limits seen in real use (`docs/analysis/fase4a.es.md`, 75 proposals). Each change has its entry in [`docs/DECISIONS.md`](docs/DECISIONS.md), D-77 to D-85.
+
+- **Reviews that apply the repo's rules and show it** (D-77):
+  - every review and Critic round opens with an inventory, one row per file of the part's diff with a fact quoted at HEAD, which the chat counts with `scripts/batches.mjs` before it takes a part as done;
+  - the reviewer loads the repos' review skills, checks a rule over its whole glob, makes a personal-data pass and declares its commands;
+  - a Critic FAIL needs a P1 or P2, and with P3s alone it is a PASS with notes.
+- **The final review of each pull request, and the delivery's size** (D-78):
+  - before anything is published, the last part's session reviews each repo's whole pull request in batches, and a 🟠 blocks;
+  - `scripts/delivery.mjs` asks you when the delivery grew past `sizeAlert` or the plan's `scope=`, and stops on an e-mail address outside `testDomains`.
+- **Honest gates** (D-79): tests skipped on a variable or a category count as not run, never green; a gate may say what it needs (`requiresEnv`) and which one is your CI (`ci`), which runs before every delivery that publishes; a red the run caused is never a deviation.
+- **Corrections after the delivery** (D-80): «he visto esto en la PR: …» reopens the run as a `FIX-<n>` part, and `/baton:run --addendum` adds a sheet's parts, both on the same branch and pull requests.
+- **Starts** (D-81): when the app will not start a session, a card, then a live session of the run, then you. Sessions opened ahead wait for 0.5.
+- **The machine and the usage limit** (D-82): a machine check before Docker and E2E parts, the usage limit as a pause with its reset time, and sessions archived by default.
+- **The sheet before the launch** (D-83): what you must have, what you will do, assumptions with their evidence and open questions answered with the yes, before you approve; `(prep)` pauses that ask one step at a time.
+- **Models, the explorer and the trace** (D-84): Fable and Haiku's tier in the weights, closing parts and Critics on Opus, implementers at `medium` with `baton:explorer` on Haiku for lookups, `events.jsonl` with a line per event, and the cost per role in the report.
+
+### Results of the 0.4 round
+
+The round used the same lab as 0.3: three repos with local bare remotes, a stand-in `gh`, a `claude -p` coordinator with the app's session tools stubbed, and real `claude -p` sessions for the parts (D-85, `probes-15.md` in the plan's run folder). The plan had four parts and delivered by `pr` with `scope=backend:1,frontend:2,root:1`.
+
+| Part | Model | What it exercised |
+|---|---|---|
+| A · `count()` | Haiku medium | an inventory that held; its session archived once B's started |
+| B · `remove(id)` | Sonnet medium | a review without its inventory (taken out by the lab) sent back, then a round that held |
+| C · the total line | Haiku medium, Critic Sonnet high | the start refused in an event turn, its card clicked; an inventory with wrong lines sent back; a Critic PASS with one P3 |
+| D · the README | Sonnet medium | killed mid-turn, then «continue» once at your next word; the final review of three pull requests; the size alert |
+| FIX-1 · «Hay 1 nota» | Haiku medium, Critic Sonnet high | «he visto esto en la PR…»: a review NO, its fix and an OK; a question escalated; the redelivery to the same pull request |
+
+- **Your presses:** 7 a run in the app needs: the command, the change, the yes, «¿cómo va?», «Publish it», the PR remark and one answer. The lab's own write refusal cost three more relaunches.
+- **Wakes per part:** A 1, B 2, C 2, D 2, FIX-1 3.
+- **Starts:** 4 started, 1 refused, 1 card clicked. Messages to sessions: 6.
+- **Cost:** 9.78 USD (see "Cost, and which model where").
+- **Two faults found and fixed** (D-85):
+  - a redelivery's final review wrote over the first one's files;
+  - a reviewer quoted a line with backticks of its own in a way the check could not read.
+
+**Not seen live.** The app was a stub, so none of this has been seen in the app:
+- its refusal texts, and a card keeping its model and effort;
+- a card's session waking the chat by itself;
+- the 8 and 9 limits;
+- `stop_session` on a running turn;
+- a real `gh` and `bind_pr`;
+- what archiving frees.
+
+The round's plan did not reach these:
+- the chain past the card (a live session, your question, the subagent's yes) and Remote Control's `create_session`;
+- the watchdog's escalation after a second stop;
+- the machine check and the usage-limit pause;
+- a `(prep)` pause, open questions, `--addendum`;
+- a `ci` gate with conditional tests;
+- the explorer.
+
+The CLI probes of each part (D-77 to D-84) cover most of them with stubs.
 
 ## Results of the 0.3 round
 
@@ -202,7 +275,7 @@ One plan of four parts in a three-repo lab (root, backend and frontend as repos 
 - whether a card keeps the model and effort it was proposed with (baton checks them at its first event);
 - whether a compaction or the tenth wake-up breaks the chain of automated turns.
 
-**Not seen live** (in the app):
+**Not seen live** (in the app), as of 0.3; the current list is the 0.4 round's, above:
 - a start inside a chain of events, a refused start and its card clicked, and an effort raised by an event;
 - the message and wake limits reached;
 - a session stopped mid-turn with `stop_session`, a session gone at «continúa», and a session archived;
@@ -222,17 +295,29 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 
 ## Files
 
-- **In your checkout,** `.baton/runs/<run>/` (the profile's `runsDir`; a session that the app starts may not write under `.claude/`, so runs left `.claude/runs/` in 0.3.1, where earlier runs stay and are still read): `state.json`, `decisions.md`, `report.md`, and at the end a copy of the sessions' files.
+- **In your checkout,** `.baton/runs/<run>/` (the profile's `runsDir`; a session that the app starts may not write under `.claude/`, so runs left `.claude/runs/` in 0.3.1, where earlier runs stay and are still read): `state.json`, `events.jsonl` (the trace, a line per event, from 0.4), `decisions.md`, `report.md`, and at the end a copy of the sessions' files.
   - `.baton/runs/findings.jsonl` collects review and Critic findings across plans, one line each with its round's time, written by `node scripts/findings.mjs log`; `findings.mjs repeated` finds the categories in two or more plans, and each becomes a proposed rule in the report.
   - `.baton/runs/_maps/` holds `--adapt`'s maps.
-- **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md` (the part's `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (later turns of that session, each in its own file), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and `pause-<part>.md`.
+- **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md` (the part's `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (later turns of that session, each in its own file), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md`, `pause-<part>.md` and, for a part that audits by batches, `batches-<part>.json` (written by `node scripts/batches.mjs split`). A reopened run (0.4, D-80) appends its `FIX-<n>` and addendum parts to `brief.md`, under "Parts added after the delivery", and keeps each addendum's sheet as `addendum-<k>.md`; their files carry their ids (`result-FIX-1.md`).
+- **Every review opens with an inventory** (from 0.4, D-77): one row per file of the part's diff, with a fact quoted from that file at HEAD. The chat runs `node scripts/batches.mjs inventory` on the last round before it takes a part as done: it counts the rows itself, looks for the reviewer row's skills, and reads two rows at random.
+- **The final review of the pull request** (from 0.4, D-78): before a delivery that publishes (`pr`, `merge` or a `deliver` hook), the last part's session reviews each repo's whole pull request in batches, one fresh auditor per batch with the repo's review skills, and fixes what they find: a P1 or P2 (🟠) blocks and opens a second round on those files alone; a P3 (🟡) is fixed once and opens nothing; 🟠 still open after two rounds come to you. Its files are `batches-final-<repo>-r<n>.json`, `final-<repo>-r<n>-b<k>.md` and `result-<part>-final.md`; the final review of a redelivery, run by a part added after the delivery, puts that part after the repo (`final-<repo>-FIX-1-r1-b1.md`), so the first one's files stay (D-85).
+- **Before publishing** (from 0.4, D-78), `node scripts/delivery.mjs` measures each repo's delivery (files and lines, split into code, tests, detectors and baseline, docs) and asks you, with a push, when it grew past `sizeAlert`; and it stops the delivery on an e-mail address outside `testDomains` in what the delivery adds. An address that a later commit removed stays in the history: the report then recommends a squash merge, and baton does not merge those commits itself.
 - `/.claude/worktrees/` and `/.baton/runs/` (the `runsDir`) are added to `.git/info/exclude`. The profile is the repo's to commit or not.
 - **`state.json`** is written only by `node scripts/state.mjs apply <state.json> <event>`: the chat says what happened (a part done, a session started, a word of yours) and the script writes it, with the time from the clock and a check of the whole state before each write (D-73). `node scripts/state.mjs validate <state.json>` checks a state by hand.
 - **Windows:** the script reads the event and writes the state as UTF-8. The chat passes the event through a Bash heredoc, PowerShell 7's pipe (UTF-8) or a file written with Write; Windows PowerShell 5.1's pipe is not UTF-8. baton's other files are written with Write and Edit only, which keep them UTF-8: a shell redirection can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
 
+## Limits of the app
+
+Seen in real use (`docs/analysis/fase4a.es.md`, F6 and F13), and what baton does about each (from 0.4, D-81):
+
+- **Remote Control.** A chat you drive through Remote Control was refused both `start_session` and cards (`fase4a`, 05-11, and a demo on 02-11). Another Remote Control coordinator had no `start_session` at all but a `create_session` tool, which started its three parts (`post4c-idem`); baton uses that tool when it is all the chat has. A session started that way does not wake the chat at its turn ends, so its prompt asks it to send the first lines of its result to the chat at each turn end; when that cannot be asked, baton says so with a push, and «sigue» picks the part up. When nothing starts, baton sends the part to a live session of the run that it started, the one of the part just done, set to the part's approved model and effort, as a `per-plan` run would; a session it cannot lower to the row does not take it. With no such session, it asks you, with a push: start it from the desktop app, or say yes to running the part, and its reviews, as subagents of the chat, which it never does without your yes.
+- **Turns opened by another session.** A turn of the chat opened by another session's message (not its turn end), by the end of a background task or by a subagent cannot start a session either. The order is then: `start_session`, a card you click, the part sent to a live session of the run, and your answer last. A card that starts outside the plan's folder writes a `.write-check` first, so a folder the session cannot write stops the part at once.
+- **The account's usage limit** (D-82). When the limit is reached, every session of the run stops until the reset the app names. baton takes it as a pause with that time, never as a failure: the part's session says so in its result (or baton reads it in the session's last lines), the run is `paused` with `resumeAt`, and a push tells you when. Nothing wakes the chat at the reset (whether a scheduled wake can be cancelled was not measured), so say «continúa» after it.
+- **Messages «queued».** The app may answer a message to a session with «queued» (7 of 77 in `fase4a`): it is not lost, but nothing in that turn shows that the session took it. baton counts it as sent, notes it, and checks at the next event that the session took it; one that never opened a turn is the watchdog's stopped part, with one «continue» and then a question to you.
+
 ## Limitations
 
-- **The launch is yours to type.** A turn opened by another session's message or a background event cannot start sessions: baton leaves a card for the next part instead, and you click it.
+- **The launch is yours to type.** The first part starts only from your own message in the desktop app; after that, "Limits of the app" above says what happens when the app will not start a session.
 - **Ten messages and ten wake-ups per word from you.** The app delivers at most 10 messages from a chat to other sessions per message you write, and wakes a chat for at most 10 turn ends in a row without a word from you. baton warns with a push at 8 and stops at 9 with «Continuar».
 - **A model above the chat's** cannot be launched: run the chat on that model, or lower the row.
 - **Empty worktree folders** stay on Windows while a session still uses them as its working folder.

@@ -7,17 +7,39 @@
 //
 // Node 18 or later, no dependencies. The time always comes from this
 // machine's clock, in UTC: an event never carries its own time, and the
-// token "$now" anywhere in an event's values is replaced by it.
+// token "$now" anywhere in an event's values is replaced by it. Each event
+// applied also adds one line to events.jsonl next to the state (the trace, D-84).
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const RUN_STATUSES = ['proposed', 'running', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered', 'stopped', 'dry-run'];
+// `reopened`: a delivered run whose parts added after the delivery are at work (5, D-80):
+// FIX-<n> parts for what the person saw in a pull request, or an addendum's parts.
+export const RUN_STATUSES = ['proposed', 'running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered', 'stopped', 'dry-run'];
 export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
-export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource'];
-export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'update'];
-const LAUNCHED = ['running', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
+// `machine`: a part held before its start because the machine check is below the person's threshold (52, 59, D-82).
+// `prep`: a part held by a prep pause until the person has done its steps (69, D-83).
+export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource', 'machine', 'prep'];
+// The sheet review's five lists, shown before the yes (10, 31, 37, 39, D-83).
+export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier'];
+const ANSWERED_BY = ['person', 'default'];
+// Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
+export const PAUSE_REASONS = ['person', 'usage-limit'];
+export const CLOSING_PHASES = ['review', 'deliver', 'close'];
+export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
+export const REOPEN_KINDS = ['fix', 'addendum'];
+// The trace (12, D-84): each event applied adds a line to events.jsonl, next to state.json, with
+// what opened the turn (`origin`), what was decided, and how a part's session was reached (`start`).
+// person: a message or button of the person (a /baton:status included); session: another session's
+// turn end or message; notification: a subagent's, a task's or a Monitor's notice in this chat.
+export const TRACE_ORIGINS = ['person', 'session', 'notification'];
+// start_session, the card, a message to a live session of the run, create_session, the implementer
+// as a subagent (D-81), or a start the app refused.
+export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
+const TRACE_DECISION_MAX = 300;
+const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
+const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
 const FUTURE_ALLOWED = new Set(['resumeAt']);
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -25,8 +47,10 @@ const RUN_ID_MAX = 40;
 const SESSION_NAME_MAX = 24;
 // Fields only the script's own event logic writes: `set` and `parts` may not touch them.
 // The parts change only through `parts` (by id) and the part events.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries']);
+// `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
+// are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -146,6 +170,173 @@ function checkRow(row, at, errors) {
   }
 }
 
+/** The reopening of a delivered run still at work (no `deliveredAt`), or null (5, D-80). */
+export function openReopening(state) {
+  if (!isObj(state) || !Array.isArray(state.reopens)) return null;
+  return state.reopens.find((r) => isObj(r) && !r.deliveredAt) || null;
+}
+
+/** The highest n of the run's FIX-<n> parts, 0 when it has none. */
+function lastFix(state) {
+  let top = 0;
+  for (const p of Array.isArray(state.parts) ? state.parts : []) {
+    const m = isObj(p) && typeof p.id === 'string' ? FIX_ID_RE.exec(p.id) : null;
+    if (m) top = Math.max(top, Number(m[1]));
+  }
+  return top;
+}
+
+function checkAddedRow(p, label, errors) {
+  checkRow(p.implementer, `${label}.implementer`, errors);
+  checkRow(p.reviewer, `${label}.reviewer`, errors);
+  if (p.critic !== null && p.critic !== undefined) checkRow(p.critic, `${label}.critic`, errors);
+  if (!Array.isArray(p.repos) || p.repos.length === 0) errors.push(`${label}.repos: must list the part's repos`);
+}
+
+/** The reopenings (`reopens`), the parts they added, and an addendum proposed on a delivered run. */
+function checkReopens(state, ids, errors) {
+  const listed = new Map(); // part id → the kind of the reopening that added it
+  if (state.reopens !== undefined && state.reopens !== null) {
+    if (!Array.isArray(state.reopens)) errors.push('reopens: must be a list, one entry per reopening');
+    else state.reopens.forEach((r, n) => {
+      const at = `reopens[${n}]`;
+      if (!isObj(r)) { errors.push(`${at}: must be an object`); return; }
+      if (!REOPEN_KINDS.includes(r.kind)) errors.push(`${at}.kind: "${r.kind}" is not fix or addendum`);
+      if (typeof r.at !== 'string') errors.push(`${at}.at: missing`);
+      if (typeof r.words !== 'string' || !r.words) errors.push(`${at}.words: the person's words, verbatim, are missing`);
+      if (r.deliveredAt !== null && r.deliveredAt !== undefined && typeof r.deliveredAt !== 'string') errors.push(`${at}.deliveredAt: a time, or null while its parts work`);
+      checkShaMap(r.startSha, `${at}.startSha`, errors);
+      if (!Array.isArray(r.parts) || r.parts.length === 0) errors.push(`${at}.parts: must list the parts it added`);
+      else for (const id of r.parts) {
+        if (!ids.has(id)) errors.push(`${at}.parts: "${id}" is not a part`);
+        listed.set(id, r.kind);
+      }
+    });
+  }
+  const open = openReopening(state);
+  if (state.status === 'reopened' && !open) errors.push('reopens: a run "reopened" needs a reopening not delivered yet');
+  if (state.status === 'delivered' && open) errors.push(`reopens: the reopening of ${open.at} is not delivered (deliveredAt) in a run "delivered"`);
+  for (const part of Array.isArray(state.parts) ? state.parts : []) {
+    if (!isObj(part) || typeof part.id !== 'string') continue;
+    const fix = /^FIX-/i.test(part.id);
+    if (fix && !FIX_ID_RE.test(part.id)) errors.push(`parts.${part.id}: a correction's id is FIX-<n>, with n from 1`);
+    if (part.added !== undefined && part.added !== null) {
+      if (!isObj(part.added) || !REOPEN_KINDS.includes(part.added.kind) || typeof part.added.at !== 'string') errors.push(`parts.${part.id}.added: must be { kind: fix | addendum, at }`);
+      else if (listed.get(part.id) !== part.added.kind) errors.push(`parts.${part.id}.added: no reopening of kind ${part.added.kind} lists it`);
+      if (fix && isObj(part.added) && part.added.kind !== 'fix') errors.push(`parts.${part.id}: a FIX-<n> part is added by a reopening of kind fix`);
+    } else if (fix || listed.has(part.id)) errors.push(`parts.${part.id}.added: a part added after the delivery says by which reopening`);
+  }
+  const ad = state.addendum;
+  if (ad === undefined || ad === null) return;
+  if (!isObj(ad)) { errors.push('addendum: must be null or the addendum proposed'); return; }
+  if (typeof ad.sheet !== 'string' || !ad.sheet) errors.push('addendum.sheet: missing');
+  if (!isCount(ad.revisions) || ad.revisions === 0) errors.push('addendum.revisions: must be a count from 1');
+  if (typeof ad.proposedAt !== 'string') errors.push('addendum.proposedAt: missing');
+  // One proposed (or approved) before the reopening began waits for its redelivery (review r1 of part 10, F-01);
+  // one proposed or approved while a reopening works is not, as `applyAddendum` refuses it.
+  const after = (t) => typeof t === 'string' && typeof open?.at === 'string' && t > open.at;
+  if (open && (after(ad.proposedAt) || after(ad.approvedAt))) errors.push(`addendum: proposed or approved while the reopening of ${open.at} is at work; an addendum is proposed once it is delivered`);
+  if (!Array.isArray(ad.parts) || ad.parts.length === 0) { errors.push('addendum.parts: must list the sheet\'s parts'); return; }
+  const seen = new Set();
+  ad.parts.forEach((p, n) => {
+    if (!isObj(p) || typeof p.id !== 'string' || !p.id) { errors.push(`addendum.parts[${n}].id: missing`); return; }
+    const label = `addendum.parts.${p.id}`;
+    if (ids.has(p.id)) errors.push(`${label}: the run has a part ${p.id} already`);
+    if (seen.has(p.id)) errors.push(`${label}: the id is used twice`);
+    seen.add(p.id);
+    if (/^FIX-/i.test(p.id)) errors.push(`${label}: FIX-<n> ids are the corrections'`);
+    checkAddedRow(p, label, errors);
+  });
+}
+
+/**
+ * The plan's open questions (68) and the sheet review's items (10, 31, 37, 39, D-83): written by
+ * the proposal, answered only through an event's `answers`. A question answered by its default
+ * says so; in a launched run every open question holds an answer, the person's or its default.
+ */
+function checkSheet(state, ids, errors) {
+  const seen = new Set();
+  const answered = (item, at, withDefault) => {
+    if (item.answer === null || item.answer === undefined) {
+      if (item.answeredBy !== null && item.answeredBy !== undefined) errors.push(`${at}.answeredBy: set without an answer`);
+      return false;
+    }
+    if (typeof item.answer !== 'string' || !item.answer) errors.push(`${at}.answer: must be the answer's text, or null`);
+    const by = withDefault ? ANSWERED_BY : ['person'];
+    if (!by.includes(item.answeredBy)) errors.push(`${at}.answeredBy: must be one of ${by.join(', ')}`);
+    if (item.answeredBy === 'default' && (typeof item.default !== 'string' || !item.default)) errors.push(`${at}.answeredBy: "default" for a question with no default`);
+    if (typeof item.at !== 'string') errors.push(`${at}.at: the time of the answer is missing`);
+    return true;
+  };
+  const list = (key, each) => {
+    const v = state[key];
+    if (v === undefined || v === null) return;
+    if (!Array.isArray(v)) { errors.push(`${key}: must be a list, or null`); return; }
+    v.forEach((item, n) => {
+      const at0 = `${key}[${n}]`;
+      if (!isObj(item) || typeof item.id !== 'string' || !item.id) { errors.push(`${at0}.id: missing`); return; }
+      const at = `${key}.${item.id}`;
+      if (seen.has(item.id)) errors.push(`${at}: the id is used twice (open questions and the sheet review share their ids)`);
+      seen.add(item.id);
+      if (item.part !== undefined && item.part !== null && !ids.has(item.part)) errors.push(`${at}.part: "${item.part}" is not a part`);
+      if (Array.isArray(item.parts)) for (const id of item.parts) if (!ids.has(id)) errors.push(`${at}.parts: "${id}" is not a part`);
+      each(item, at);
+    });
+  };
+  const launched = LAUNCHED.includes(state.status);
+  list('openQuestions', (q, at) => {
+    if (typeof q.question !== 'string' || !q.question) errors.push(`${at}.question: missing`);
+    if (q.default !== null && q.default !== undefined && (typeof q.default !== 'string' || !q.default)) errors.push(`${at}.default: the default's text, or null`);
+    if (!answered(q, at, true) && launched) errors.push(`${at}: a launched run has an answer for every open question, the person's or its default (68)`);
+  });
+  list('sheetReview', (r, at) => {
+    if (!SHEET_LISTS.includes(r.list)) errors.push(`${at}.list: "${r.list}" is not one of ${SHEET_LISTS.join(', ')}`);
+    if (typeof r.text !== 'string' || !r.text) errors.push(`${at}.text: missing`);
+    answered(r, at, false);
+  });
+}
+
+/**
+ * A `prep` pause before a part (69, D-83): the person's steps, those that expire after those
+ * that wait for them, done in that order. `doneAt` holds a time once the person says a step is done.
+ */
+function checkPrep(part, label, errors) {
+  const prep = part.prep;
+  if (prep === undefined || prep === null) return;
+  const at = `${label}.prep`;
+  if (!isObj(prep) || !Array.isArray(prep.steps) || prep.steps.length === 0) { errors.push(`${at}: needs { steps }, the person's steps in order`); return; }
+  if (!part.pauseBefore) errors.push(`${at}: a prep pause is a pause before the part (pauseBefore)`);
+  let expiring = false;
+  let open = false;
+  prep.steps.forEach((st, n) => {
+    const sat = `${at}.steps[${n}]`;
+    if (!isObj(st) || typeof st.text !== 'string' || !st.text) { errors.push(`${sat}.text: missing`); return; }
+    if (typeof st.expires !== 'boolean') errors.push(`${sat}.expires: true or false`);
+    if (st.expires) expiring = true;
+    else if (expiring) errors.push(`${sat}: a step that waits for the person comes before the steps that expire`);
+    const done = st.doneAt !== null && st.doneAt !== undefined;
+    if (done && typeof st.doneAt !== 'string') errors.push(`${sat}.doneAt: a time, or null`);
+    if (done && open) errors.push(`${sat}: done before a step ahead of it`);
+    if (!done) open = true;
+  });
+}
+
+/** `waiting` (kind prep) or `prepAhead`: the part with a prep pause and the step asked, not done yet. */
+function checkPrepPointer(state, ptr, at, errors) {
+  const part = isObj(ptr) && Array.isArray(state.parts) ? state.parts.find((p) => isObj(p) && p.id === ptr.part) : null;
+  if (!part || !isObj(part.prep) || !Array.isArray(part.prep.steps)) { errors.push(`${at}.part: names a part with a prep pause`); return; }
+  const n = ptr.step;
+  if (!Number.isInteger(n) || n < 1 || n > part.prep.steps.length) errors.push(`${at}.step: one of part ${part.id}'s ${part.prep.steps.length} prep steps`);
+  else if (isObj(part.prep.steps[n - 1]) && part.prep.steps[n - 1].doneAt) errors.push(`${at}.step: step ${n} of part ${part.id} is done already`);
+}
+
+/** The 1-based number of a prep step that exists in a part, or an error. */
+function prepStepOf(part, step, what) {
+  if (!isObj(part?.prep) || !Array.isArray(part.prep.steps)) throw new StateError(`${what}: part ${part?.id} has no prep pause`);
+  if (!Number.isInteger(step) || step < 1 || step > part.prep.steps.length) throw new StateError(`${what}: step ${step} is not one of part ${part.id}'s ${part.prep.steps.length} prep steps`);
+  return step;
+}
+
 /**
  * Every problem in a state, as a list of strings; empty when it is valid.
  * `text` is the file as read, for the duplicate-key check.
@@ -215,7 +406,12 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
     // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43).
     for (const k of ['rounds', 'criticRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    if (part.replacedSessions !== undefined) {
+      if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
+      else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
+    }
     if (v031) for (const k of ['supervisorDecisions', 'rows']) if (!isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    checkPrep(part, label, errors);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
       if (v031 && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "${part.status}"`);
@@ -230,23 +426,62 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   });
 
   if (state.current !== null && state.current !== undefined && !ids.has(state.current)) errors.push(`current: "${state.current}" is not a part`);
-  if (state.status === 'running') {
-    if (state.current === null || state.current === undefined) errors.push('current: a run "running" must name its current part');
+  if (state.status === 'running' || state.status === 'reopened') {
+    if (state.current === null || state.current === undefined) errors.push(`current: a run "${state.status}" must name its current part`);
     else {
       // `done` is the moment between a part's done and what follows it (the next part, the delivery).
       const part = state.parts.find((p) => p && p.id === state.current);
-      if (part && part.status !== 'working' && part.status !== 'done') errors.push(`current: part ${state.current} is "${part.status}", not at work or just done, in a run "running"`);
+      if (part && part.status !== 'working' && part.status !== 'done') errors.push(`current: part ${state.current} is "${part.status}", not at work or just done, in a run "${state.status}"`);
     }
   }
+  checkReopens(state, ids, errors);
   if (state.status === 'waiting') {
     if (!isObj(state.waiting) || !WAITING_KINDS.includes(state.waiting.kind)) errors.push(`waiting.kind: a run "waiting" needs one of ${WAITING_KINDS.join(', ')}`);
+    else if (state.waiting.kind === 'machine' && !ids.has(state.waiting.part)) errors.push('waiting.part: a run waiting on the machine check names the part it holds');
+    else if (state.waiting.kind === 'prep') checkPrepPointer(state, state.waiting, 'waiting', errors);
+  }
+  // A prep pause's step asked ahead, while the parts before it run (69, D-83).
+  if (state.prepAhead !== undefined && state.prepAhead !== null) checkPrepPointer(state, state.prepAhead, 'prepAhead', errors);
+  checkSheet(state, ids, errors);
+  // The parts the profile's machine check runs before, as the proposal read them against the plan (D-82).
+  if (state.machineParts !== undefined && state.machineParts !== null) {
+    if (!Array.isArray(state.machineParts)) errors.push('machineParts: a list of part ids, or null without a machine check');
+    else for (const id of state.machineParts) if (!ids.has(id)) errors.push(`machineParts: "${id}" is not a part`);
   }
   if (state.status === 'paused') {
     const p = state.paused;
     if (!isObj(p) || typeof p.at !== 'string' || typeof p.from !== 'string' || !Array.isArray(p.parts)) errors.push('paused: a run "paused" needs { at, from, parts }');
+    else if (p.reason !== undefined && p.reason !== null) {
+      if (!PAUSE_REASONS.includes(p.reason)) errors.push(`paused.reason: "${p.reason}" is not one of ${PAUSE_REASONS.join(', ')}`);
+      // The usage limit's reset, when the app said it; null when it did not.
+      else if (p.reason === 'usage-limit' && p.resumeAt !== null && (typeof p.resumeAt !== 'string' || !TIME_RE.test(p.resumeAt))) errors.push('paused.resumeAt: a pause for the usage limit holds the reset\'s time, or null when the app gave none');
+    }
   }
   if (state.status === 'closing') {
-    if (!isObj(state.closing) || !['deliver', 'close'].includes(state.closing.phase)) errors.push('closing.phase: a run "closing" needs "deliver" or "close"');
+    // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
+    if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
+  }
+  // The delivery's size, one entry per delivery (3, D-78), the plan's scope and the final review's row.
+  if (isObj(state.delivery) && state.delivery.size !== undefined) {
+    if (!Array.isArray(state.delivery.size)) errors.push('delivery.size: must be a list, one entry per delivery');
+    else state.delivery.size.forEach((e, n) => {
+      const at = `delivery.size[${n}]`;
+      if (!isObj(e) || typeof e.at !== 'string' || !isObj(e.repos)) { errors.push(`${at}: needs { at, kind, repos }`); return; }
+      if (e.kind !== undefined && !['final', 'partial'].includes(e.kind)) errors.push(`${at}.kind: "${e.kind}" is not final or partial`);
+      if (e.outcome !== undefined && e.outcome !== null && !['published', 'branch', 'none'].includes(e.outcome)) errors.push(`${at}.outcome: "${e.outcome}" is not published, branch or none`);
+      for (const [repo, c] of Object.entries(e.repos)) {
+        if (!isObj(c) || !isCount(c.files) || !isCount(c.added) || !isCount(c.deleted)) errors.push(`${at}.repos.${repo}: needs the counts files, added and deleted`);
+      }
+    });
+  }
+  if (state.scope !== undefined && state.scope !== null) {
+    if (!isObj(state.scope)) errors.push('scope: must be null or the files expected per repo');
+    else for (const [repo, n] of Object.entries(state.scope)) if (!isCount(n)) errors.push(`scope.${repo}: must be a count of files`);
+  }
+  if (state.finalReview !== undefined && state.finalReview !== null) {
+    checkRow(state.finalReview, 'finalReview', errors);
+    const first = isObj(state.finalReview) ? state.finalReview.firstRound : null;
+    if (first !== undefined && first !== null) checkRow(first, 'finalReview.firstRound', errors);
   }
   if (state.status === 'delivered' && (!isObj(state.delivery) || typeof state.delivery.mode !== 'string')) errors.push('delivery.mode: missing in a run "delivered"');
   return errors;
@@ -313,6 +548,20 @@ function newPartFields(part) {
   }
 }
 
+// The id a part's `session` held before a write: a string, or null when it has none.
+function sessionIdOf(part) {
+  return isObj(part.session) && typeof part.session.id === 'string' ? part.session.id : null;
+}
+
+// A part whose session id changes keeps the id it lost in `replacedSessions` (D-81): a session
+// this chat replaced (the watchdog's new session, a lost one started again) is never adopted again
+// by its name, even when the turn breaks before the new id is written (review-5-r7, F-01).
+function retireSession(part, before) {
+  if (before === null || sessionIdOf(part) === before) return;
+  if (!Array.isArray(part.replacedSessions)) part.replacedSessions = [];
+  if (!part.replacedSessions.includes(before)) part.replacedSessions.push(before);
+}
+
 function switchCoordinator(state, coordinator, now) {
   if (!isObj(coordinator) || typeof coordinator.sessionId !== 'string') throw new StateError('"coordinator" needs { sessionId, model, effort }');
   // `coordinators` marks a state that 0.3.1 started (it is asked for 0.3.1's fields): a state of 0.3.0
@@ -326,6 +575,48 @@ function switchCoordinator(state, coordinator, now) {
   state.coordinator = { sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null };
 }
 
+// `trace` is only for events.jsonl: it never enters the state.
+function checkTrace(trace) {
+  if (trace === undefined) return;
+  if (!isObj(trace)) throw new StateError('"trace" is { origin, decision, start }, each optional');
+  for (const k of Object.keys(trace)) {
+    if (!['origin', 'decision', 'start'].includes(k)) throw new StateError(`"trace" has no field "${k}": only origin, decision and start`);
+  }
+  if (trace.origin !== undefined && trace.origin !== null && !TRACE_ORIGINS.includes(trace.origin)) throw new StateError(`"trace.origin" must be one of ${TRACE_ORIGINS.join(', ')}; got "${trace.origin}"`);
+  if (trace.start !== undefined && trace.start !== null && !TRACE_STARTS.includes(trace.start)) throw new StateError(`"trace.start" must be one of ${TRACE_STARTS.join(', ')}; got "${trace.start}"`);
+  if (trace.decision !== undefined && trace.decision !== null && (typeof trace.decision !== 'string' || trace.decision.length > TRACE_DECISION_MAX)) {
+    throw new StateError(`"trace.decision" is a short text (at most ${TRACE_DECISION_MAX} characters): the decision in a few words, as its decisions.md row says it`);
+  }
+}
+
+/**
+ * The line an applied event adds to events.jsonl (12, D-84): when, what opened the turn, the part,
+ * the decision, the counters as the event left them, and how a session was reached. Without a
+ * `trace.origin`, an event with `person` came from the person and one with `wake` from a session.
+ */
+export function traceLine(state, ev, now) {
+  const t = isObj(ev.trace) ? ev.trace : {};
+  const partId = typeof ev.part === 'string' ? ev.part : (state.current ?? null);
+  const part = (state.parts || []).find((p) => isObj(p) && p.id === partId) || null;
+  const origin = t.origin ?? (ev.person !== undefined ? 'person' : ev.wake === true ? 'session' : null);
+  return {
+    at: now,
+    event: ev.event,
+    origin,
+    part: partId,
+    decision: t.decision ?? null,
+    start: t.start ?? null,
+    status: state.status ?? null,
+    counters: {
+      messagesSinceUser: state.messagesSinceUser ?? 0,
+      wakesSinceUser: state.wakesSinceUser ?? 0,
+      presses: Array.isArray(state.presses) ? state.presses.length : 0,
+      part: part ? { rows: part.rows ?? 0, supervisorDecisions: part.supervisorDecisions ?? 0, rounds: part.rounds ?? 0, criticRounds: part.criticRounds ?? 0, retries: part.retries ?? 0 } : null,
+    },
+    coordinator: state.coordinator?.sessionId ?? null,
+  };
+}
+
 /**
  * Apply one event to a state (a copy is returned; the input is not changed).
  * `state` is null for "propose" on a run folder with no state yet.
@@ -334,6 +625,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   if (!isObj(rawEvent)) throw new StateError('the event must be a JSON object');
   const ev = replaceNow(rawEvent, now);
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
+  checkTrace(ev.trace);
   let s = state === null ? null : structuredClone(state);
 
   if (ev.event === 'propose') {
@@ -348,6 +640,16 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.proposal = { ...(isObj(s.proposal) ? s.proposal : {}), revisions: before ? (before.proposal?.revisions ?? 0) + 1 : (s.proposal?.revisions ?? 1), approvedAt: null, words: null };
     if (before && before.authority?.delegated?.length && !s.authority?.delegated) {
       s.authority = { ...(s.authority || {}), delegated: before.authority.delegated };
+    }
+    // An answer given to an earlier proposal stays with the same question (or item), same id and text (D-83).
+    if (before) {
+      for (const [key, text] of [['openQuestions', 'question'], ['sheetReview', 'text']]) {
+        if (!Array.isArray(s[key]) || !Array.isArray(before[key])) continue;
+        s[key] = s[key].map((item) => {
+          const old = before[key].find((o) => isObj(o) && isObj(item) && o.id === item.id && o[text] === item[text]);
+          return old && old.answer ? { ...item, answer: old.answer, answeredBy: old.answeredBy, words: old.words ?? null, at: old.at } : item;
+        });
+      }
     }
     s.parts = (s.parts || []).map((p) => {
       const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, ...p };
@@ -373,12 +675,13 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   } else {
     if (!isObj(s)) throw new StateError(`event "${ev.event}" needs an existing state`);
   }
+  if (ev.answers !== undefined && ev.event !== 'approve') applyAnswers(s, ev.answers, now);
 
   if (ev.event === 'approve') {
     if (s.status !== 'proposed') throw new StateError(`only a "proposed" run is approved; this one is "${s.status}"`);
     if (s.proposal?.approvedAt) throw new StateError(`the table is already approved (${s.proposal.approvedAt})`);
     if (typeof ev.words !== 'string' || !ev.words) throw new StateError('"approve" needs "words": the person\'s yes, verbatim');
-    for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake']) {
+    for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'answers', 'prepStep']) {
       if (ev[k] !== undefined) throw new StateError(`"approve" is written alone (47): "${k}" goes in the next event`);
     }
     s.proposal.approvedAt = now;
@@ -397,6 +700,9 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (!s.proposal?.approvedAt) throw new StateError('the table is not approved: no launch without proposal.approvedAt');
     const part = findPart(s, ev.part, 'launch');
     if (!isObj(ev.startSha)) throw new StateError('"launch" needs "startSha": one commit per repo of the first part');
+    // Every open question of the plan is answered before the launch, by the person or by its default (68).
+    const open = (Array.isArray(s.openQuestions) ? s.openQuestions : []).filter((q) => isObj(q) && !q.answer).map((q) => q.id);
+    if (open.length) throw new StateError(`open questions without an answer: ${open.join(', ')}; write them with "answers" (the person's words, or "default": true) before the launch (68)`);
     s.status = 'running';
     s.current = part.id;
     part.status = 'working';
@@ -422,8 +728,10 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
+      const before = sessionIdOf(p);
       const was = isObj(p.session) && p.session.id === given.id ? p.session : {};
       p.session = { archived: false, archiveTries: 0, ...was, ...given };
+      retireSession(p, before);
     }
     if (ev.actual !== undefined) {
       if (!isObj(ev.actual) || typeof ev.actual.model !== 'string') throw new StateError('"actual" needs { model, effort } as get_session gives them');
@@ -455,6 +763,9 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     }
   }
 
+  if (ev.event === 'addendum') applyAddendum(s, ev, now);
+  if (ev.event === 'reopen') applyReopen(s, ev, now);
+
   // ---- what any event may carry
   if (ev.coordinator !== undefined && ev.event !== 'propose') switchCoordinator(s, ev.coordinator, now);
   if (ev.person !== undefined) {
@@ -479,6 +790,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     newPartFields(part);
     part.retries += 1;
   }
+  if (ev.prepStep !== undefined) applyPrepStep(s, ev.prepStep, now);
   if (ev.set !== undefined) {
     if (!isObj(ev.set)) throw new StateError('"set" is an object of "dotted.path": value');
     for (const [k, v] of Object.entries(ev.set)) {
@@ -491,10 +803,12 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     for (const [id, fields] of Object.entries(ev.parts)) {
       const part = findPart(s, id, 'parts');
       if (!isObj(fields)) throw new StateError(`"parts.${id}" is an object of "dotted.path": value`);
+      const before = sessionIdOf(part);
       for (const [k, v] of Object.entries(fields)) {
         guard(k, PART_PROTECTED, `"parts.${id}"`);
         setPath(part, k, v);
       }
+      retireSession(part, before);
     }
   }
   if (ev.push !== undefined) {
@@ -508,8 +822,170 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     }
   }
   if (s.version === 2 && Array.isArray(s.parts)) s.parts.forEach(newPartFields);
+  // While a reopening is at work, the run's "running" is "reopened" (every skill that sets running
+  // after a wait means it); the delivery that follows it closes the reopening (5, D-80).
+  const open = openReopening(s);
+  if (open && s.status === 'running') s.status = 'reopened';
+  if (s.status === 'delivered') for (const r of s.reopens || []) if (isObj(r) && !r.deliveredAt) r.deliveredAt = now;
   s.updatedAt = now;
   return s;
+}
+
+/**
+ * `answers` (68, D-83): the person's answers to the plan's open questions and to the sheet review's
+ * items, while the run is proposed. Each is `{ id, words }` (their words verbatim; `answer`, when
+ * given, is the answer in short, else the words) or `{ id, default: true }` for a question the
+ * person's yes left to the plan's default (`words` may then hold that yes).
+ */
+function applyAnswers(s, answers, now) {
+  if (s.status !== 'proposed') throw new StateError(`"answers" are written while the run is proposed; this one is "${s.status}" (an answer after the launch is a settled.md line)`);
+  if (!Array.isArray(answers) || answers.length === 0) throw new StateError('"answers" is a list of { id, words } or { id, default: true }');
+  for (const a of answers) {
+    if (!isObj(a) || typeof a.id !== 'string' || !a.id) throw new StateError('each answer needs the "id" of its question or item');
+    const q = (Array.isArray(s.openQuestions) ? s.openQuestions : []).find((x) => isObj(x) && x.id === a.id);
+    const r = q ? null : (Array.isArray(s.sheetReview) ? s.sheetReview : []).find((x) => isObj(x) && x.id === a.id);
+    const item = q || r;
+    if (!item) throw new StateError(`no open question or sheet review item "${a.id}"`);
+    if (a.default === true) {
+      if (!q) throw new StateError(`"${a.id}" is a sheet review item: only an open question has a default`);
+      if (typeof q.default !== 'string' || !q.default) throw new StateError(`open question ${a.id} has no default: it needs the person's words`);
+      // A default never replaces the person's own answer, given in a change before the yes (review-13-r1, F-01).
+      if (q.answeredBy === 'person') throw new StateError(`open question ${a.id} is answered by the person already («${q.words}»): a default does not replace it`);
+      item.answer = q.default;
+      item.answeredBy = 'default';
+      item.words = typeof a.words === 'string' && a.words ? a.words : null;
+    } else {
+      if (typeof a.words !== 'string' || !a.words) throw new StateError(`answer ${a.id} needs "words": the person's, verbatim`);
+      item.answer = typeof a.answer === 'string' && a.answer ? a.answer : a.words;
+      item.answeredBy = 'person';
+      item.words = a.words;
+    }
+    item.at = now;
+  }
+}
+
+/**
+ * `prepStep` (69, D-83): `{ part, step, words }`, the person's word that a step of a prep pause is
+ * done. Steps are done in their order; the step asked ahead (`prepAhead`) is cleared when it is this one.
+ */
+function applyPrepStep(s, ps, now) {
+  if (!isObj(ps)) throw new StateError('"prepStep" is { part, step, words }');
+  if (!LAUNCHED.includes(s.status)) throw new StateError(`a prep step is done in a launched run; this one is "${s.status}"`);
+  const part = findPart(s, ps.part, 'prepStep');
+  const n = prepStepOf(part, ps.step, 'prepStep');
+  if (typeof ps.words !== 'string' || !ps.words) throw new StateError('"prepStep" needs "words": the person\'s, verbatim');
+  const steps = part.prep.steps;
+  if (steps[n - 1].doneAt) throw new StateError(`prep step ${n} of part ${part.id} is done already`);
+  const ahead = steps.findIndex((st) => !st.doneAt);
+  if (ahead !== n - 1) throw new StateError(`prep step ${ahead + 1} of part ${part.id} comes first: the steps are done in order`);
+  steps[n - 1] = { ...steps[n - 1], doneAt: now, words: ps.words };
+  if (isObj(s.prepAhead) && s.prepAhead.part === part.id && s.prepAhead.step === n) s.prepAhead = null;
+}
+
+function refuseExtras(ev, what) {
+  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep']) {
+    if (ev[k] !== undefined) throw new StateError(`${what} is written alone (47): "${k}" goes in the next event`);
+  }
+}
+
+/** A part added after the delivery: the fields a proposed part gets, and who added it. */
+function addedPart(p, kind, now) {
+  if (!isObj(p) || typeof p.id !== 'string' || !p.id) throw new StateError('each part added needs its "id"');
+  if (!Array.isArray(p.repos) || p.repos.length === 0) throw new StateError(`part ${p.id} needs "repos": the repos it works in`);
+  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
+  part.status = 'pending';
+  part.added = { kind, at: now };
+  newPartFields(part);
+  return part;
+}
+
+/**
+ * `addendum` (D-80): with `sheet` and `parts`, the sheet's parts proposed on a delivered run, nothing
+ * created; with `words` alone, the person's yes to that table, written alone as the approval is (47).
+ */
+function applyAddendum(s, ev, now) {
+  if (s.version !== 2) throw new StateError('only a version 2 run takes an addendum');
+  if (s.status !== 'delivered' || s.closedAt) throw new StateError(`an addendum is added to a run "delivered" and not closed; this one is "${s.status}"${s.closedAt ? `, closed at ${s.closedAt}` : ''}`);
+  if (typeof ev.words === 'string') {
+    if (ev.sheet !== undefined || ev.addParts !== undefined) throw new StateError('"addendum" with "words" is the yes alone: no "sheet" or "addParts"');
+    refuseExtras(ev, 'the addendum\'s approval');
+    if (!isObj(s.addendum)) throw new StateError('no addendum is proposed: nothing to approve');
+    if (s.addendum.approvedAt) throw new StateError(`the addendum is approved already (${s.addendum.approvedAt})`);
+    if (!ev.words) throw new StateError('"words" is the person\'s yes, verbatim');
+    s.addendum.approvedAt = now;
+    s.addendum.words = ev.words;
+    personSpoke(s, 'approve addendum', now);
+    return;
+  }
+  if (typeof ev.sheet !== 'string' || !ev.sheet) throw new StateError('"addendum" needs "sheet" (the sheet\'s path) and "addParts", or "words" for the yes');
+  if (!Array.isArray(ev.addParts) || ev.addParts.length === 0) throw new StateError('"addendum" needs "addParts": the sheet\'s parts with their rows');
+  const before = isObj(s.addendum) ? s.addendum : null;
+  if (before?.approvedAt) throw new StateError('the addendum is approved already: a change now is not a revision');
+  s.addendum = {
+    sheet: ev.sheet,
+    hash: ev.hash ?? null,
+    parts: ev.addParts.map((p) => structuredClone(p)),
+    revisions: before && before.sheet === ev.sheet ? (before.revisions ?? 0) + 1 : 1,
+    proposedAt: now,
+    approvedAt: null,
+    words: null,
+  };
+}
+
+/**
+ * `reopen` (5, D-80): parts added to a delivered run, which becomes "reopened" while they work.
+ * kind "fix": the FIX-<n> parts of what the person saw in the pull request, in `addParts`;
+ * kind "addendum": the approved addendum's parts. The first starts now, with `startSha`; a FIX
+ * added while a reopening works waits as "pending" after the parts already added.
+ */
+function applyReopen(s, ev, now) {
+  if (s.version !== 2) throw new StateError('only a version 2 run is reopened');
+  if (!REOPEN_KINDS.includes(ev.kind)) throw new StateError('"reopen" needs "kind": fix or addendum');
+  if (typeof ev.words !== 'string' || !ev.words) throw new StateError('"reopen" needs "words": the person\'s words, verbatim');
+  if (s.closedAt) throw new StateError(`the run was closed at ${s.closedAt}: what was merged is a new run's`);
+  const open = openReopening(s);
+  const fresh = !open;
+  if (fresh && s.status !== 'delivered') throw new StateError(`only a run "delivered" is reopened; this one is "${s.status}"`);
+  if (open && (ev.kind !== 'fix' || !['reopened', 'waiting', 'paused'].includes(s.status))) {
+    throw new StateError(`a reopening is under way (${open.at}, run "${s.status}"): only a FIX is added to it, and not while it delivers`);
+  }
+  let parts;
+  const entry = { at: now, kind: ev.kind, words: ev.words, from: s.status, parts: [], startSha: null, deliveredAt: null };
+  if (ev.kind === 'addendum') {
+    if (ev.addParts !== undefined) throw new StateError('an addendum\'s parts come from the approved addendum, not from the event');
+    if (!isObj(s.addendum) || !s.addendum.approvedAt) throw new StateError('no approved addendum: its table needs the person\'s yes first ("addendum" with "words")');
+    parts = s.addendum.parts.map((p) => addedPart(p, 'addendum', now));
+    Object.assign(entry, { sheet: s.addendum.sheet, hash: s.addendum.hash ?? null, approvedAt: s.addendum.approvedAt, revisions: s.addendum.revisions });
+    s.addendum = null;
+  } else {
+    if (!Array.isArray(ev.addParts) || ev.addParts.length === 0) throw new StateError('"reopen" of kind fix needs "addParts": the FIX-<n> parts with their rows');
+    let n = lastFix(s);
+    parts = ev.addParts.map((p) => {
+      n += 1;
+      if (!isObj(p) || p.id !== `FIX-${n}`) throw new StateError(`the next correction is FIX-${n}; got "${isObj(p) ? p.id : p}"`);
+      return addedPart(p, 'fix', now);
+    });
+  }
+  for (const p of parts) {
+    if (s.parts.some((q) => q.id === p.id)) throw new StateError(`the run has a part ${p.id} already`);
+  }
+  entry.parts = parts.map((p) => p.id);
+  if (fresh) {
+    if (!isObj(ev.startSha) || Object.keys(ev.startSha).length === 0) throw new StateError('"reopen" needs "startSha": each repo\'s branch head, where the first part added starts');
+    entry.startSha = ev.startSha;
+    const first = parts[0];
+    first.status = 'working';
+    first.startSha = Object.fromEntries(first.repos.map((r) => [r, ev.startSha[r] ?? null]));
+    first.startedAt = now;
+    if (Object.values(first.startSha).some((sha) => !sha)) throw new StateError(`"startSha" must give a commit for each repo of ${first.id} (${first.repos.join(', ')})`);
+    s.current = first.id;
+    s.status = 'reopened';
+    s.waiting = null;
+    if (isObj(s.closing)) s.closing.phase = null;
+  }
+  s.parts.push(...parts);
+  if (!Array.isArray(s.reopens)) s.reopens = [];
+  s.reopens.push(entry);
 }
 
 /** What the coordinator needs back after a write: the status and the quota (D10). */
@@ -529,6 +1005,7 @@ export function summary(state) {
     quota,
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
+    ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
   };
 }
 
@@ -544,7 +1021,9 @@ export function runId(planPath, { suffix = null, part = null } = {}) {
   const run12 = id.slice(0, 12).replace(/-+$/, '');
   const out = { run: id, run12 };
   if (part !== null) {
-    const session = `baton-${run12}-${String(part).toLowerCase()}`;
+    // A correction's session is `-f<n>`, so FIX-10 and later still fit in 24 characters (D-80).
+    const fix = FIX_ID_RE.exec(String(part).toUpperCase());
+    const session = `baton-${run12}-${fix ? `f${fix[1]}` : String(part).toLowerCase()}`;
     if (session.length > SESSION_NAME_MAX || !/^[a-z0-9-]+$/.test(session)) {
       throw new StateError(`the session name "${session}" is not [a-z0-9-] within ${SESSION_NAME_MAX} characters`);
     }
@@ -584,9 +1063,11 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   }
   const stamp = nowIso(now);
   let next = state;
+  const trace = [];
   events.forEach((ev, n) => {
     try {
       next = applyEvent(next, ev, { now: stamp });
+      trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;
       throw e;
@@ -597,6 +1078,13 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   writeAtomic(stateFile, next);
   const out = summary(next);
   if (repaired.length) out.repaired = repaired.map((k) => `duplicate key kept once: ${k}`);
+  // The trace is written after the state, so a lost line never loses the state; a failure is said.
+  const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');
+  try {
+    fs.appendFileSync(traceFile, trace.map((l) => `${JSON.stringify(l)}\n`).join(''), 'utf8');
+  } catch (e) {
+    out.trace = `not written to ${traceFile}: ${e.message}`;
+  }
   return out;
 }
 

@@ -14,12 +14,33 @@ Options on the `baton:` line, all optional, space-separated `key=value`:
   branchCreatedBy=baton|hook|part:<id>|part:first   who makes this plan's branches (default: the profile's branch.createdBy)
   partHeading=<regex>   headings that are parts, with a named group id, for a plan numbered its own way (e.g. ^(?:\d+(?:\.\d+)*\s+)?(?<id>P\d+|CA)\b)
   decided=§5,§13   numbered sections that count as "Already decided"
+  finalReview=opus/high|off   the final review of the pull request before it is published (the profile's roles.finalReview otherwise)
+  finalReviewFirst=opus/xhigh  the model of that review's first round alone (only when the plan sets it; baton never proposes one)
+  scope=40 | scope=backend:300,frontend:30   the files you expect to deliver, per repo: a first delivery that grows past it asks before publishing
 A plan in another format can stay as it is: /baton:plan --adapt <plan> writes a map baton uses instead.
 -->
 
 ## Already decided
 
 Facts the implementer may need and should not ask about. baton's supervisor answers questions from this section, the parts and the repo's rules; anything not written here comes to you.
+
+- …
+
+## Open questions
+
+What is still open but has an answer to start from. baton lists these before your yes: answer them with it («Q1: Postgres»), or leave one to take its default. The answers go to the run's `settled.md`, with the question and your words; this file is never edited for them, so its hash stays the same. A question with no default needs your answer before the launch. Delete the section if you have none.
+
+- **Q1** (parts B, C): <the question> — default: <the answer taken if you say nothing>
+
+## Requirements
+
+What you must have before the run: a login, a GitHub App on an organization, an environment variable. baton checks what it can and lists the rest before your yes. Delete the section if you have none.
+
+- …
+
+## Assumptions
+
+What this plan takes as true about the code, the data or another system («the API already returns X»). baton looks for evidence of each before your yes and lists what it could not find. Delete the section if you have none.
 
 - …
 
@@ -42,9 +63,30 @@ What to do.
 
 A heading or a line that starts with "Pause" makes baton stop there and ask you to continue, once. Delete it if you want the plan to run through.
 
+<!--
+A pause that only prepares, where you just have to do some steps before the part can start, says (prep) in its heading, as in "Pause before part C (prep)", and lists the steps under it, those that wait for you first and those that expire last, marked (expires): for example, adding your user to the docker-users group (sudo), then signing in to staging through an OAuth link (expires).
+baton asks one step at a time, and part C starts by itself after your last «Done». You can do the steps ahead while the parts before it run («adelanta la pausa de C»); the ones that expire wait for the part before C to be done.
+-->
+
 ## Part C — <last piece>
 
 What to do.
 
 **Acceptance**
 - …
+
+<!--
+A closing part, one that certifies the plan with long repetitions (a full E2E or QA pass, a load run), keeps this order:
+  1. freeze the code: every fix the plan asks for is in;
+  2. the review and the Critic of that code;
+  3. only then the repetitions that certify, which change no code;
+  4. a fix a repetition asks for goes back through review and Critic on what it changed, before the repetitions it touches run again.
+Hours of E2E before a Critic that then finds a defect certify nothing.
+-->
+
+## Final review
+
+Optional: the axes the final review of the pull request checks across every part, before it is published. Delete the section if you have none.
+
+- <an axis, e.g. "every precondition can be reproduced from an empty organization">
+

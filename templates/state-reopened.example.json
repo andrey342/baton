@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "run": "example",
+  "plan": "docs/plans/example.md",
+  "planMap": null,
+  "title": "Example plan",
+  "mode": "normal",
+  "status": "reopened",
+  "iteration": 1,
+  "workspace": "checkout",
+  "sessions": "per-part",
+  "checkout": "C:/path/to/repo",
+  "worktree": null,
+  "runDir": "C:/path/to/repo/.baton/runs/example",
+  "workerRunDir": "C:/path/to/repo/.baton/runs/example",
+  "repoRunId": null,
+  "coordinator": { "sessionId": "local_…", "model": "opus", "effort": "high" },
+  "coordinators": [
+    { "sessionId": "local_…", "model": "opus", "effort": "high", "since": "2026-11-01T10:00:00Z" }
+  ],
+  "proposal": { "approvedAt": "2026-11-01T10:05:00Z", "words": "Sí, lanza cada parte en su sesión con esta tabla", "revisions": 1 },
+  "repos": {
+    "root": { "path": "C:/path/to/repo", "branch": "feat/example", "base": "main", "baseSha": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36", "branchSha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "createdBy": "baton" },
+    "backend": { "path": "C:/path/to/repo/backend", "branch": "feat/example", "base": "develop", "baseSha": "06b81e55c92e2f277ea6103765188548b6b4c487", "branchSha": "cccccccccccccccccccccccccccccccccccccccc", "createdBy": "baton" }
+  },
+  "gates": ["npm run lint", { "run": "npm test", "ci": true }],
+  "install": "npm ci",
+  "reviewRounds": 3,
+  "delivery": {
+    "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"],
+    "repos": { "backend": { "outcome": "pr", "url": "https://github.com/example/backend/pull/12" }, "root": { "outcome": "pr", "url": "https://github.com/example/root/pull/40" } },
+    "partial": [], "prs": [], "url": null, "comment": null, "worktree": "none: checkout",
+    "size": [
+      { "at": "2026-11-01T13:15:00Z", "kind": "final", "outcome": "published", "repos": { "backend": { "files": 12, "added": 340, "deleted": 18 }, "root": { "files": 6, "added": 80, "deleted": 4 } } }
+    ],
+    "finalReview": [
+      { "at": "2026-11-01T13:10:00Z", "repos": ["backend", "root"], "rounds": 1, "orange": 0, "yellow": 2, "open": 0, "heads": { "backend": "cccccccccccccccccccccccccccccccccccccccc", "root": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" } }
+    ],
+    "emails": null
+  },
+  "scope": null,
+  "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": [], "skills": { "backend": ["backend-review"] } },
+  "parts": [
+    {
+      "id": "P1", "title": "First piece", "repos": ["root"], "status": "done",
+      "implementer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Steps prescribed by the plan", "actual": { "model": "claude-sonnet-5-5", "effort": "medium", "at": "2026-11-01T10:06:00Z" } },
+      "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Mechanical part" },
+      "critic": null, "weight": "S", "uses": [], "pauses": [],
+      "session": { "id": "local_…", "name": "baton-example-p1", "transcript": "…/<session>.jsonl", "archived": true, "archiveTries": 0 },
+      "startSha": { "root": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36" }, "endSha": { "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
+      "startedAt": "2026-11-01T10:05:00Z", "doneAt": "2026-11-01T11:00:00Z",
+      "rounds": 2, "criticRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
+      "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] }
+    },
+    {
+      "id": "P2", "title": "Last piece", "repos": ["backend", "root"], "status": "done",
+      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: a public contract (§3)", "actual": { "model": "claude-opus-5-5", "effort": "medium", "at": "2026-11-01T11:01:00Z" } },
+      "reviewer": { "model": "opus", "effort": "high", "skills": ["backend-review"], "reason": "One step above the implementer on a risky part" },
+      "critic": { "model": "opus", "effort": "high", "skills": ["backend-review"], "reason": "Independent acceptance of the contract" },
+      "weight": "L", "uses": [], "pauses": [],
+      "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
+      "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
+      "endSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc", "root": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
+      "startedAt": "2026-11-01T11:00:00Z", "doneAt": "2026-11-01T12:58:00Z",
+      "rounds": 2, "criticRounds": 1, "reservedRound": null, "verdict": "OK", "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T12:57:30Z", "stalled": null,
+      "verified": { "at": "2026-11-01T12:58:00Z", "clean": true, "reviewerModel": "claude-opus-5-5", "deviations": [] }
+    },
+    {
+      "id": "FIX-1", "title": "The total does not round to two decimals", "repos": ["backend"], "status": "working",
+      "added": { "kind": "fix", "at": "2026-11-02T09:00:00Z" },
+      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "P2's row: the last part done in backend", "actual": { "model": "claude-opus-5-5", "effort": "medium", "at": "2026-11-02T09:01:00Z" } },
+      "reviewer": { "model": "opus", "effort": "high", "skills": ["backend-review"], "reason": "P2's row" },
+      "critic": null, "weight": "S", "uses": [], "pauses": [],
+      "session": { "id": "local_…", "name": "baton-example-f1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
+      "startSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc" }, "endSha": null,
+      "startedAt": "2026-11-02T09:00:00Z", "doneAt": null,
+      "rounds": 0, "criticRounds": 0, "reservedRound": null, "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null
+    }
+  ],
+  "current": "FIX-1",
+  "humanBeforePublish": false,
+  "authority": { "allow": [], "alwaysAsk": [], "neverDelegate": ["ui-design", "install-software"], "delegated": [], "publishList": [], "publishApproved": null },
+  "locks": {},
+  "excluded": [],
+  "hooks": {},
+  "branchCreatedBy": "baton",
+  "untrackedPolicy": "stop",
+  "closedAt": null,
+  "reopens": [
+    {
+      "at": "2026-11-02T09:00:00Z", "kind": "fix", "words": "He visto esto en la PR de backend: el total no redondea a dos decimales",
+      "from": "delivered", "parts": ["FIX-1"],
+      "startSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc", "root": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
+      "deliveredAt": null
+    }
+  ],
+  "addendum": null,
+  "closing": { "phase": null, "steps": [], "sessions": [] },
+  "archiveSessions": true,
+  "paused": null,
+  "messagesSinceUser": 1,
+  "wakesSinceUser": 0,
+  "warnedAt8": null,
+  "lastSentAt": "2026-11-02T09:01:00Z",
+  "waiting": null,
+  "presses": [
+    { "at": "2026-11-01T10:00:00Z", "what": "proposal" },
+    { "at": "2026-11-01T10:05:00Z", "what": "approve" },
+    { "at": "2026-11-01T10:05:00Z", "what": "launch" },
+    { "at": "2026-11-02T09:00:00Z", "what": "he visto esto en la PR" }
+  ],
+  "startedAt": "2026-11-01T10:00:00Z",
+  "updatedAt": "2026-11-02T09:01:00Z"
+}

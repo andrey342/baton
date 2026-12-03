@@ -10,11 +10,12 @@ Your role and the rules of every part are in `{{workerRunDir}}/implementer.md`: 
 {{repos}}
 - Run folder for your results and the reviews: `{{workerRunDir}}` (excluded from git).
 - The plan, as launched: `{{planCopy}}`.
+- baton's scripts (`<baton's scripts>` in `implementer.md`): `{{scripts}}`. `batches.mjs` checks a review's inventory and deals an audit into batches ("The review loop", steps 3 and 8, and "The final review").
 - Iteration {{iteration}} of this plan{{iterationNote}}.
 
 ## Before the first part
 
-First step of the first part, before anything else: with the Write tool, write `{{workerRunDir}}/.write-check` holding the UTC time. If the app refuses it, stop there: do not work around it through the shell, and end the turn at once with `status: blocked` and `reason: run folder not writable`, the app's words verbatim and the path where the app put the file, if it says. A later part skips this step.
+First step of the first part, before anything else: with the Write tool, write `{{workerRunDir}}/.write-check` holding the UTC time. If the app refuses it, stop there: do not work around it through the shell, and end the turn at once with `status: blocked` and `reason: run folder not writable`, the app's words verbatim and the path where the app put the file, if it says. A later part skips this step, unless the message that started its session asks for it (a session started outside the part's folder, D-81).
 
 Install command to run once, before anything else, from the folder: {{install}}. The first part's session runs it; a later part's session runs it again only when the folder lacks what it installs. If it fails, end with `status: blocked` and its last lines.
 
@@ -25,6 +26,8 @@ Install command to run once, before anything else, from the folder: {{install}}.
 Skills of this repo to load and follow: {{implementerSkills}}
 
 Gates of this repo, exactly as written: {{gates}}
+
+The command is what is in backticks; a note in parentheses says which variables a gate needs set and whether it is the repo's CI. Each gate's tests ran, skipped and conditional (not run) go into your result, and a red your run caused is fixed, never a deviation: "The gates, honestly" in `implementer.md`. A script you write for a part checks each step's exit code and deletes or overwrites nothing after a step that failed (its rule 11).
 
 ## The repo's own steps
 
@@ -42,24 +45,36 @@ Answers settled while the plan runs are appended to `{{workerRunDir}}/settled.md
 
 {{parts}}
 
+## Subagents
+
+To search the repo, read a long log or sum up a test run, use `baton:explorer` (read-only, on Haiku), never the built-in `Explore`, which runs on your own model; a subagent that edits or decides stays on your part's model. Rule 12 of `implementer.md`.
+
 ## For the reviewer
 
 Review loop: at most {{reviewRounds}} rounds per part. Reviewer subagent: `baton:reviewer` when that type is listed, else `general-purpose` with the text of `{{workerRunDir}}/reviewer.md` (without its frontmatter) at the top of the prompt. Model, effort and skills: the part's **Reviewer** line above, approved by the person with the plan's model table; `run_in_background: false` when the Agent tool takes it, and in any case wait for the verdict before you end the turn.
 
-Prompt for each round (fill the part, its **Review from** line with the start commits of the message that started the part, the round, the previous review and the part's reviewer skills):
+Prompt for each round (fill the part, its **Review from** line with the start commits of the message that started the part, the round, the previous review and the part's reviewer skills; for a part added after the delivery, under "Parts added after the delivery", the file its **Plan:** line names in place of `{{planCopy}}`, here and in the Critic's prompt):
 
-> Review part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line: one "<repo> `<start commit>` in `<path>`" per repo of the part> to `HEAD` in each of those repos. Round <n> of {{reviewRounds}}. Gates: {{gates}}. Run folder with earlier reviews: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous review of this part: <path or "none">. Skills of this repo to load first: <the part's reviewer skills, or "none">. Answer with the review text only, first line `Verdict: OK|NO|BLOCKED`, second line `Model: <your model id>`.
+> Review part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line: one "<repo> `<start commit>` in `<path>`" per repo of the part> to `HEAD` in each of those repos. Round <n> of {{reviewRounds}}. Gates: {{gates}}. Run folder with earlier reviews: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous review of this part: <path or "none">. Skills of this repo to load first: <the part's reviewer skills, or "none">. Test domains for the personal-data pass: {{testDomains}}. Open with the `### Inventory` of every file of the part's diff, read at HEAD. Answer with the review text only, first line `Verdict: OK|NO|BLOCKED`, second line `Model: <your model id>`.
 
 Save each answer verbatim as `{{workerRunDir}}/review-<part>-r<n>.md`: by copy of the Agent tool's own output file with the hash checked when it holds the review alone, else with Write, as step 3 of "The review loop" in `implementer.md` says.
 
 **The Critic**, for a part with a **Critic** line, after its review is OK: the same subagent type with that line's model and effort, and this prompt:
 
-> You are the Critic of part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line, filled> to `HEAD` in each of those repos. Critic round <n>. Gates: {{gates}}. Run folder with the part's reviews and earlier Critic rounds: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous Critic round: <path or "none">. Skills of this repo to load first: <the part's Critic skills, or "none">. Answer with the review text only, first line `Verdict: PASS|FAIL`, second line `Model: <your model id>`.
+> You are the Critic of part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line, filled> to `HEAD` in each of those repos. Critic round <n>. Gates: {{gates}}. Run folder with the part's reviews and earlier Critic rounds: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous Critic round: <path or "none">. Skills of this repo to load first: <the part's Critic skills, or "none">. Test domains for the personal-data pass: {{testDomains}}. A FAIL needs a P1 or a P2; P3s alone are a PASS with notes. Answer with the review text only, first line `Verdict: PASS|FAIL`, second line `Model: <your model id>`.
 
-Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}. A FAIL that comes after the part's last review round gets the reserved round (43): one more review round ("Round <n> of {{reviewRounds}}, the reserved one") and one more Critic round, with no replan, as step 5 of "The review loop" in `implementer.md` says. Review rounds and Critic rounds are counted apart.
+Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL with findings, all of them P3, is a PASS with notes (70): fix the notes and run one more review round, which checks them, without the Critic again. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}. A FAIL that comes after the part's last review round gets the reserved round (43): one more review round ("Round <n> of {{reviewRounds}}, the reserved one") and one more Critic round, with no replan, as step 5 of "The review loop" in `implementer.md` says. Review rounds and Critic rounds are counted apart.
+
+## For the final review
+
+{{finalReview}}
+
+Prompt for each auditor of the final review ("The final review" in `implementer.md`; fill the repo, its base, the round, the batch, the axes and that repo's skills):
+
+> You audit batch <k> of round <n> of the final review of the pull request of repo <repo> (`<path>`, from `<baseSha>` to `HEAD`), for the plan `{{planCopy}}`, before it is published. Your batch: the files of batch <k> in `{{workerRunDir}}/<this round's batches file: batches-final-<repo>-r<n>.json, or batches-final-<repo>-<part>-r<n>.json for a part added after the delivery>`. Axes to check: <the axes, or "none declared: the plan's goal">. Skills of this repo to load first: <that repo's skills, or "none">. Run folder: `{{workerRunDir}}`; settled answers: `{{workerRunDir}}/settled.md`; earlier rounds of the final review: <their files, or "none">. Test domains for the personal-data pass: {{testDomains}}. Follow "As the final review" in your instructions. Answer with the review text only, first line `Verdict: OK|NO`, second line `Model: <your model id>`.
 
 ## How you end
 
-Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says. A turn after the part's `done` (an `entrega`, a `close:` or an `after merge:` message) saves `result-<part>-deliver.md`, `result-<part>-close.md` or `result-<part>-after-merge.md` instead, and never overwrites `result-<part>.md`.
+Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says. A turn after the part's `done` (a `final review`, an `entrega`, a `close:` or an `after merge:` message) saves `result-<part>-final.md`, `result-<part>-deliver.md`, `result-<part>-close.md` or `result-<part>-after-merge.md` instead, and never overwrites `result-<part>.md`.
 
 {{extra}}
