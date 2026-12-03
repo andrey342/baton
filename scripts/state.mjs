@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // baton's run state, written by a script instead of by hand (D-73).
 //
-//   node state.mjs apply <state.json> <event.json | - | '{…}'>
+//   node state.mjs apply <state.json> <event.json | - | '{…}'>   (one event, or a list applied in order)
 //   node state.mjs validate <state.json>
 //   node state.mjs runid <plan.md> [--suffix <n>] [--part <id>]
 //
@@ -221,8 +221,9 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (state.status === 'running') {
     if (state.current === null || state.current === undefined) errors.push('current: a run "running" must name its current part');
     else {
+      // `done` is the moment between a part's done and what follows it (the next part, the delivery).
       const part = state.parts.find((p) => p && p.id === state.current);
-      if (part && part.status !== 'working') errors.push(`current: part ${state.current} is "${part.status}", not "working", in a run "running"`);
+      if (part && part.status !== 'working' && part.status !== 'done') errors.push(`current: part ${state.current} is "${part.status}", not at work or just done, in a run "running"`);
     }
   }
   if (state.status === 'waiting') {
@@ -534,7 +535,7 @@ export function runId(planPath, { suffix = null, part = null } = {}) {
 
 function readEvent(arg) {
   if (arg === '-') return parseJson(fs.readFileSync(0, 'utf8'), 'the event (stdin)');
-  if (arg.trim().startsWith('{')) return parseJson(arg, 'the event');
+  if (/^\s*[[{]/.test(arg)) return parseJson(arg, 'the event');
   return parseJson(fs.readFileSync(arg, 'utf8'), `the event (${arg})`);
 }
 
@@ -545,7 +546,10 @@ function writeAtomic(file, state) {
   fs.renameSync(tmp, file);
 }
 
-export function applyFile(stateFile, event, { now = new Date() } = {}) {
+/** Apply one event, or a list of events in order, to a state file: validated once, written once. */
+export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
+  const events = Array.isArray(eventOrList) ? eventOrList : [eventOrList];
+  if (events.length === 0) throw new StateError('the list of events is empty');
   let state = null;
   let repaired = [];
   if (fs.existsSync(stateFile)) {
@@ -553,10 +557,19 @@ export function applyFile(stateFile, event, { now = new Date() } = {}) {
     state = parseJson(text, stateFile);
     // Written back through JSON.stringify, a key read twice is kept once (the last, as JSON.parse reads it).
     repaired = duplicateKeys(text);
-  } else if (event.event !== 'propose') {
+  } else if (!isObj(events[0]) || events[0].event !== 'propose') {
     throw new StateError(`${stateFile} does not exist: only "propose" creates a state`);
   }
-  const next = applyEvent(state, event, { now: nowIso(now) });
+  const stamp = nowIso(now);
+  let next = state;
+  events.forEach((ev, n) => {
+    try {
+      next = applyEvent(next, ev, { now: stamp });
+    } catch (e) {
+      if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;
+      throw e;
+    }
+  });
   const errors = validateState(next, { now });
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
   writeAtomic(stateFile, next);

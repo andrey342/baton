@@ -116,6 +116,11 @@ test('validate rejects a running run without current', () => {
   t.current = null;
   const errors = validateState(t);
   assert.ok(errors.some((e) => e.includes('a run "running" must name its current part')), errors.join('\n'));
+  // Its current part is at work, or just done (the last part, before the delivery writes its status).
+  t.current = 'P3';
+  assert.ok(validateState(t).some((e) => e.startsWith('current: part P3 is "pending"')));
+  t.current = 'P1';
+  assert.deepEqual(validateState(t), []);
 });
 
 test('validate asks each status for its fields', () => {
@@ -236,6 +241,25 @@ test('apply writes the file only when the result is valid', () => {
   assert.equal(out.status, 'waiting');
   assert.deepEqual(validateFile(file), []);
   assert.deepEqual(fs.readdirSync(dir), ['state.json'], 'no temporary file left');
+});
+
+test('a list of events is applied in order and written once, or not at all', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify(runningState()));
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => applyFile(file, [
+    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, wake: true },
+    { event: 'next', part: 'B' },
+  ]), /event 2 of 2: .*startSha.*nothing was written/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  const out = applyFile(file, [
+    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, wake: true, rows: 1 },
+    { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1 },
+  ]);
+  assert.equal(out.current, 'B');
+  assert.equal(out.wakesSinceUser, 1);
+  assert.equal(out.messagesSinceUser, 1);
 });
 
 test('apply repairs a duplicate key by writing it once', () => {
