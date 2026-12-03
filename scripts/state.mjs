@@ -13,12 +13,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const RUN_STATUSES = ['proposed', 'running', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered', 'stopped', 'dry-run'];
+// `reopened`: a delivered run whose parts added after the delivery are at work (5, D-80):
+// FIX-<n> parts for what the person saw in a pull request, or an addendum's parts.
+export const RUN_STATUSES = ['proposed', 'running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered', 'stopped', 'dry-run'];
 export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
 export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource'];
 export const CLOSING_PHASES = ['review', 'deliver', 'close'];
-export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'update'];
-const LAUNCHED = ['running', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
+export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
+export const REOPEN_KINDS = ['fix', 'addendum'];
+const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
+const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
 const FUTURE_ALLOWED = new Set(['resumeAt']);
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -26,8 +30,8 @@ const RUN_ID_MAX = 40;
 const SESSION_NAME_MAX = 24;
 // Fields only the script's own event logic writes: `set` and `parts` may not touch them.
 // The parts change only through `parts` (by id) and the part events.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries']);
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -147,6 +151,82 @@ function checkRow(row, at, errors) {
   }
 }
 
+/** The reopening of a delivered run still at work (no `deliveredAt`), or null (5, D-80). */
+export function openReopening(state) {
+  if (!isObj(state) || !Array.isArray(state.reopens)) return null;
+  return state.reopens.find((r) => isObj(r) && !r.deliveredAt) || null;
+}
+
+/** The highest n of the run's FIX-<n> parts, 0 when it has none. */
+function lastFix(state) {
+  let top = 0;
+  for (const p of Array.isArray(state.parts) ? state.parts : []) {
+    const m = isObj(p) && typeof p.id === 'string' ? FIX_ID_RE.exec(p.id) : null;
+    if (m) top = Math.max(top, Number(m[1]));
+  }
+  return top;
+}
+
+function checkAddedRow(p, label, errors) {
+  checkRow(p.implementer, `${label}.implementer`, errors);
+  checkRow(p.reviewer, `${label}.reviewer`, errors);
+  if (p.critic !== null && p.critic !== undefined) checkRow(p.critic, `${label}.critic`, errors);
+  if (!Array.isArray(p.repos) || p.repos.length === 0) errors.push(`${label}.repos: must list the part's repos`);
+}
+
+/** The reopenings (`reopens`), the parts they added, and an addendum proposed on a delivered run. */
+function checkReopens(state, ids, errors) {
+  const listed = new Map(); // part id → the kind of the reopening that added it
+  if (state.reopens !== undefined && state.reopens !== null) {
+    if (!Array.isArray(state.reopens)) errors.push('reopens: must be a list, one entry per reopening');
+    else state.reopens.forEach((r, n) => {
+      const at = `reopens[${n}]`;
+      if (!isObj(r)) { errors.push(`${at}: must be an object`); return; }
+      if (!REOPEN_KINDS.includes(r.kind)) errors.push(`${at}.kind: "${r.kind}" is not fix or addendum`);
+      if (typeof r.at !== 'string') errors.push(`${at}.at: missing`);
+      if (typeof r.words !== 'string' || !r.words) errors.push(`${at}.words: the person's words, verbatim, are missing`);
+      if (r.deliveredAt !== null && r.deliveredAt !== undefined && typeof r.deliveredAt !== 'string') errors.push(`${at}.deliveredAt: a time, or null while its parts work`);
+      checkShaMap(r.startSha, `${at}.startSha`, errors);
+      if (!Array.isArray(r.parts) || r.parts.length === 0) errors.push(`${at}.parts: must list the parts it added`);
+      else for (const id of r.parts) {
+        if (!ids.has(id)) errors.push(`${at}.parts: "${id}" is not a part`);
+        listed.set(id, r.kind);
+      }
+    });
+  }
+  const open = openReopening(state);
+  if (state.status === 'reopened' && !open) errors.push('reopens: a run "reopened" needs a reopening not delivered yet');
+  if (state.status === 'delivered' && open) errors.push(`reopens: the reopening of ${open.at} is not delivered (deliveredAt) in a run "delivered"`);
+  for (const part of Array.isArray(state.parts) ? state.parts : []) {
+    if (!isObj(part) || typeof part.id !== 'string') continue;
+    const fix = /^FIX-/i.test(part.id);
+    if (fix && !FIX_ID_RE.test(part.id)) errors.push(`parts.${part.id}: a correction's id is FIX-<n>, with n from 1`);
+    if (part.added !== undefined && part.added !== null) {
+      if (!isObj(part.added) || !REOPEN_KINDS.includes(part.added.kind) || typeof part.added.at !== 'string') errors.push(`parts.${part.id}.added: must be { kind: fix | addendum, at }`);
+      else if (listed.get(part.id) !== part.added.kind) errors.push(`parts.${part.id}.added: no reopening of kind ${part.added.kind} lists it`);
+      if (fix && isObj(part.added) && part.added.kind !== 'fix') errors.push(`parts.${part.id}: a FIX-<n> part is added by a reopening of kind fix`);
+    } else if (fix || listed.has(part.id)) errors.push(`parts.${part.id}.added: a part added after the delivery says by which reopening`);
+  }
+  const ad = state.addendum;
+  if (ad === undefined || ad === null) return;
+  if (!isObj(ad)) { errors.push('addendum: must be null or the addendum proposed'); return; }
+  if (typeof ad.sheet !== 'string' || !ad.sheet) errors.push('addendum.sheet: missing');
+  if (!isCount(ad.revisions) || ad.revisions === 0) errors.push('addendum.revisions: must be a count from 1');
+  if (typeof ad.proposedAt !== 'string') errors.push('addendum.proposedAt: missing');
+  if (open) errors.push('addendum: a reopening is at work; an addendum is proposed once it is delivered');
+  if (!Array.isArray(ad.parts) || ad.parts.length === 0) { errors.push('addendum.parts: must list the sheet\'s parts'); return; }
+  const seen = new Set();
+  ad.parts.forEach((p, n) => {
+    if (!isObj(p) || typeof p.id !== 'string' || !p.id) { errors.push(`addendum.parts[${n}].id: missing`); return; }
+    const label = `addendum.parts.${p.id}`;
+    if (ids.has(p.id)) errors.push(`${label}: the run has a part ${p.id} already`);
+    if (seen.has(p.id)) errors.push(`${label}: the id is used twice`);
+    seen.add(p.id);
+    if (/^FIX-/i.test(p.id)) errors.push(`${label}: FIX-<n> ids are the corrections'`);
+    checkAddedRow(p, label, errors);
+  });
+}
+
 /**
  * Every problem in a state, as a list of strings; empty when it is valid.
  * `text` is the file as read, for the duplicate-key check.
@@ -231,14 +311,15 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   });
 
   if (state.current !== null && state.current !== undefined && !ids.has(state.current)) errors.push(`current: "${state.current}" is not a part`);
-  if (state.status === 'running') {
-    if (state.current === null || state.current === undefined) errors.push('current: a run "running" must name its current part');
+  if (state.status === 'running' || state.status === 'reopened') {
+    if (state.current === null || state.current === undefined) errors.push(`current: a run "${state.status}" must name its current part`);
     else {
       // `done` is the moment between a part's done and what follows it (the next part, the delivery).
       const part = state.parts.find((p) => p && p.id === state.current);
-      if (part && part.status !== 'working' && part.status !== 'done') errors.push(`current: part ${state.current} is "${part.status}", not at work or just done, in a run "running"`);
+      if (part && part.status !== 'working' && part.status !== 'done') errors.push(`current: part ${state.current} is "${part.status}", not at work or just done, in a run "${state.status}"`);
     }
   }
+  checkReopens(state, ids, errors);
   if (state.status === 'waiting') {
     if (!isObj(state.waiting) || !WAITING_KINDS.includes(state.waiting.kind)) errors.push(`waiting.kind: a run "waiting" needs one of ${WAITING_KINDS.join(', ')}`);
   }
@@ -479,6 +560,9 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     }
   }
 
+  if (ev.event === 'addendum') applyAddendum(s, ev, now);
+  if (ev.event === 'reopen') applyReopen(s, ev, now);
+
   // ---- what any event may carry
   if (ev.coordinator !== undefined && ev.event !== 'propose') switchCoordinator(s, ev.coordinator, now);
   if (ev.person !== undefined) {
@@ -532,8 +616,119 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     }
   }
   if (s.version === 2 && Array.isArray(s.parts)) s.parts.forEach(newPartFields);
+  // While a reopening is at work, the run's "running" is "reopened" (every skill that sets running
+  // after a wait means it); the delivery that follows it closes the reopening (5, D-80).
+  const open = openReopening(s);
+  if (open && s.status === 'running') s.status = 'reopened';
+  if (s.status === 'delivered') for (const r of s.reopens || []) if (isObj(r) && !r.deliveredAt) r.deliveredAt = now;
   s.updatedAt = now;
   return s;
+}
+
+function refuseExtras(ev, what) {
+  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry']) {
+    if (ev[k] !== undefined) throw new StateError(`${what} is written alone (47): "${k}" goes in the next event`);
+  }
+}
+
+/** A part added after the delivery: the fields a proposed part gets, and who added it. */
+function addedPart(p, kind, now) {
+  if (!isObj(p) || typeof p.id !== 'string' || !p.id) throw new StateError('each part added needs its "id"');
+  if (!Array.isArray(p.repos) || p.repos.length === 0) throw new StateError(`part ${p.id} needs "repos": the repos it works in`);
+  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
+  part.status = 'pending';
+  part.added = { kind, at: now };
+  newPartFields(part);
+  return part;
+}
+
+/**
+ * `addendum` (D-80): with `sheet` and `parts`, the sheet's parts proposed on a delivered run, nothing
+ * created; with `words` alone, the person's yes to that table, written alone as the approval is (47).
+ */
+function applyAddendum(s, ev, now) {
+  if (s.version !== 2) throw new StateError('only a version 2 run takes an addendum');
+  if (s.status !== 'delivered' || s.closedAt) throw new StateError(`an addendum is added to a run "delivered" and not closed; this one is "${s.status}"${s.closedAt ? `, closed at ${s.closedAt}` : ''}`);
+  if (typeof ev.words === 'string') {
+    if (ev.sheet !== undefined || ev.addParts !== undefined) throw new StateError('"addendum" with "words" is the yes alone: no "sheet" or "addParts"');
+    refuseExtras(ev, 'the addendum\'s approval');
+    if (!isObj(s.addendum)) throw new StateError('no addendum is proposed: nothing to approve');
+    if (s.addendum.approvedAt) throw new StateError(`the addendum is approved already (${s.addendum.approvedAt})`);
+    if (!ev.words) throw new StateError('"words" is the person\'s yes, verbatim');
+    s.addendum.approvedAt = now;
+    s.addendum.words = ev.words;
+    personSpoke(s, 'approve addendum', now);
+    return;
+  }
+  if (typeof ev.sheet !== 'string' || !ev.sheet) throw new StateError('"addendum" needs "sheet" (the sheet\'s path) and "addParts", or "words" for the yes');
+  if (!Array.isArray(ev.addParts) || ev.addParts.length === 0) throw new StateError('"addendum" needs "addParts": the sheet\'s parts with their rows');
+  const before = isObj(s.addendum) ? s.addendum : null;
+  if (before?.approvedAt) throw new StateError('the addendum is approved already: a change now is not a revision');
+  s.addendum = {
+    sheet: ev.sheet,
+    hash: ev.hash ?? null,
+    parts: ev.addParts.map((p) => structuredClone(p)),
+    revisions: before && before.sheet === ev.sheet ? (before.revisions ?? 0) + 1 : 1,
+    proposedAt: now,
+    approvedAt: null,
+    words: null,
+  };
+}
+
+/**
+ * `reopen` (5, D-80): parts added to a delivered run, which becomes "reopened" while they work.
+ * kind "fix": the FIX-<n> parts of what the person saw in the pull request, in `addParts`;
+ * kind "addendum": the approved addendum's parts. The first starts now, with `startSha`; a FIX
+ * added while a reopening works waits as "pending" after the parts already added.
+ */
+function applyReopen(s, ev, now) {
+  if (s.version !== 2) throw new StateError('only a version 2 run is reopened');
+  if (!REOPEN_KINDS.includes(ev.kind)) throw new StateError('"reopen" needs "kind": fix or addendum');
+  if (typeof ev.words !== 'string' || !ev.words) throw new StateError('"reopen" needs "words": the person\'s words, verbatim');
+  if (s.closedAt) throw new StateError(`the run was closed at ${s.closedAt}: what was merged is a new run's`);
+  const open = openReopening(s);
+  const fresh = !open;
+  if (fresh && s.status !== 'delivered') throw new StateError(`only a run "delivered" is reopened; this one is "${s.status}"`);
+  if (open && (ev.kind !== 'fix' || !['reopened', 'waiting', 'paused'].includes(s.status))) {
+    throw new StateError(`a reopening is under way (${open.at}, run "${s.status}"): only a FIX is added to it, and not while it delivers`);
+  }
+  let parts;
+  const entry = { at: now, kind: ev.kind, words: ev.words, from: s.status, parts: [], startSha: null, deliveredAt: null };
+  if (ev.kind === 'addendum') {
+    if (ev.addParts !== undefined) throw new StateError('an addendum\'s parts come from the approved addendum, not from the event');
+    if (!isObj(s.addendum) || !s.addendum.approvedAt) throw new StateError('no approved addendum: its table needs the person\'s yes first ("addendum" with "words")');
+    parts = s.addendum.parts.map((p) => addedPart(p, 'addendum', now));
+    Object.assign(entry, { sheet: s.addendum.sheet, hash: s.addendum.hash ?? null, approvedAt: s.addendum.approvedAt, revisions: s.addendum.revisions });
+    s.addendum = null;
+  } else {
+    if (!Array.isArray(ev.addParts) || ev.addParts.length === 0) throw new StateError('"reopen" of kind fix needs "addParts": the FIX-<n> parts with their rows');
+    let n = lastFix(s);
+    parts = ev.addParts.map((p) => {
+      n += 1;
+      if (!isObj(p) || p.id !== `FIX-${n}`) throw new StateError(`the next correction is FIX-${n}; got "${isObj(p) ? p.id : p}"`);
+      return addedPart(p, 'fix', now);
+    });
+  }
+  for (const p of parts) {
+    if (s.parts.some((q) => q.id === p.id)) throw new StateError(`the run has a part ${p.id} already`);
+  }
+  entry.parts = parts.map((p) => p.id);
+  if (fresh) {
+    if (!isObj(ev.startSha) || Object.keys(ev.startSha).length === 0) throw new StateError('"reopen" needs "startSha": each repo\'s branch head, where the first part added starts');
+    entry.startSha = ev.startSha;
+    const first = parts[0];
+    first.status = 'working';
+    first.startSha = Object.fromEntries(first.repos.map((r) => [r, ev.startSha[r] ?? null]));
+    first.startedAt = now;
+    if (Object.values(first.startSha).some((sha) => !sha)) throw new StateError(`"startSha" must give a commit for each repo of ${first.id} (${first.repos.join(', ')})`);
+    s.current = first.id;
+    s.status = 'reopened';
+    s.waiting = null;
+    if (isObj(s.closing)) s.closing.phase = null;
+  }
+  s.parts.push(...parts);
+  if (!Array.isArray(s.reopens)) s.reopens = [];
+  s.reopens.push(entry);
 }
 
 /** What the coordinator needs back after a write: the status and the quota (D10). */
@@ -553,6 +748,7 @@ export function summary(state) {
     quota,
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
+    ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
   };
 }
 
@@ -568,7 +764,9 @@ export function runId(planPath, { suffix = null, part = null } = {}) {
   const run12 = id.slice(0, 12).replace(/-+$/, '');
   const out = { run: id, run12 };
   if (part !== null) {
-    const session = `baton-${run12}-${String(part).toLowerCase()}`;
+    // A correction's session is `-f<n>`, so FIX-10 and later still fit in 24 characters (D-80).
+    const fix = FIX_ID_RE.exec(String(part).toUpperCase());
+    const session = `baton-${run12}-${fix ? `f${fix[1]}` : String(part).toLowerCase()}`;
     if (session.length > SESSION_NAME_MAX || !/^[a-z0-9-]+$/.test(session)) {
       throw new StateError(`the session name "${session}" is not [a-z0-9-] within ${SESSION_NAME_MAX} characters`);
     }

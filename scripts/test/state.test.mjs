@@ -414,4 +414,153 @@ test('runid: up to 40 characters, and the session name within 24 (D-21)', () => 
   assert.equal(runId('plan.md', { part: 'abcdefghijklm' }).session.length, 24);
   assert.throws(() => runId('plan.md', { part: 'abcdefghijklmn' }), /24/);
   assert.equal(nowIso(new Date('2026-12-03T12:00:00.123Z')), '2026-12-03T12:00:00Z');
+  // A correction's session is -f<n>, so FIX-10 still fits (D-80).
+  assert.equal(runId('docs/plans/Fase 4c: idempotencia.md', { part: 'FIX-1' }).session, 'baton-fase-4c-idem-f1');
+  assert.ok(runId('x/' + 'a'.repeat(30) + '.md', { part: 'FIX-12' }).session.length <= 24);
+});
+
+// ---------------------------------------------------------------- reopening a delivered run (5, D-80)
+
+const LATER = '2026-12-04T09:00:00Z';
+const fixPart = (n, extra = {}) => ({
+  id: `FIX-${n}`, title: `Fix ${n}`, repos: ['root'],
+  implementer: { model: 'opus', effort: 'medium', skills: [], reason: "B's row" }, reviewer: { model: 'opus', effort: 'high', skills: [], reason: "B's row" }, critic: null, weight: 'S',
+  ...extra,
+});
+
+function deliveredState() {
+  let s = runningState();
+  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW });
+  s = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1 }, { now: NOW });
+  return applyEvent(s, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } }, { now: NOW });
+}
+
+test('the example of a reopened run is valid, with its FIX part', () => {
+  const file = path.join(here, '..', '..', 'templates', 'state-reopened.example.json');
+  assert.deepEqual(validateFile(file), []);
+  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(s.status, 'reopened');
+  assert.equal(s.current, 'FIX-1');
+  assert.deepEqual(s.reopens[0].parts, ['FIX-1']);
+  assert.ok('reopens' in readTemplate() && 'addendum' in readTemplate());
+});
+
+test('"he visto esto en la PR" reopens a delivered run with FIX-1 at work, and the redelivery closes it', () => {
+  const d = deliveredState();
+  const words = 'He visto esto en la PR: el total no redondea';
+  const r = applyEvent(d, { event: 'reopen', kind: 'fix', words, person: 'he visto esto en la PR', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER });
+  assert.equal(r.status, 'reopened');
+  assert.equal(r.current, 'FIX-1');
+  const fix = r.parts.find((p) => p.id === 'FIX-1');
+  assert.equal(fix.status, 'working');
+  assert.deepEqual(fix.startSha, { root: SHA('c') });
+  assert.equal(fix.startedAt, LATER);
+  assert.deepEqual(fix.added, { kind: 'fix', at: LATER });
+  assert.equal(fix.rows, 0);
+  assert.deepEqual(r.reopens, [{ at: LATER, kind: 'fix', words, from: 'delivered', parts: ['FIX-1'], startSha: { root: SHA('c') }, deliveredAt: null }]);
+  assert.equal(r.messagesSinceUser, 0);
+  assert.deepEqual(validateState(r, { now: new Date(LATER) }), []);
+  // Back from a wait, "running" is written "reopened" while the reopening works.
+  const w = applyEvent(r, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'FIX-1' } } }, { now: LATER });
+  const back = applyEvent(w, { event: 'update', person: 'sí', set: { status: 'running', waiting: null } }, { now: LATER });
+  assert.equal(back.status, 'reopened');
+  // A second correction while FIX-1 works waits after it.
+  const two = applyEvent(back, { event: 'reopen', kind: 'fix', words: 'y también esto', addParts: [fixPart(2)] }, { now: LATER });
+  assert.equal(two.current, 'FIX-1');
+  assert.equal(two.parts.find((p) => p.id === 'FIX-2').status, 'pending');
+  assert.equal(two.reopens[1].from, 'reopened');
+  // FIX-1 and FIX-2 done, then the redelivery: the reopenings get their deliveredAt.
+  let s = applyEvent(two, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1 }, { now: LATER });
+  s = applyEvent(s, { event: 'next', part: 'FIX-2', startSha: { root: SHA('d') } }, { now: LATER });
+  s = applyEvent(s, { event: 'done', part: 'FIX-2', endSha: { root: SHA('e') }, rounds: 2 }, { now: LATER });
+  assert.deepEqual(validateState(s, { now: new Date(LATER) }), []);
+  s = applyEvent(s, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER });
+  s = applyEvent(s, { event: 'update', set: { status: 'delivered', 'closing.phase': null } }, { now: LATER });
+  assert.equal(s.status, 'delivered');
+  assert.deepEqual(s.reopens.map((x) => x.deliveredAt), [LATER, LATER]);
+  assert.deepEqual(validateState(s, { now: new Date(LATER) }), []);
+  // Delivered again, it may be reopened again: FIX-3 is next.
+  assert.throws(() => applyEvent(s, { event: 'reopen', kind: 'fix', words: 'otra', startSha: { root: SHA('e') }, addParts: [fixPart(1)] }, { now: LATER }), /FIX-3/);
+  assert.equal(applyEvent(s, { event: 'reopen', kind: 'fix', words: 'otra', startSha: { root: SHA('e') }, addParts: [fixPart(3)] }, { now: LATER }).current, 'FIX-3');
+});
+
+test('a reopening needs a delivered run not closed, the words, the next FIX number and each repo\'s start', () => {
+  const d = deliveredState();
+  const ok = { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] };
+  assert.throws(() => applyEvent(runningState(), ok, { now: LATER }), /only a run "delivered"/);
+  assert.throws(() => applyEvent(applyEvent(d, { event: 'update', set: { closedAt: '$now' } }, { now: LATER }), ok, { now: LATER }), /closed/);
+  assert.throws(() => applyEvent(d, { ...ok, words: undefined }, { now: LATER }), /words/);
+  assert.throws(() => applyEvent(d, { ...ok, addParts: [fixPart(2)] }, { now: LATER }), /FIX-1/);
+  assert.throws(() => applyEvent(d, { ...ok, startSha: undefined }, { now: LATER }), /startSha/);
+  assert.throws(() => applyEvent(d, { ...ok, startSha: { backend: SHA('c') } }, { now: LATER }), /each repo/);
+  assert.throws(() => applyEvent(d, { ...ok, addParts: [fixPart(1, { repos: [] })] }, { now: LATER }), /repos/);
+  assert.throws(() => applyEvent(d, { ...ok, kind: 'other' }, { now: LATER }), /fix or addendum/);
+  // While the redelivery is under way, nothing is added to it.
+  const r = applyEvent(d, ok, { now: LATER });
+  const closing = applyEvent(r, { event: 'update', set: { status: 'closing', 'closing.phase': 'deliver' } }, { now: LATER });
+  assert.throws(() => applyEvent(closing, { event: 'reopen', kind: 'fix', words: 'y', addParts: [fixPart(2)] }, { now: LATER }), /under way/);
+  // `set` may not write the reopenings nor a part's `added`.
+  assert.throws(() => applyEvent(r, { event: 'update', set: { reopens: [] } }, { now: LATER }), /reopens/);
+  assert.throws(() => applyEvent(r, { event: 'update', parts: { 'FIX-1': { added: null } } }, { now: LATER }), /added/);
+});
+
+test('validate: a reopened run has a reopening open, a delivered one none, and a FIX part says who added it', () => {
+  const r = applyEvent(deliveredState(), { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER });
+  const now = { now: new Date(LATER) };
+  const a = structuredClone(r);
+  a.reopens[0].deliveredAt = LATER;
+  assert.ok(validateState(a, now).some((e) => e.startsWith('reopens: a run "reopened"')));
+  const b = structuredClone(r);
+  b.status = 'delivered';
+  assert.ok(validateState(b, now).some((e) => e.includes('not delivered (deliveredAt)')));
+  const c = structuredClone(r);
+  delete c.parts.find((p) => p.id === 'FIX-1').added;
+  assert.ok(validateState(c, now).some((e) => e.startsWith('parts.FIX-1.added')));
+  const e = structuredClone(r);
+  e.parts.find((p) => p.id === 'FIX-1').id = 'FIX-01';
+  assert.ok(validateState(e, now).some((x) => x.startsWith('parts.FIX-01: a correction')));
+  const f = structuredClone(r);
+  f.reopens[0].words = '';
+  assert.ok(validateState(f, now).some((x) => x.startsWith('reopens[0].words')));
+});
+
+test('--addendum: the sheet\'s parts proposed on a delivered run, approved alone, then added to the same run', () => {
+  const d = deliveredState();
+  const sheetParts = [
+    { id: 'C', title: 'Three', repos: ['root'], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+    { id: 'D', title: 'Four', repos: ['root'], pauseBefore: true, implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+  ];
+  // Without the yes, no part is added.
+  const p = applyEvent(d, { event: 'addendum', sheet: 'docs/plans/demo-addendum.md', hash: SHA('f'), addParts: sheetParts, person: '/baton:run --addendum' }, { now: LATER });
+  assert.equal(p.status, 'delivered');
+  assert.equal(p.parts.length, 2);
+  assert.equal(p.addendum.revisions, 1);
+  assert.deepEqual(validateState(p, { now: new Date(LATER) }), []);
+  assert.throws(() => applyEvent(p, { event: 'reopen', kind: 'addendum', words: 'sí', startSha: { root: SHA('c') } }, { now: LATER }), /approved addendum/);
+  const revised = applyEvent(p, { event: 'addendum', sheet: 'docs/plans/demo-addendum.md', addParts: sheetParts }, { now: LATER });
+  assert.equal(revised.addendum.revisions, 2);
+  // The yes, alone (47).
+  assert.throws(() => applyEvent(p, { event: 'addendum', words: 'sí', set: { archiveSessions: true } }, { now: LATER }), /alone/);
+  const yes = applyEvent(p, { event: 'addendum', words: 'Sí, añade estas partes' }, { now: LATER });
+  assert.equal(yes.addendum.approvedAt, LATER);
+  assert.equal(yes.presses.at(-1).what, 'approve addendum');
+  assert.throws(() => applyEvent(yes, { event: 'addendum', sheet: 'x.md', addParts: sheetParts }, { now: LATER }), /approved already/);
+  // The launch: same run, same branch, C at work, D pending with its pause, the addendum moved into the reopening.
+  const r = applyEvent(yes, { event: 'reopen', kind: 'addendum', words: 'Sí, añade estas partes', startSha: { root: SHA('c') } }, { now: LATER });
+  assert.equal(r.status, 'reopened');
+  assert.equal(r.current, 'C');
+  assert.equal(r.repos.root.branch, d.repos.root.branch);
+  assert.deepEqual(r.parts.map((x) => [x.id, x.status]), [['A', 'done'], ['B', 'done'], ['C', 'working'], ['D', 'pending']]);
+  assert.equal(r.parts[3].pauseBefore, true);
+  assert.equal(r.addendum, null);
+  assert.equal(r.reopens[0].sheet, 'docs/plans/demo-addendum.md');
+  assert.equal(r.reopens[0].approvedAt, LATER);
+  assert.deepEqual(validateState(r, { now: new Date(LATER) }), []);
+  // Ids the run has, FIX ids, and a run not delivered are refused.
+  const clash = structuredClone(p);
+  clash.addendum.parts[0].id = 'A';
+  assert.ok(validateState(clash, { now: new Date(LATER) }).some((e) => e.startsWith('addendum.parts.A')));
+  assert.throws(() => applyEvent(runningState(), { event: 'addendum', sheet: 'x.md', addParts: sheetParts }, { now: LATER }), /delivered/);
+  assert.throws(() => applyEvent(r, { event: 'reopen', kind: 'addendum', words: 'otra' }, { now: LATER }), /only a FIX/);
 });

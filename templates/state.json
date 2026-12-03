@@ -89,6 +89,8 @@
   "branchCreatedBy": "baton",
   "untrackedPolicy": "exclude-local",
   "closedAt": null,
+  "reopens": [],
+  "addendum": null,
   "closing": { "phase": null, "steps": [], "sessions": [] },
   "archiveSessions": false,
   "paused": null,
