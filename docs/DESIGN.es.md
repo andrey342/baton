@@ -21,6 +21,7 @@ En la 0.3 el diseño B pasa a ser el de por defecto (`sessions: "per-part"`), y 
 - **Gates honestos** (D-79, 0.4): cada gate da los tests ejecutados, saltados y condicionados; un test que no corre por una variable de entorno o por una categoría cuenta como «no ejecutado», nunca como verde, y la parte lo ejecuta o lo declara en `deviations:` con su evidencia, o el coordinador se la devuelve. El perfil acepta `gates[]` como objetos con `requiresEnv` y `ci` (las cadenas de 0.3 siguen valiendo), y el gate `ci` corre antes de cada entrega que publica. Un rojo que causa el diff del run nunca es una desviación: se arregla, o es la fila `scope` con el aviso de regresión. Un script de la parte comprueba cada paso y no borra ni sobrescribe tras uno fallido.
 - **Correctivos, reaperturas y `--addendum`** (D-80, 0.4): un run `delivered` y sin cerrar se reabre con las palabras de la persona en este chat, «he visto esto en la PR: …», nunca con un comentario de la PR. El evento crea una parte `FIX-<n>` con sus palabras literales como brief (una sección de `brief.md`, «Parts added after the delivery»), las filas que la persona ya aprobó en el run, sus rondas, sus hallazgos en `findings.jsonl` y su sitio en el informe; el run pasa a `reopened` mientras trabaja, en la misma rama, y después se entrega otra vez a las mismas PR, con la review final solo de lo que cambió. `/baton:run --addendum <hoja>` propone la tabla solo de las partes de la hoja y, con el sí (escrito solo, como la aprobación), las añade al mismo run. `state.mjs` lo escribe con los eventos `reopen` y `addendum` y la lista `reopens`, cuyo `deliveredAt` cierra la reentrega; mientras dura, un `running` se escribe `reopened`.
 - **Arranques y la cadena de respaldo** (D-81, 0.4): las sesiones abiertas por adelantado (propuesta 40) pasan a 0.5, porque la sonda S4 no se midió. Cuando la app no deja arrancar la sesión de una parte, la cadena es `start_session` (o `create_session` en un chat de Remote Control que solo tenga esa), después la tarjeta, después la parte enviada a una sesión viva del run (la de la parte recién hecha, puesta en el modelo y el esfuerzo aprobados de la fila) y, sin ninguna, la pregunta a la persona; el implementador como subagente del chat coordinador solo va con su sí (fila `subagent-implementer` de `supervisor.md`). Una sesión que arranca fuera de la carpeta de la parte (el reintento sin `cwd`, la tarjeta) escribe primero su `.write-check`. `state.mjs` guarda en `replacedSessions` las sesiones que una parte perdió, para no adoptarlas nunca otra vez por su nombre. El README dice los límites de la app: Remote Control, los turnos abiertos por otra sesión y los mensajes «queued».
+- **La máquina, los límites de uso y la delegación** (D-82, 0.4): un `beforePart` de comprobación de la máquina (`machine`) mide, antes de las partes con Docker o E2E, la memoria libre del host y la de la VM de Docker, lista las sesiones vivas del run y los contenedores ajenos sin tocarlos, lo escribe en `machine-<parte>.md` y, por debajo del umbral de la persona, pregunta antes de arrancar la parte (`waiting.kind: "machine"`). La propuesta ofrece delegar `machine-environment` con la opción recomendada, nunca `scope`; bajo esa delegación el coordinador solo archiva o para sesiones del run y contenedores que el perfil declara. Una pregunta de una fila delegable ofrece «y lo mismo para las siguientes iguales». `archiveVerifiedSessions` es `true` por defecto. El límite de uso de la cuenta es una pausa con `resumeAt`, sin despertar programado. Una desviación aceptada en dos partes va al informe como cambio de perfil propuesto, y las lecciones de `settled.md` se escriben como clase.
 
 ### El estado de una pausa
 
@@ -33,7 +34,9 @@ En la 0.3 el diseño B pasa a ser el de por defecto (`sessions: "per-part"`), y 
   "waiting": null,
   "parts": ["B"],
   "next": null,
-  "held": []
+  "held": [],
+  "reason": "person",
+  "resumeAt": null
 }
 ```
 
@@ -41,6 +44,7 @@ En la 0.3 el diseño B pasa a ser el de por defecto (`sessions: "per-part"`), y 
 - `parts`: las partes que estaban trabajando y recibieron `baton · pausa`.
 - `next`: lo que sigue a una parte que cerró con `done` durante la pausa, el id de la parte siguiente o `"deliver"` si era la última. «continúa» lo trata como cualquier `done`: la pausa propia del plan con su entrega parcial, el arranque de la parte siguiente o la entrega.
 - `held`: los resultados que llegaron durante la pausa y no eran un `done` válido, que «continúa» trata como si acabaran de llegar.
+- `reason` y `resumeAt` (D-82): `person` para el «para» de la persona (o sin la clave, en un estado anterior a 0.4), y `usage-limit` para el límite de uso de la cuenta, con `resumeAt` la hora del reinicio en UTC, o `null` si la app no la dio. Antes de esa hora, «continúa» no manda nada salvo que la persona diga «ya».
 
 ### Archivos de estado en Windows
 

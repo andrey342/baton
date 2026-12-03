@@ -103,6 +103,12 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 - `<category>` · <plans> plans, <findings> findings (<plan ids>): <the proposed rule>
 
+## Proposed profile changes
+
+<Each deviation accepted in two or more parts of this run (51, D-82: the `decisions.md` rows "deviation accepted", grouped by gate and cause, the "repeated" ones first), proposed as one change to `.claude/baton.json` so the next run does not accept it again by hand: a line in `notes`, a gate written as an object (`requiresEnv`, or the command that runs here), a `beforePart`, or the machine check's thresholds. You decide whether to apply it; baton never changes the profile. "None." when no deviation was accepted twice.>
+
+- `<gate>` · accepted in parts <A, C> (<what ran instead, or the cause>): <the change, as the profile would write it, e.g. `"notes": "PSModulePath must hold … before pwsh gates"`>
+
 ## Cost
 
 - Implementer session: <tokens by model, or "see the session's usage card">

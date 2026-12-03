@@ -11,6 +11,19 @@
   "untrackedPolicy": "stop",
   "hooks": {
     "$comment": "Each hook is null or an object, e.g. { \"by\": \"session\", \"run\": \"./scripts/task-pr.ps1 {{repo}}\", \"repo\": \"root\", \"shell\": \"pwsh\" }. shell: \"bash\" (the default) or \"pwsh\", the shell the hook runs from. skills/run/hooks.md has every field.",
+    "$beforePart": {
+      "$comment": "The machine check (52, 59, D-82), an example to copy into beforePart for a repo whose parts run Docker or E2E: before each part it lists, the coordinator measures the host's free memory and the Docker VM's, lists the run's live sessions and the containers that are not the run's (never touching them), writes it all to machine-<part>.md in the run folder, and below a threshold asks the person before the part starts. The thresholds are the person's (MB; null asks nothing); the numbers below are only an example. skills/run/hooks.md, The machine check, has every field.",
+      "by": "coordinator",
+      "machine": {
+        "parts": ["docker", "e2e"],
+        "hostFreeMB": 4096,
+        "vmFreeMB": 2048,
+        "host": "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB",
+        "vm": "docker run --rm alpine free -m",
+        "runContainers": ["myapp-sqlserver", "myapp-*"]
+      },
+      "shell": "pwsh"
+    },
     "onStart": null,
     "beforePart": null,
     "afterPart": null,
@@ -23,6 +36,8 @@
   "deliveryOrder": [],
   "merge": "never",
   "humanBeforePublish": false,
+  "archiveVerifiedSessions": true,
+  "$archiveVerifiedSessions": "true (the default): each part's session is archived once its part is verified done and nothing more will be sent to it, never one at work and never the last part's before the close, which frees 0.5 to 1 GB each (post4c-idem). The proposal's options line shows it, and the person may say no when approving. skills/event/SKILL.md, Archiving sessions.",
   "authority": { "allow": [], "alwaysAsk": [], "neverDelegate": ["ui-design", "install-software"] },
   "gates": [],
   "$gates": "Each gate is a command string, as in 0.3 (\"npm test\"), or an object: { \"run\": \"dotnet test\", \"requiresEnv\": [\"IDENTITY_SQL_CONN\"], \"ci\": true }. run: the command, exactly as written. requiresEnv (optional): the environment variables without which part of its tests do not run; they are checked as set, never printed. ci (optional, false): the gate stands for the repo's CI and also runs before each delivery that publishes. A key that starts with $ is a note, never a setting. skills/setup/detect.md has the rules.",

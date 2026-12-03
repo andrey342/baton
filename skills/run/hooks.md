@@ -4,7 +4,7 @@ Read by `/baton:run` at the launch, and by `/baton:event`, `deliver.md` and `/ba
 
 ## Hooks
 
-`hooks.<name>` is either `{ "by": "coordinator" | "session", "run": "<command>" }` or `{ "by": "session", "text": "<instruction>" }`. It may also have `repo` (the repo it acts on, `root` by default), `shell` and, for `snapshot`, `after` (the repos it waits for). A key of `hooks` that starts with `$` (the template's `$comment`, which shows the shape) is a note, never a hook: it is not listed, run, sent or copied to the state, and a profile "has hooks" only when one of its hooks is not `null`.
+`hooks.<name>` is either `{ "by": "coordinator" | "session", "run": "<command>" }` or `{ "by": "session", "text": "<instruction>" }`; `beforePart` may also be the machine check, `{ "by": "coordinator", "machine": { … } }` ("The machine check" below). It may also have `repo` (the repo it acts on, `root` by default), `shell` and, for `snapshot`, `after` (the repos it waits for). A key of `hooks` that starts with `$` (the template's `$comment`, which shows the shape) is a note, never a hook: it is not listed, run, sent or copied to the state, and a profile "has hooks" only when one of its hooks is not `null`.
 
 **`shell`**, `"pwsh"` or `"bash"`: the shell the hook runs from. A hook without it runs from Bash, as in 0.3.0. A script written for one shell can lose characters when the other launches it: in `post4c-idem`, `task-pr.ps1` run from Bash lost `—` and 🟡 in the pull request's text, and was run again from PowerShell. So:
 - **A coordinator hook** runs with the tool of its shell: `pwsh` with the PowerShell tool, `bash` with the Bash tool. A chat without the PowerShell tool runs a `pwsh` hook from Bash as `pwsh -NoProfile -Command "<the hook>"`, and its `decisions.md` row says so.
@@ -31,7 +31,7 @@ The text that is run, sent or written into the brief never holds a `{{`: check i
 | Hook | When | `by: "coordinator"` | `by: "session"` |
 |---|---|---|---|
 | `onStart` | at the launch, before the first session | runs in launch batch 4, before the branches | the brief makes it the first step of the first part |
-| `beforePart` | at the start of each part | runs before each part's session starts (or its message is sent) | the brief makes it every part's first step |
+| `beforePart` | at the start of each part | runs before each part's session starts (or its message is sent); the machine check, before the parts it lists | the brief makes it every part's first step |
 | `afterPart` | before each part's review | not possible (the review is inside the session): taken as `session`, and said | the brief makes it every part's last step before the review |
 | `snapshot` | after the submodules' delivery, before the root's | replaces baton's own snapshot commit (`deliver.md`) | part of the session's delivery: needs a `deliver` hook |
 | `deliver` | at the delivery, per repo in `deliveryOrder` | runs per repo instead of baton's own push and pull request | the session delivers on `baton · entrega: <repos>` (`deliver.md`) |
@@ -39,6 +39,29 @@ The text that is run, sent or written into the brief never holds a `{{`: check i
 | `afterMerge` | at the close, after `onClose` | runs at the close | sent to the last part's session at the close, as `baton · after merge:` |
 
 **Running a coordinator hook.** One command, alone in its call and with no `cd` in front of it, in the foreground, from the checkout (the profile writes paths from there), with the tool of its `shell`, as written once its markers are filled. It must end in about two minutes: anything longer belongs to a session (`by: "session"`), since nothing runs in the background from the coordinator. Its exact command, exit code and last lines become a `decisions.md` row. A non-zero exit stops the step it belongs to (the launch, the delivery, the close), says so, and escalates.
+
+## The machine check (52, 59, D-82)
+
+A `beforePart` may be **the machine check**: `{ "by": "coordinator", "machine": { … } }`, for a repo whose parts run Docker or end-to-end tests. In `cap-fiabilidad`, `sqlserver` died seven times with the host at 59–78 % and thirteen containers that were not the run's; in another run a part waited 4 h 08 min of the night on a «≥ 6 GB» nobody had set. So the machine is measured where the work runs, and the person is asked **before** the part starts, never half way through it or at night. The template's `hooks.$beforePart` is a whole example to copy into `beforePart`. Fields of `machine`:
+
+| Field | What it is | Default |
+|---|---|---|
+| `parts` | the parts it runs before: part ids, and the words `docker` (a part whose text names Docker, Compose, a container or Testcontainers) and `e2e` (E2E, end-to-end, Playwright, Cypress or Selenium) | `["docker", "e2e"]` |
+| `hostFreeMB` | the host's free memory, in MB, below which the person is asked | `null` |
+| `vmFreeMB` | the free memory of the Docker VM, in MB, below which the person is asked | `null` |
+| `host` | the command that prints the host's free memory in MB | Windows: `(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB` from `pwsh`; Linux: `free -m` (its `available` column); macOS: none, declare it |
+| `vm` | the command that prints the Docker VM's memory, run with Docker as the work runs it | `docker run --rm alpine free -m` (its `available` column) |
+| `runContainers` | the names of the containers that are the run's own (a name, or a prefix ending in `*`): the only ones `machine-environment` lets the coordinator stop (`supervisor.md`, "Delegation") | `[]` |
+
+**The thresholds are the person's.** baton never proposes a number, since the «≥ 6 GB» of that run came from nowhere and its suites passed with 1.5 GB (proposal 52). With both `null`, the check measures and writes its file, the line gives the numbers, and nothing is asked. `/baton:setup` and the proposal say that a check without thresholds asks nothing.
+
+**Which parts.** The proposal reads `parts` against the plan (the words by each part's text and its `**Repos:**`), and the options line names the parts it found: «machine check before B, D (Docker; host 6144 MB, VM 3072 MB)». The launch copies the hook to the state with `parts` as those ids, so every event reads the same list; the person may change it like any option («sin comprobación de máquina en D»).
+
+**The check**, before each listed part's start (its session, its message in a `per-plan` run, a replacement, a part resumed), in a message of its own after the reads, each command alone in its call, in the foreground, with no `cd` in front: `host` (with the tool of its shell), then `vm`, then `docker ps` when Docker answers (its plain table, which holds no `{{` for the markers' check to stop on). The run's sessions alive come from the `list_sessions` the event already reads: those the state names, or named `baton-<run12>-…`, not archived. Then Write `<runDir>/machine-<part>.md` (`machine-<part>-<n>.md` for a later check of the same part): the time, each command with its exit code and output, the free memory read from it, each threshold and whether it holds, the run's sessions alive (link, part, running or idle, archived or not), and the containers not in `runContainers`, **listed only: never stopped, removed or restarted**. The file is the run's (`runDir`), never the worktree's.
+
+**Below a threshold**, or `vm` failing (Docker not running is the same row), the part does not start. The part before it stays `done`, this one `pending`, and the run waits: STATE `set` with `status: waiting` and `waiting: { "kind": "machine", "part": "<part>", "file": "machine-<part>.md" }`, a `decisions.md` row, and the `machine-environment` row of `supervisor.md` (`/baton:event`, "The machine check before a part"). At or above both: the start goes on, and the line gives the numbers.
+
+**Not with another `beforePart`.** One key holds one hook: a repo that also needs its own command before each part puts it in the same object as `run` (`by: "coordinator"`), which runs after the check passes. A session `beforePart` and the machine check cannot share the key.
 
 **Session hooks in the brief** go under its "The repo's own steps" section, filled, each with the shell it runs from (`shell` above; "from `bash`" when the hook names none). `beforePart` and `afterPart` hold for every part. The delivery steps (`snapshot`, and `deliver` once per repo with `{{repo}}` filled, in the order) run only on a `baton · entrega` message. Without session hooks the section says "none".
 
