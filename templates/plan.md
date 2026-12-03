@@ -26,6 +26,24 @@ Facts the implementer may need and should not ask about. baton's supervisor answ
 
 - …
 
+## Open questions
+
+What is still open but has an answer to start from. baton lists these before your yes: answer them with it («Q1: Postgres»), or leave one to take its default. The answers go to the run's `settled.md`, with the question and your words; this file is never edited for them, so its hash stays the same. A question with no default needs your answer before the launch. Delete the section if you have none.
+
+- **Q1** (parts B, C): <the question> — default: <the answer taken if you say nothing>
+
+## Requirements
+
+What you must have before the run: a login, a GitHub App on an organization, an environment variable. baton checks what it can and lists the rest before your yes. Delete the section if you have none.
+
+- …
+
+## Assumptions
+
+What this plan takes as true about the code, the data or another system («the API already returns X»). baton looks for evidence of each before your yes and lists what it could not find. Delete the section if you have none.
+
+- …
+
 ## Part A — <first piece of work>
 
 What to do, in plain words: the files, the behaviour, what is already decided.
@@ -44,6 +62,11 @@ What to do.
 ## Pause before part C
 
 A heading or a line that starts with "Pause" makes baton stop there and ask you to continue, once. Delete it if you want the plan to run through.
+
+<!--
+A pause that only prepares, where you just have to do some steps before the part can start, says (prep) in its heading, as in "Pause before part C (prep)", and lists the steps under it, those that wait for you first and those that expire last, marked (expires): for example, adding your user to the docker-users group (sudo), then signing in to staging through an OAuth link (expires).
+baton asks one step at a time, and part C starts by itself after your last «Done». You can do the steps ahead while the parts before it run («adelanta la pausa de C»); the ones that expire wait for the part before C to be done.
+-->
 
 ## Part C — <last piece>
 

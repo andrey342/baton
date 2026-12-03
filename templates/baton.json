@@ -41,6 +41,8 @@
   "authority": { "allow": [], "alwaysAsk": [], "neverDelegate": ["ui-design", "install-software"] },
   "gates": [],
   "$gates": "Each gate is a command string, as in 0.3 (\"npm test\"), or an object: { \"run\": \"dotnet test\", \"requiresEnv\": [\"IDENTITY_SQL_CONN\"], \"ci\": true }. run: the command, exactly as written. requiresEnv (optional): the environment variables without which part of its tests do not run; they are checked as set, never printed. ci (optional, false): the gate stands for the repo's CI and also runs before each delivery that publishes. A key that starts with $ is a note, never a setting. skills/setup/detect.md has the rules.",
+  "requirements": [],
+  "$requirements": "What the person must have before the run (10, D-83), listed by the proposal before the yes with what it could check: e.g. { \"what\": \"gh signed in to the acme organization\", \"check\": \"gh auth status\" }, { \"env\": \"IDENTITY_SQL_CONN\" }, { \"what\": \"The GitHub App installed on acme\", \"check\": null }. check: a command that only reads, run alone and judged by its exit code (null: not checkable, listed as such). env: a variable checked as set, never printed. Each gate's requiresEnv is listed with them. skills/run/SKILL.md, The sheet review.",
   "install": "",
   "reviewRounds": 3,
   "models": {
