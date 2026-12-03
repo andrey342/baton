@@ -10,7 +10,7 @@ Your role and the rules of every part are in `{{workerRunDir}}/implementer.md`: 
 {{repos}}
 - Run folder for your results and the reviews: `{{workerRunDir}}` (excluded from git).
 - The plan, as launched: `{{planCopy}}`.
-- baton's scripts (**baton's scripts** in `implementer.md`): `{{scripts}}`. `batches.mjs` checks a review's inventory and deals an audit into batches ("The review loop", steps 3 and 8).
+- baton's scripts (`<baton's scripts>` in `implementer.md`): `{{scripts}}`. `batches.mjs` checks a review's inventory and deals an audit into batches ("The review loop", steps 3 and 8).
 - Iteration {{iteration}} of this plan{{iterationNote}}.
 
 ## Before the first part
@@ -57,7 +57,7 @@ Save each answer verbatim as `{{workerRunDir}}/review-<part>-r<n>.md`: by copy o
 
 > You are the Critic of part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line, filled> to `HEAD` in each of those repos. Critic round <n>. Gates: {{gates}}. Run folder with the part's reviews and earlier Critic rounds: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous Critic round: <path or "none">. Skills of this repo to load first: <the part's Critic skills, or "none">. Test domains for the personal-data pass: {{testDomains}}. A FAIL needs a P1 or a P2; P3s alone are a PASS with notes. Answer with the review text only, first line `Verdict: PASS|FAIL`, second line `Model: <your model id>`.
 
-Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL whose findings are all P3 is a PASS with notes (70): fix the notes and run one more review round, which checks them, without the Critic again. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}. A FAIL that comes after the part's last review round gets the reserved round (43): one more review round ("Round <n> of {{reviewRounds}}, the reserved one") and one more Critic round, with no replan, as step 5 of "The review loop" in `implementer.md` says. Review rounds and Critic rounds are counted apart.
+Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL with findings, all of them P3, is a PASS with notes (70): fix the notes and run one more review round, which checks them, without the Critic again. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}. A FAIL that comes after the part's last review round gets the reserved round (43): one more review round ("Round <n> of {{reviewRounds}}, the reserved one") and one more Critic round, with no replan, as step 5 of "The review loop" in `implementer.md` says. Review rounds and Critic rounds are counted apart.
 
 ## How you end
 

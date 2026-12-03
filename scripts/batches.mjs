@@ -274,8 +274,15 @@ const squash = (s) => s.replace(/\s+/g, ' ').trim();
 export function checkRow(row, readAtHead) {
   const text = readAtHead(row.repo, row.path);
   if (row.line === null) {
+    // Deleted, or a submodule's gitlink, which `git show HEAD:<path>` cannot print either.
     if (text === null) return { ok: true, why: 'not at HEAD (deleted)' };
+    if (/^empty\b/i.test(row.fact)) {
+      return text.trim() === ''
+        ? { ok: true, why: 'empty' }
+        : { ok: false, why: `the row says empty, and ${row.path} is not empty at HEAD` };
+    }
     if (/^binary\b/i.test(row.fact)) return { ok: true, why: 'binary' };
+    if (text.trim() === '') return { ok: false, why: `${row.path} is empty at HEAD: its row says — and empty` };
     return { ok: false, why: `no line number, and ${row.path} is at HEAD` };
   }
   if (text === null) return { ok: false, why: `${row.path} is not at HEAD` };

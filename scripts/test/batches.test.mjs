@@ -220,6 +220,31 @@ test('batches.mjs inventory takes facts whose lines hold |, and a table copied i
   }
 });
 
+test('batches.mjs inventory takes an empty file with — and empty, and refuses empty on a file that is not', () => {
+  const dir = tmpDir();
+  const g = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=baton test', '-c', 'user.email=test@example.com', ...a], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(dir, 'keep.md'), 'unchanged\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'base');
+  const base = g('rev-parse', 'HEAD').trim();
+  fs.writeFileSync(path.join(dir, 'empty.py'), '');
+  fs.writeFileSync(path.join(dir, 'full.py'), 'x = 1\n');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'the part');
+  const runFolder = tmpDir();
+  fs.writeFileSync(path.join(runFolder, 'reviewer.md'), 'Open with ### Inventory\n');
+  const review = (fullRow) => `Verdict: OK\nModel: x\n\n### Inventory\nN_scope = 2 · N_reviewed = 2\nSkills: none\n\n| # | Repo | File | Line | Fact |\n|---|---|---|---|---|\n| 1 | root | empty.py | — | empty |\n${fullRow}\n\n### Criteria\n- holds\n`;
+  fs.writeFileSync(path.join(runFolder, 'review-7-r1.md'), review('| 2 | root | full.py | 1 | `x = 1` |'));
+  fs.writeFileSync(path.join(runFolder, 'review-7-r2.md'), review('| 2 | root | full.py | — | empty |'));
+  const repo = `root=${dir}@${base}`;
+  const good = run('inventory', runFolder, '7', '--repo', repo, '--file', 'review-7-r1.md', '--sample', '2');
+  assert.equal(good.code, 0, JSON.stringify(good.out));
+  const bad = run('inventory', runFolder, '7', '--repo', repo, '--file', 'review-7-r2.md', '--sample', '2');
+  assert.equal(bad.code, 1);
+  assert.ok(bad.out.reasons.some((x) => x.startsWith('row 2:') && x.includes('not empty')), JSON.stringify(bad.out));
+});
+
 test('batches.mjs split keeps the repo path absolute, so check works from another folder', () => {
   const { dir, base } = labRepo();
   const out = path.join(tmpDir(), 'batches-7.json');
