@@ -1,0 +1,179 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { splitBatches, checkBatches, parseInventory, checkInventory, parseRepo } from '../batches.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, '..', 'batches.mjs');
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'baton-batches-'));
+const run = (...args) => {
+  const r = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+  return { code: r.status, out: r.stdout.trim() ? JSON.parse(r.stdout.trim().split(/\r?\n/).pop()) : null, err: r.stderr };
+};
+const f = (p, repo = 'root') => ({ repo, path: p });
+
+/** A repo with a base commit and a second commit that adds, changes and deletes files. */
+function labRepo() {
+  const dir = tmpDir();
+  const g = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=baton test', '-c', 'user.email=test@example.com', ...a], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(dir, 'keep.md'), 'unchanged\n');
+  fs.writeFileSync(path.join(dir, 'gone.md'), 'to delete\n');
+  fs.writeFileSync(path.join(dir, 'a.md'), 'one\ntwo\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'base');
+  const base = g('rev-parse', 'HEAD').trim();
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'a.md'), 'one\ntwo\nthree: the new line\n');
+  fs.writeFileSync(path.join(dir, 'src', 'b.mjs'), 'export const b = 1;\n// second\nexport function c() { return 2; }\n');
+  fs.writeFileSync(path.join(dir, 'src', 'c.mjs'), 'export const c = 3;\n');
+  fs.rmSync(path.join(dir, 'gone.md'));
+  g('add', '-A');
+  g('commit', '-q', '-m', 'the part');
+  return { dir, base };
+}
+
+test('splitBatches deals the files in order and the batches add up to them', () => {
+  const files = ['a', 'b', 'c', 'd', 'e'].map((p) => f(p));
+  const batches = splitBatches(files, { size: 2 });
+  assert.deepEqual(batches.map((b) => b.count), [2, 2, 1]);
+  assert.equal(checkBatches(files, batches).ok, true);
+  assert.throws(() => splitBatches(files, { size: 0 }));
+});
+
+test('checkBatches fails when a batch loses a file, holds one twice or one outside the diff', () => {
+  const diff = ['a', 'b', 'c'].map((p) => f(p));
+  const lost = checkBatches(diff, [{ files: [f('a')] }, { files: [f('c')] }]);
+  assert.equal(lost.ok, false);
+  assert.equal(lost.sum, 2);
+  assert.equal(lost.total, 3);
+  assert.deepEqual(lost.missing, ['root:b']);
+  const twice = checkBatches(diff, [{ files: [f('a'), f('b')] }, { files: [f('b'), f('c')] }]);
+  assert.equal(twice.ok, false);
+  assert.deepEqual(twice.duplicate, ['root:b']);
+  assert.equal(twice.sum, 4);
+  const outside = checkBatches(diff, [{ files: [f('a'), f('b'), f('c'), f('z')] }]);
+  assert.deepEqual(outside.extra, ['root:z']);
+  // Another repo's file of the same path is another file.
+  assert.equal(checkBatches([f('a'), f('a', 'backend')], [{ files: [f('a'), f('a', 'backend')] }]).ok, true);
+});
+
+test('parseRepo takes the commit after the last @ and keeps a Windows path', () => {
+  assert.deepEqual(parseRepo('root=C:/x/y@abc'), { name: 'root', path: 'C:/x/y', ref: 'abc' });
+  assert.deepEqual(parseRepo('root=C:/x/y', { needRef: false }), { name: 'root', path: 'C:/x/y', ref: null });
+  assert.throws(() => parseRepo('root=C:/x/y'));
+  assert.throws(() => parseRepo('C:/x/y@abc'));
+});
+
+test('batches.mjs check fails when a batch of the written file loses a file', () => {
+  const { dir, base } = labRepo();
+  const out = path.join(tmpDir(), 'batches-7.json');
+  const made = run('split', '--repo', `root=${dir}@${base}`, '--size', '2', '--out', out);
+  assert.equal(made.code, 0, made.err);
+  assert.equal(made.out.total, 4); // a.md, gone.md, src/b.mjs, src/c.mjs
+  assert.deepEqual(made.out.sizes, [2, 2]);
+  assert.equal(run('check', out).code, 0);
+  const doc = JSON.parse(fs.readFileSync(out, 'utf8'));
+  doc.batches[1].files.pop();
+  fs.writeFileSync(out, JSON.stringify(doc));
+  const lost = run('check', out);
+  assert.equal(lost.code, 1);
+  assert.equal(lost.out.sum, 3);
+  assert.equal(lost.out.total, 4);
+  assert.equal(lost.out.missing.length, 1);
+  // No batches file: nothing to check.
+  const none = run('check', path.join(tmpDir(), 'batches-x.json'));
+  assert.equal(none.code, 0);
+  assert.equal(none.out.applies, false);
+});
+
+const INVENTORY_OK = (n = 4, extraRow = '') => `Verdict: OK
+Model: claude-opus-5-5
+
+### Inventory
+N_scope = ${n} · N_reviewed = ${n}
+Skills: repo-review, other
+
+| # | Repo | File | Line | Fact |
+|---|---|---|---|---|
+| 1 | root | \`a.md\` | 3 | adds \`three: the new line\` |
+| 2 | root | gone.md | — | deleted |
+| 3 | root | src/b.mjs | 3 | \`export function c() { return 2; }\` |
+| 4 | root | src/c.mjs | 1 | \`export const c = 3;\` |
+${extraRow}
+### Criteria
+- holds
+
+### Gates
+- 0
+`;
+
+test('parseInventory reads the counts, the skills line and the rows', () => {
+  const inv = parseInventory(INVENTORY_OK());
+  assert.equal(inv.found, true);
+  assert.equal(inv.scope, 4);
+  assert.equal(inv.reviewed, 4);
+  assert.equal(inv.skills, 'repo-review, other');
+  assert.equal(inv.rows.length, 4);
+  assert.deepEqual(inv.rows[0], { n: 1, repo: 'root', path: 'a.md', line: 3, fact: 'adds `three: the new line`', quote: 'three: the new line' });
+  assert.equal(inv.rows[1].line, null);
+  assert.equal(parseInventory('Verdict: OK\nModel: x\n\n### Criteria\n').found, false);
+  // A heading quoted inside a fence is not the section.
+  assert.equal(parseInventory('Verdict: OK\n```\n### Inventory\n```\n### Criteria\n').found, false);
+});
+
+test('checkInventory counts the rows itself, not the header', () => {
+  const diff = ['a.md', 'gone.md', 'src/b.mjs', 'src/c.mjs'].map((p) => f(p));
+  const readAtHead = () => null;
+  // The header says 4 = 4, but a row is missing.
+  const short = INVENTORY_OK().replace(/\| 4 \| root \| src\/c\.mjs.*\n/, '');
+  const r = checkInventory(parseInventory(short), diff, { readAtHead, sample: 0 });
+  assert.equal(r.ok, false);
+  assert.equal(r.rows, 3);
+  assert.deepEqual(r.missing, ['root:src/c.mjs']);
+  assert.ok(r.reasons.some((x) => x.includes('N_reviewed is 4')));
+  const none = checkInventory(parseInventory('Verdict: OK\n\n### Criteria\n'), diff, { readAtHead });
+  assert.equal(none.ok, false);
+  assert.deepEqual(none.reasons, ['no `### Inventory` section']);
+  const skills = checkInventory(parseInventory(INVENTORY_OK()), diff, { readAtHead, sample: 0, skills: ['repo-review', 'msg-back-review'] });
+  assert.deepEqual(skills.skills.missing, ['msg-back-review']);
+});
+
+test('batches.mjs inventory takes a whole inventory and refuses one without it or with a fact that is not there', () => {
+  const { dir, base } = labRepo();
+  const runFolder = tmpDir();
+  fs.writeFileSync(path.join(runFolder, 'reviewer.md'), 'Open with ### Inventory\n');
+  fs.writeFileSync(path.join(runFolder, 'review-7-r1.md'), 'Verdict: NO\nModel: x\n\n### Criteria\n');
+  fs.writeFileSync(path.join(runFolder, 'review-7-r2.md'), INVENTORY_OK());
+  const repo = `root=${dir}@${base}`;
+  // The last round, every row checked.
+  const good = run('inventory', runFolder, '7', '--repo', repo, '--sample', '4', '--skills', 'repo-review');
+  assert.equal(good.code, 0, JSON.stringify(good.out));
+  assert.equal(good.out.file, 'review-7-r2.md');
+  assert.equal(good.out.checked.length, 4);
+  // The first round has no inventory.
+  const r1 = run('inventory', runFolder, '7', '--repo', repo, '--file', 'review-7-r1.md');
+  assert.equal(r1.code, 1);
+  assert.deepEqual(r1.out.reasons, ['no `### Inventory` section']);
+  // A fact that is not on its line.
+  fs.writeFileSync(path.join(runFolder, 'review-7-r3.md'), INVENTORY_OK().replace('`export const c = 3;`', '`export const c = 4;`'));
+  const wrong = run('inventory', runFolder, '7', '--repo', repo, '--sample', '4');
+  assert.equal(wrong.code, 1);
+  assert.ok(wrong.out.reasons.some((x) => x.startsWith('row 4:')), JSON.stringify(wrong.out));
+  // Two rows at random, the same two for the same seed.
+  const a = run('inventory', runFolder, '7', '--repo', repo, '--file', 'review-7-r2.md', '--seed', '5');
+  const b = run('inventory', runFolder, '7', '--repo', repo, '--file', 'review-7-r2.md', '--seed', '5');
+  assert.equal(a.out.checked.length, 2);
+  assert.deepEqual(a.out.checked, b.out.checked);
+  // A run launched before 0.4: its reviewer asks for no inventory.
+  fs.writeFileSync(path.join(runFolder, 'reviewer.md'), 'no such section\n');
+  const old = run('inventory', runFolder, '7', '--repo', repo);
+  assert.equal(old.code, 0);
+  assert.equal(old.out.applies, false);
+  // No review at all: it cannot check.
+  assert.equal(run('inventory', tmpDir(), '7', '--repo', repo).code, 2);
+});
