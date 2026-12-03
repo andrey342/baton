@@ -1,6 +1,6 @@
 # baton — decisions
 
-D-01 to D-14 were fixed when the design was chosen; D-15 to D-46 came up while building and testing v0.1, D-47 to D-57 in 0.2 and D-58 onwards in 0.3, each with what changed and why. The live tests ran in two throwaway repos, `baton-demo` (no rules) and `baton-lab` (rules, a repo skill, a `deny`, pull requests). The plan, the per-phase evidence and the final report that these entries cite are kept out of this repository; the README sums up the results.
+D-01 to D-14 were fixed when the design was chosen; D-15 to D-46 came up while building and testing v0.1, D-47 to D-57 in 0.2, D-58 to D-70 in 0.3 and D-71 onwards in 0.3.1 and 0.4, each with what changed and why. The live tests ran in two throwaway repos, `baton-demo` (no rules) and `baton-lab` (rules, a repo skill, a `deny`, pull requests). The plan, the per-phase evidence and the final report that these entries cite are kept out of this repository; the README sums up the results.
 
 ## Fixed when the design was chosen (2026-10-17)
 
@@ -431,3 +431,35 @@ Not seen live, in the app:
 - a real `gh`, and a session's `entrega` through a `deliver` hook;
 - a delegation taken back, a profile's `allow` and `alwaysAsk`, and a `merge` under a delegated `publish` (D-67);
 - `--adapt`'s questions answered by a person, a launch from a map, and the hash check at that launch (D-68).
+
+## v0.3.1 (2026-12-03)
+
+The design is the plan `docs/PLAN-0.4.es.md`, parts 1 to 6. This run of it is coordinated by baton 0.3.0, the installed plugin, with its run folder at `<worktree>/.baton/runs/plan-0-4-es`.
+
+**D-71 · The app probes: what was measured, and how the rest is read (part 2).** Part 1 wrote the kit `docs/probes/0.4-app.md`, six probes a person runs in a desktop chat. At the pause before part 2 the person chose to go on without running it («bro, no me preuntes, sigue y continua sin preguntar macho», in the run's `settled.md`). The plan allows that («Una sonda que no se pueda hacer se deja como `no medida`, con el motivo»). So part 2 wrote `docs/probes/0.4-app-results.md` from the kit's template, with only what the run itself saw live and what earlier runs recorded in `docs/analysis/fase4a.es.md`. One line per probe:
+- **S1 (71), falla:** a `start_session` session cannot be counted on to write under `.claude/`. Part 1's session (`use_worktree: false`, in the plan's worktree under `.claude/worktrees/`) wrote `result-1.md`, `review-1-r1.md` and `review-1-r2.md` with Write in `<worktree>/.baton/runs/plan-0-4-es/` with no refusal (2026-12-03T13:39:35Z to 13:41:32Z). `.claude/runs` was not tried in this run: its refusal, «PreToolUse:Write hook error … only shares the folder», is from the `post4c-idem` run, in the shared checkout, where `.agents/runs` was written. Not measured: `.baton/runs` in a checkout, `.agents/runs` in a worktree.
+- **S2 (48), no medida in an automatic turn:** in the person's turn (the launch), `start_session` with `cwd` = the worktree written with `/` was refused: «is reached through a symbolic link (or another spelling) of "C:\Users\javi-\…\baton-plan-0-4-es"; pass that folder as cwd instead, so the user approves the real place.» The same path with `\` was accepted. From the `seg` run: in an automatic turn, `cwd` equal to the chat's folder was refused with «This call names another place», and the same start without `cwd` worked.
+- **S3 (18), no medida:** the kit was not run. Earlier evidence: three parts approved at `high` ran at `medium` per their transcripts' `output_config.effort`.
+- **S4 (40), no medida:** the kit was not run.
+- **S5 (7 and 72), no medida:** the kit was not run.
+- **S6 (41), no medida:** the kit was not run.
+
+How the plan reads them, the conservative way, as the coordinator settled for parts 2, 5 and 11:
+- without S3, the table's effort warning of proposal 18 stays;
+- without S4, proposal 40 goes to 0.5 and part 11 builds only the fallback chain of proposal 6;
+- without S5, baton schedules no backup wake (proposals 7 and 72);
+- without S6, part 5 relies on options 2 and 3 of proposal 41.
+
+**D-72 · A run folder a part's session can write, `cwd` only when it names another folder, the first turn's effort, cards found by title, and a dry run's table approved (part 2).**
+- **`runsDir` (71).** A new profile key, `.baton/runs` by default, chosen from S1 (D-71): `.claude/runs` fails, and `.baton/runs` is the first of the plan's two alternatives that a session wrote. The run's folders come from it: `runDir` is `<checkout>/<runsDir>/<run>/` and `workerRunDir` `<worktree>/<runsDir>/<run>/`. So do `findings.jsonl` and `_maps/` (`<checkout>/<runsDir>/`), and the line in `info/exclude`, `/<runsDir>/`. Runs of 0.3.0 and earlier stay in `.claude/runs/`. Every Glob of runs, maps and findings reads there too when `runsDir` differs, and an open run there keeps the folders its `state.json` names; a new run never goes there.
+  - **The write check.** The first step of the first part writes `workerRunDir/.write-check` (`templates/brief.md`, "Before the first part"). A refused write ends that turn at once with `status: blocked` and `reason: run folder not writable`, the app's words and where the app put the file.
+  - **The coordinator's answer.** `/baton:event` treats that reason as the person's, with no retry or replan: the folder would not change. The escalation names the way out, another `runsDir` (`.agents/runs`) and a new launch.
+  - **Files not where expected.** When a file `/baton:event` expects is missing from workerRunDir, it looks in the app's notes folder for this chat, and copies what it finds with Read and Write. A `decisions.md` row `obs` and the line say where the file came from. `prompts/implementer.md` tells a session whose Write is refused in the run folder to say so in its result, never to work around it through the shell.
+  - Not measured: `.baton/runs` in a checkout run. The write check finds that out on the first part.
+- **`cwd` (48, with 13).** `start_session` omits `cwd` when it is this chat's own folder: the two are compared with no case, both kinds of slash read as `/`, no trailing slash, and Git Bash's `/c/` read as `C:/`. Otherwise it passes the native path, with `\` on Windows. That comes from S2: the `/` spelling of the worktree was refused in the person's own turn.
+  - **«names another place».** That refusal is retried once without `cwd`, before the card. Without `cwd` the session starts in this chat's folder, so its prompt ends with the card's sentence that names its folder.
+  - **«pass that folder as cwd instead».** That refusal is retried once with the folder the app names.
+  - A refusal because the turn is automated goes to the card, as before. Rules in "The next part's session" of `/baton:event`, which step 4 of `/baton:run` follows.
+- **The first turn's effort (18, the warning only).** `start_session` takes an effort at or below this chat's. `set_session_effort` was seen counting only from the session's next turn (three parts approved at `high` ran at `medium`), and S3 was not measured. So the model table marks each implementer row whose effort is above this chat's: «the first turn will run at <this chat's effort>». The raise right after the start stays. `prompts/models.md` ("The ceiling") no longer says the table needs no mark. Part 11 (40) may still make the row's effort count from the first turn.
+- **A card found by title too (22).** The app names a card's session from its `title`, not its `name`. So "a card still waiting" in `/baton:event`, the resumes and `/baton:status` look for a part's session in `list_sessions` by its `name` or its `title`.
+- **A dry run's table approved (25).** A dry run writes nothing, so the person's yes to its table found no `proposed` state. Step 3 of `/baton:run` now treats that yes as an approval. It writes batch 3's state, already approved, and goes on to the launch in the same turn, after the preflight's checks run again. A change or a stop to that table works as for a proposal: the change writes a proposal, and the stop writes nothing.

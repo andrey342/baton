@@ -34,12 +34,12 @@
 
 | Part | Round | Verdict | Findings | File |
 |---|---|---|---|---|
-| A | 1 | NO | 2 | `.claude/runs/<run>/review-A-r1.md` |
-| A | 2 | OK | 0 | `.claude/runs/<run>/review-A-r2.md` |
+| A | 1 | NO | 2 | `.baton/runs/<run>/review-A-r1.md` |
+| A | 2 | OK | 0 | `.baton/runs/<run>/review-A-r2.md` |
 
 ## Repeated findings
 
-<If a finding category appears in two or more plans of this repo (`.claude/runs/findings.jsonl`), propose here one rule for CLAUDE.md, in the repo's language, so the implementer stops failing on it. Otherwise: "None yet.">
+<If a finding category appears in two or more plans of this repo (`<runsDir>/findings.jsonl`, and `.claude/runs/findings.jsonl` for runs of 0.3.0 and before), propose here one rule for CLAUDE.md, in the repo's language, so the implementer stops failing on it. Otherwise: "None yet.">
 
 ## Cost
 

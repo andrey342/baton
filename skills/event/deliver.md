@@ -16,7 +16,7 @@ Read by the coordinator from `/baton:event` when the last part is done, when the
 - For each repo delivered: `git -C <path> log --oneline <baseSha>..<branch>`;
 - Read each part's `result-<part>.md`, `settled.md` (workerRunDir) and `decisions.md` (runDir);
 - Grep, pattern `^(Verdict|Veredicto):|^### F-`, in workerRunDir with glob `review-*.md`, output `content`;
-- Read `.claude/runs/findings.jsonl` (it may not exist) and `PLUGIN/templates/report.md`, unless already in this conversation;
+- Read `<runsDir>/findings.jsonl` and `.claude/runs/findings.jsonl` (either may not exist; "Files" in `/baton:run`) and `PLUGIN/templates/report.md`, unless already in this conversation;
 - for `merge`, in each repo delivered: `git -C <path> status --porcelain` (the root with `--ignore-submodules=all` when it holds submodules of the run, whose gitlinks the snapshot settles) and `git -C <path> branch --show-current`; for `pr`: `gh pr list --head <branch> --state open --json number,url` in each;
 - when the root is delivered and holds submodules of the run: the `ls-tree` and `rev-parse` of the snapshot, for each;
 - `date -u +%Y-%m-%dT%H:%M:%SZ`.
