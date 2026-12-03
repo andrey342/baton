@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { splitBatches, checkBatches, parseInventory, checkInventory, parseRepo, cells, firstCodeSpan } from '../batches.mjs';
+import { splitBatches, checkBatches, parseInventory, checkInventory, parseRepo, cells, firstCodeSpan, unquoteGitPath, parseOnly, checkRow } from '../batches.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'batches.mjs');
@@ -254,4 +254,72 @@ test('batches.mjs split keeps the repo path absolute, so check works from anothe
   assert.ok(path.isAbsolute(doc.repos.root.path), doc.repos.root.path);
   const checked = spawnSync(process.execPath, [script, 'check', out], { encoding: 'utf8', cwd: tmpDir() });
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+});
+
+test('a — row is read with its backticks off, and binary is checked against the file (review-7-r4 F-01)', () => {
+  const at = { 'e.py': '', 'full.py': 'x = 1\n', 'img.png': 'PNG\0\0data', 'text.txt': 'plain text\n' };
+  const readAtHead = (repo, p) => (p in at ? at[p] : null);
+  const row = (p, fact) => ({ n: 1, repo: 'root', path: p, line: null, fact, quote: null });
+  assert.equal(checkRow(row('e.py', '`empty`'), readAtHead).ok, true);
+  assert.equal(checkRow(row('full.py', '`empty`'), readAtHead).ok, false);
+  assert.equal(checkRow(row('img.png', 'binary'), readAtHead).ok, true);
+  assert.equal(checkRow(row('img.png', '`binary`'), readAtHead).ok, true);
+  const text = checkRow(row('text.txt', '`binary`'), readAtHead);
+  assert.equal(text.ok, false);
+  assert.match(text.why, /text at HEAD/);
+});
+
+test('a path git printed quoted with octal escapes is read back (critic-7-r2 F-01)', () => {
+  assert.equal(unquoteGitPath('"docs/caf\\303\\251.md"'), 'docs/café.md');
+  assert.equal(unquoteGitPath('"a\\"b\\\\c\\tz"'), 'a"b\\c\tz');
+  assert.equal(unquoteGitPath('docs/café.md'), 'docs/café.md');
+  assert.equal(unquoteGitPath('"not \\q git"'), '"not \\q git"');
+  const inv = parseInventory('Verdict: OK\nModel: x\n\n### Inventory\nN_scope = 1 · N_reviewed = 1\nSkills: none\n\n| # | Repo | File | Line | Fact |\n|---|---|---|---|---|\n| 1 | root | "docs/caf\\303\\251.md" | 1 | `# Café` |\n');
+  assert.equal(inv.rows[0].path, 'docs/café.md');
+  const ok = checkInventory(inv, [f('docs/café.md')], { readAtHead: () => '# Café\n', sample: 1 });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+});
+
+test('parseOnly reads one path per line, with the repo when there are several', () => {
+  assert.deepEqual(parseOnly('src/a.mjs\n\n# note\nb.md\r\n', ['root']), ['root:b.md', 'root:src/a.mjs']);
+  assert.deepEqual(parseOnly('backend:src/a.cs\nroot:docs/x.md\n', ['root', 'backend']), ['backend:src/a.cs', 'root:docs/x.md']);
+  assert.throws(() => parseOnly('src/a.cs\n', ['root', 'backend']));
+});
+
+test('split --only deals only the listed files, check holds the batches to that list, and inventory --batch takes a batch as the scope', () => {
+  const { dir, base } = labRepo();
+  const folder = tmpDir();
+  const list = path.join(folder, 'only.txt');
+  fs.writeFileSync(list, 'src/b.mjs\na.md\n');
+  const out = path.join(folder, 'batches-final-root-r2.json');
+  const made = run('split', '--repo', `root=${dir}@${base}`, '--only', list, '--out', out);
+  assert.equal(made.code, 0, made.err);
+  assert.equal(made.out.total, 2);
+  const doc = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.deepEqual(doc.only, ['root:a.md', 'root:src/b.mjs']);
+  const checked = run('check', out);
+  assert.equal(checked.code, 0, JSON.stringify(checked.out));
+  assert.equal(checked.out.total, 2);
+  // A batch that lost a listed file fails, though the diff has more files than the list.
+  doc.batches[0].files.pop();
+  fs.writeFileSync(out, JSON.stringify(doc));
+  assert.equal(run('check', out).code, 1);
+  // A listed file the diff does not have fails the split.
+  fs.writeFileSync(list, 'keep.md\n');
+  const absent = run('split', '--repo', `root=${dir}@${base}`, '--only', list);
+  assert.equal(absent.code, 1);
+  assert.ok(absent.out.reasons.some((r) => r.includes('root:keep.md')), JSON.stringify(absent.out));
+  // inventory --batch: an auditor's inventory of its batch alone holds.
+  fs.writeFileSync(list, 'src/b.mjs\na.md\n');
+  const whole = path.join(folder, 'batches-final-root-r1.json');
+  assert.equal(run('split', '--repo', `root=${dir}@${base}`, '--size', '2', '--out', whole).code, 0);
+  const runFolder = tmpDir();
+  fs.writeFileSync(path.join(runFolder, 'reviewer.md'), 'Open with ### Inventory\n');
+  fs.writeFileSync(path.join(runFolder, 'final-root-r1-b1.md'), 'Verdict: OK\nModel: x\n\n### Inventory\nN_scope = 2 · N_reviewed = 2\nSkills: none\n\n| # | Repo | File | Line | Fact |\n|---|---|---|---|---|\n| 1 | root | a.md | 3 | `three: the new line` |\n| 2 | root | gone.md | — | deleted |\n\n### Criteria\n- holds\n');
+  const b1 = run('inventory', runFolder, 'final', '--repo', `root=${dir}@${base}`, '--file', 'final-root-r1-b1.md', '--batch', `${whole}:1`, '--sample', '2');
+  assert.equal(b1.code, 0, JSON.stringify(b1.out));
+  assert.equal(b1.out.diff, 2);
+  const b2 = run('inventory', runFolder, 'final', '--repo', `root=${dir}@${base}`, '--file', 'final-root-r1-b1.md', '--batch', `${whole}:2`);
+  assert.equal(b2.code, 1);
+  assert.equal(run('inventory', runFolder, 'final', '--repo', `root=${dir}@${base}`, '--file', 'final-root-r1-b1.md', '--batch', `${whole}:9`).code, 2);
 });

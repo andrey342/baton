@@ -165,6 +165,28 @@ test('validate asks each status for its fields', () => {
   assert.ok(errors.some((e) => e.startsWith('parts.P1.doneAt')));
 });
 
+test('the final review is a closing phase, and the delivery keeps one size entry per delivery (D-78)', () => {
+  const c = readTemplate();
+  c.status = 'closing';
+  c.closing.phase = 'review';
+  assert.deepEqual(validateState(c), []);
+  // A size entry pushed with "$now", as /baton:event does.
+  const s = applyEvent(runningState(), { event: 'update', push: { 'delivery.size': { at: '$now', kind: 'final', repos: { root: { files: 16, added: 40, deleted: 2, kinds: {} } } } } }, { now: NOW });
+  assert.equal(s.delivery.size[0].at, NOW);
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  const bad = readTemplate();
+  bad.delivery.size = [{ at: NOW, kind: 'twice', repos: { root: { files: -1 } } }];
+  const errors = validateState(bad);
+  assert.ok(errors.some((e) => e.startsWith('delivery.size[0].kind')));
+  assert.ok(errors.some((e) => e.startsWith('delivery.size[0].repos.root')));
+  const scope = readTemplate();
+  scope.scope = { root: 'many' };
+  assert.ok(validateState(scope).some((e) => e.startsWith('scope.root')));
+  const fr = readTemplate();
+  fr.finalReview = { model: 'opus', effort: 'high', firstRound: { model: 'fable' } };
+  assert.ok(validateState(fr).some((e) => e.startsWith('finalReview.firstRound.effort')));
+});
+
 test('the approval is written alone, first, and no launch goes without it (47)', () => {
   const s = proposedState();
   assert.throws(() => applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') } }, { now: NOW }), /not approved/);

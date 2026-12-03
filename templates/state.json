@@ -30,7 +30,16 @@
   "gates": ["npm test"],
   "install": "npm ci",
   "reviewRounds": 3,
-  "delivery": { "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null },
+  "delivery": {
+    "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null,
+    "size": [
+      { "at": "2026-11-01T09:59:00Z", "kind": "partial", "repos": { "backend": { "files": 12, "added": 340, "deleted": 18, "kinds": { "code": { "files": 7, "added": 260, "deleted": 18 }, "tests": { "files": 4, "added": 70, "deleted": 0 }, "detectors": { "files": 0, "added": 0, "deleted": 0 }, "docs": { "files": 1, "added": 10, "deleted": 0 } } } } }
+    ],
+    "finalReview": [],
+    "emails": null
+  },
+  "scope": { "backend": 30, "root": 10 },
+  "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": ["Preconditions reproducible from an empty organization"], "skills": { "backend": ["backend-review"] } },
   "parts": [
     {
       "id": "P1", "title": "First piece", "repos": ["root"], "status": "done",

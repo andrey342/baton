@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 export const RUN_STATUSES = ['proposed', 'running', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered', 'stopped', 'dry-run'];
 export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
 export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource'];
-export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'update'];
+export const CLOSING_PHASES = ['review', 'deliver', 'close'];
+export const EVENTS =['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'update'];
 const LAUNCHED = ['running', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FUTURE_ALLOWED = new Set(['resumeAt']);
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
@@ -246,7 +247,29 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!isObj(p) || typeof p.at !== 'string' || typeof p.from !== 'string' || !Array.isArray(p.parts)) errors.push('paused: a run "paused" needs { at, from, parts }');
   }
   if (state.status === 'closing') {
-    if (!isObj(state.closing) || !['deliver', 'close'].includes(state.closing.phase)) errors.push('closing.phase: a run "closing" needs "deliver" or "close"');
+    // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
+    if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
+  }
+  // The delivery's size, one entry per delivery (3, D-78), the plan's scope and the final review's row.
+  if (isObj(state.delivery) && state.delivery.size !== undefined) {
+    if (!Array.isArray(state.delivery.size)) errors.push('delivery.size: must be a list, one entry per delivery');
+    else state.delivery.size.forEach((e, n) => {
+      const at = `delivery.size[${n}]`;
+      if (!isObj(e) || typeof e.at !== 'string' || !isObj(e.repos)) { errors.push(`${at}: needs { at, kind, repos }`); return; }
+      if (e.kind !== undefined && !['final', 'partial'].includes(e.kind)) errors.push(`${at}.kind: "${e.kind}" is not final or partial`);
+      for (const [repo, c] of Object.entries(e.repos)) {
+        if (!isObj(c) || !isCount(c.files) || !isCount(c.added) || !isCount(c.deleted)) errors.push(`${at}.repos.${repo}: needs the counts files, added and deleted`);
+      }
+    });
+  }
+  if (state.scope !== undefined && state.scope !== null) {
+    if (!isObj(state.scope)) errors.push('scope: must be null or the files expected per repo');
+    else for (const [repo, n] of Object.entries(state.scope)) if (!isCount(n)) errors.push(`scope.${repo}: must be a count of files`);
+  }
+  if (state.finalReview !== undefined && state.finalReview !== null) {
+    checkRow(state.finalReview, 'finalReview', errors);
+    const first = isObj(state.finalReview) ? state.finalReview.firstRound : null;
+    if (first !== undefined && first !== null) checkRow(first, 'finalReview.firstRound', errors);
   }
   if (state.status === 'delivered' && (!isObj(state.delivery) || typeof state.delivery.mode !== 'string')) errors.push('delivery.mode: missing in a run "delivered"');
   return errors;

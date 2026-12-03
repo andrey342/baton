@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 // baton's audit batches and the check of a review's inventory (proposals 1, 27 and 50, D-77).
 //
-//   node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>]
+//   node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>] [--only <list>]
 //   node batches.mjs check <batches.json> [--repo <name>=<path>]
 //   node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...]
 //                              [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review file>]
+//                              [--batch <batches.json>:<n>]
 //
 // `split` lists the files of `git diff --name-only <base>...HEAD` in each repo and deals them
 // into batches of at most `--size` files (25 by default), in path order, so a folder stays
 // together where it fits. It checks that the batches add up to the diff before it prints or
-// writes them (`--out`, UTF-8), and fails otherwise.
+// writes them (`--out`, UTF-8), and fails otherwise. With `--only <list>` (a text file, one
+// path per line, `<repo>:<path>` when there are several repos) it deals only those files of
+// the diff, as the second round of the final review does (D-78); a listed file the diff does
+// not have fails the split. The file keeps the list, and `check` holds the batches to it.
 // `check` reads a batches file that `split` wrote and compares it with the diff of each repo
 // from the base the file names to HEAD now: it fails when a batch lost a file, holds a file
 // twice or one the diff does not have, that is, when the sum of the batches is not the number
@@ -18,8 +22,10 @@
 // `### Inventory` against the part's diff, `<start>...HEAD` in each repo: one row per file,
 // N_scope = N_reviewed = the rows = the diff, every file of the diff in a row, the skills the
 // reviewer row names in its `Skills:` line, and `--sample` rows (2 by default) at random whose
-// fact must quote what the file says at HEAD on that line (proposal 1). A run whose copy of
-// `reviewer.md` asks for no inventory (launched before 0.4) does not apply.
+// fact must quote what the file says at HEAD on that line (proposal 1). With `--batch`, the
+// scope is that batch of a batches file instead of the whole diff (an auditor's or the final
+// review's round, D-78). A run whose copy of `reviewer.md` asks for no inventory (launched
+// before 0.4) does not apply.
 //
 // Each prints one JSON line. Exit 0: it holds (or does not apply); 1: it does not hold;
 // 2: it could not check (the usage, a repo git cannot read, no review file).
@@ -112,10 +118,45 @@ function filesOf(repos, from) {
   return files;
 }
 
-export function split(repos, { size = 25 } = {}) {
-  const files = filesOf(repos, 'ref');
+/**
+ * The keys (`repo:path`) of an `--only` list: one path per line, `<repo>:<path>` when the
+ * prefix before the first `:` names a repo, else the path of the only repo. Blank lines and
+ * lines that start with `#` are skipped.
+ */
+export function parseOnly(text, repoNames) {
+  const keys = new Set();
+  for (const raw of text.replace(/^﻿/, '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const colon = line.indexOf(':');
+    if (colon > 0 && repoNames.includes(line.slice(0, colon))) {
+      keys.add(`${line.slice(0, colon)}:${line.slice(colon + 1).trim().replace(/\\/g, '/')}`);
+    } else if (repoNames.length === 1) {
+      keys.add(`${repoNames[0]}:${line.replace(/\\/g, '/')}`);
+    } else {
+      throw new UsageError(`--only: "${line}" names no repo; write it as <repo>:<path>`);
+    }
+  }
+  return [...keys].sort();
+}
+
+/** The diff's files kept to an `only` list, and the listed files the diff does not have. */
+function keepOnly(files, only) {
+  if (!only) return { files, absent: [] };
+  const want = new Set(only);
+  const have = new Set(files.map(key));
+  return { files: files.filter((f) => want.has(key(f))), absent: only.filter((k) => !have.has(k)) };
+}
+
+export function split(repos, { size = 25, only = null } = {}) {
+  const kept = keepOnly(filesOf(repos, 'ref'), only);
+  const files = kept.files;
   const batches = splitBatches(files, { size });
   const verdict = checkBatches(files, batches);
+  if (kept.absent.length) {
+    verdict.ok = false;
+    verdict.reasons.push(`listed in --only and not in the diff: ${kept.absent.join(', ')}`);
+  }
   const doc = {
     version: 1,
     at: iso(new Date()),
@@ -123,13 +164,14 @@ export function split(repos, { size = 25 } = {}) {
     repos: Object.fromEntries(repos.map((r) => [r.name, { path: path.resolve(r.path).replace(/\\/g, '/'), base: r.ref, head: headOf(r.path) }])),
     total: files.length,
     size,
+    ...(only ? { only } : {}),
     batches,
   };
   return { doc, verdict };
 }
 
-export function check(file, overrides = []) {
-  if (!fs.existsSync(file)) return { applies: false, file };
+/** A batches file, read and shaped, or a UsageError. */
+function readBatches(file) {
   let doc;
   try {
     doc = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
@@ -139,11 +181,23 @@ export function check(file, overrides = []) {
   if (!doc || typeof doc.repos !== 'object' || !Array.isArray(doc.batches)) {
     throw new UsageError(`${file} is not a batches file: it needs "repos" and "batches"`);
   }
+  return doc;
+}
+
+export function check(file, overrides = []) {
+  if (!fs.existsSync(file)) return { applies: false, file };
+  const doc = readBatches(file);
   const over = Object.fromEntries(overrides.map((r) => [r.name, r.path]));
   const repos = Object.entries(doc.repos).map(([name, r]) => ({ name, path: over[name] || r.path, ref: r.base }));
   for (const r of repos) if (!r.path || !r.ref) throw new UsageError(`${file}: repo ${r.name} needs "path" and "base"`);
-  const verdict = checkBatches(filesOf(repos, 'ref'), doc.batches);
-  return { applies: true, file, ...verdict };
+  const only = Array.isArray(doc.only) ? doc.only : null;
+  const kept = keepOnly(filesOf(repos, 'ref'), only);
+  const verdict = checkBatches(kept.files, doc.batches);
+  if (kept.absent.length) {
+    verdict.ok = false;
+    verdict.reasons.push(`in the file's only list and no longer in the diff: ${kept.absent.join(', ')}`);
+  }
+  return { applies: true, file, ...(only ? { only: only.length } : {}), ...verdict };
 }
 
 // ---------------------------------------------------------------- the inventory
@@ -162,6 +216,33 @@ function answerLines(text) {
 }
 
 const unquote = (s) => s.trim().replace(/^`+|`+$/g, '').trim();
+
+const C_ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+
+/**
+ * A path as plain `git diff --name-only` prints it when it holds a byte other than ASCII:
+ * in double quotes, with C escapes and each byte in octal (`"caf\303\251.md"`). It is read
+ * back to the path itself (`café.md`), the way this script lists the diff (core.quotepath=off).
+ * A path that is not so quoted is returned as it is (critic r2 of part 7, F-01).
+ */
+export function unquoteGitPath(s) {
+  if (!(s.length >= 2 && s.startsWith('"') && s.endsWith('"'))) return s;
+  const body = s.slice(1, -1);
+  const bytes = [];
+  for (let i = 0; i < body.length;) {
+    if (body[i] !== '\\') {
+      bytes.push(...Buffer.from(body[i], 'utf8'));
+      i += 1;
+      continue;
+    }
+    const oct = /^[0-7]{3}/.exec(body.slice(i + 1));
+    if (oct) { bytes.push(parseInt(oct[0], 8)); i += 4; continue; }
+    const c = body[i + 1];
+    if (c in C_ESCAPES) { bytes.push(C_ESCAPES[c]); i += 2; continue; }
+    return s; // not git's quoting: leave it as written
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
 
 /** The length of the run of backticks at `i`. */
 const ticksAt = (s, i) => { let n = 0; while (s[i + n] === '`') n += 1; return n; };
@@ -258,7 +339,7 @@ export function parseInventory(text) {
     inv.rows.push({
       n: Number(c[0]),
       repo: unquote(c[1]),
-      path: unquote(c[2]).replace(/\\/g, '/').replace(/^\.\//, ''),
+      path: unquoteGitPath(unquote(c[2])).replace(/\\/g, '/').replace(/^\.\//, ''),
       line: /^\d+$/.test(rawLine) ? Number(rawLine) : null,
       fact,
       quote,
@@ -276,12 +357,19 @@ export function checkRow(row, readAtHead) {
   if (row.line === null) {
     // Deleted, or a submodule's gitlink, which `git show HEAD:<path>` cannot print either.
     if (text === null) return { ok: true, why: 'not at HEAD (deleted)' };
-    if (/^empty\b/i.test(row.fact)) {
+    // The kind is read with its backticks off, so `empty` and empty are the same row (review-7-r4 F-01).
+    const kind = unquote(row.fact);
+    if (/^empty\b/i.test(kind)) {
       return text.trim() === ''
         ? { ok: true, why: 'empty' }
         : { ok: false, why: `the row says empty, and ${row.path} is not empty at HEAD` };
     }
-    if (/^binary\b/i.test(row.fact)) return { ok: true, why: 'binary' };
+    if (/^binary\b/i.test(kind)) {
+      // Binary the way git tells it: a NUL byte in the first 8000 characters.
+      return text.slice(0, 8000).includes('\0')
+        ? { ok: true, why: 'binary' }
+        : { ok: false, why: `the row says binary, and ${row.path} is text at HEAD` };
+    }
     if (text.trim() === '') return { ok: false, why: `${row.path} is empty at HEAD: its row says — and empty` };
     return { ok: false, why: `no line number, and ${row.path} is at HEAD` };
   }
@@ -368,7 +456,18 @@ export function reviewFiles(runFolder, part) {
     .sort((a, b) => a.round - b.round);
 }
 
-export function inventory(runFolder, part, repos, { file, skills = [], sample = 2, seed } = {}) {
+/** `<batches.json>:<n>`: the files of batch n of a batches file, as {repo, path}. */
+export function batchFiles(spec) {
+  const m = /^(.*):(\d+)$/.exec(spec || '');
+  if (!m) throw new UsageError(`--batch ${spec}: write it as <batches.json>:<n>`);
+  if (!fs.existsSync(m[1])) throw new UsageError(`--batch: no ${m[1]}`);
+  const doc = readBatches(m[1]);
+  const b = doc.batches.find((x) => Number(x.n) === Number(m[2]));
+  if (!b) throw new UsageError(`--batch: ${m[1]} has no batch ${m[2]}`);
+  return (b.files || []).map((f) => ({ repo: f.repo, path: f.path }));
+}
+
+export function inventory(runFolder, part, repos, { file, skills = [], sample = 2, seed, batch } = {}) {
   const copy = path.join(runFolder, 'reviewer.md');
   if (fs.existsSync(copy) && !/###\s+Inventory\b/.test(fs.readFileSync(copy, 'utf8'))) {
     return { applies: false, why: `${copy} asks for no inventory (a run launched before 0.4)` };
@@ -383,19 +482,19 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
   }
   if (!fs.existsSync(target)) throw new UsageError(`no ${target}`);
   const byName = Object.fromEntries(repos.map((r) => [r.name, r]));
-  const diff = filesOf(repos, 'ref');
+  const diff = batch ? batchFiles(batch) : filesOf(repos, 'ref');
   const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p) : null);
   const inv = parseInventory(fs.readFileSync(target, 'utf8'));
   const random = seed === undefined ? Math.random : rng(seed);
-  return { applies: true, file: path.basename(target), ...checkInventory(inv, diff, { readAtHead, skills, sample, random }) };
+  return { applies: true, file: path.basename(target), ...(batch ? { batch } : {}), ...checkInventory(inv, diff, { readAtHead, skills, sample, random }) };
 }
 
 // ---------------------------------------------------------------- the command line
 
 const USAGE = `usage:
-  node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>]
+  node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>] [--only <list>]
   node batches.mjs check <batches.json> [--repo <name>=<path>]
-  node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...] [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review>]`;
+  node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...] [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review>] [--batch <batches.json>:<n>]`;
 
 /** `<name>=<path>@<ref>`; the ref after the last `@`, which a commit or a branch never holds. */
 export function parseRepo(spec, { needRef = true } = {}) {
@@ -411,7 +510,7 @@ export function parseRepo(spec, { needRef = true } = {}) {
   return { name, path: rest, ref };
 }
 
-const VALUED = new Set(['--repo', '--size', '--out', '--skills', '--sample', '--seed', '--file']);
+const VALUED = new Set(['--repo', '--size', '--out', '--skills', '--sample', '--seed', '--file', '--only', '--batch']);
 
 export function main(argv) {
   const [cmd, ...rest] = argv;
@@ -440,7 +539,12 @@ export function main(argv) {
     let ok;
     if (cmd === 'split' && args.length === 0 && opts.repo.length) {
       const repos = opts.repo.map((s) => parseRepo(s));
-      const { doc, verdict } = split(repos, { size: whole('size', 25) });
+      let only = null;
+      if (opts.only !== undefined) {
+        if (!fs.existsSync(opts.only)) throw new UsageError(`--only: no ${opts.only}`);
+        only = parseOnly(fs.readFileSync(opts.only, 'utf8'), repos.map((r) => r.name));
+      }
+      const { doc, verdict } = split(repos, { size: whole('size', 25), only });
       ok = verdict.ok;
       if (ok && opts.out) {
         fs.mkdirSync(path.dirname(path.resolve(opts.out)), { recursive: true });
@@ -456,7 +560,7 @@ export function main(argv) {
       const repos = opts.repo.map((s) => parseRepo(s));
       const skills = opts.skills ? opts.skills.split(',').map((s) => s.trim()).filter(Boolean) : [];
       const seed = opts.seed === undefined ? undefined : whole('seed', 0);
-      out = inventory(args[0], args[1], repos, { file: opts.file, skills, sample: whole('sample', 2), seed });
+      out = inventory(args[0], args[1], repos, { file: opts.file, skills, sample: whole('sample', 2), seed, batch: opts.batch });
       ok = out.applies === false || out.ok;
     } else {
       throw new UsageError('wrong arguments');
