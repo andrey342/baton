@@ -254,6 +254,8 @@ The person, in this chat, reports something they saw in the pull request of a ru
 - `done-not-delivered`: the delivery comes first (`/baton:status continue`); `stopped`: a new run; a version 1 run: not reopened;
 - words that ask for what the plan did not cover (a new feature, another screen) rather than a correction of what it delivered: that is new scope, the `scope` row of `supervisor.md`, the person's: say that `/baton:run --addendum <sheet>` adds parts with their own table, and create nothing.
 
+An addendum proposed or approved and not launched (`addendum` in the state, `/baton:run --addendum`) does not stop a reopening: it stays as it is, the FIX goes first, and the one line ends "The addendum `<sheet>` waits until this is delivered again." Once the run is `delivered`, the person's yes to it, or its launch, goes on as `--addendum` says ("Resuming" below finds an approved one).
+
 **1. Read, in one message:** `state.json` (and `runDir/decisions.md`); `get_session` for this chat (`self`: the ceiling of the start, and `coordinator`); `list_sessions` with `linked: true` (whether the plan's session lives, in a `per-plan` run); for each repo of the run `git -C <path> branch --show-current`, `git -C <path> status --porcelain` and `git -C <path> rev-parse <branch>`; with `pr`, for each pull request of `delivery.repos`, `gh pr view <its url> --json state,headRefOid`; in a worktree run, `git worktree list --porcelain`; the time.
 
 **2. Decide.**

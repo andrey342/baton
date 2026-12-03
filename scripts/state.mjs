@@ -213,7 +213,10 @@ function checkReopens(state, ids, errors) {
   if (typeof ad.sheet !== 'string' || !ad.sheet) errors.push('addendum.sheet: missing');
   if (!isCount(ad.revisions) || ad.revisions === 0) errors.push('addendum.revisions: must be a count from 1');
   if (typeof ad.proposedAt !== 'string') errors.push('addendum.proposedAt: missing');
-  if (open) errors.push('addendum: a reopening is at work; an addendum is proposed once it is delivered');
+  // One proposed (or approved) before the reopening began waits for its redelivery (review r1 of part 10, F-01);
+  // one proposed or approved while a reopening works is not, as `applyAddendum` refuses it.
+  const after = (t) => typeof t === 'string' && typeof open?.at === 'string' && t > open.at;
+  if (open && (after(ad.proposedAt) || after(ad.approvedAt))) errors.push(`addendum: proposed or approved while the reopening of ${open.at} is at work; an addendum is proposed once it is delivered`);
   if (!Array.isArray(ad.parts) || ad.parts.length === 0) { errors.push('addendum.parts: must list the sheet\'s parts'); return; }
   const seen = new Set();
   ad.parts.forEach((p, n) => {

@@ -564,3 +564,29 @@ test('--addendum: the sheet\'s parts proposed on a delivered run, approved alone
   assert.throws(() => applyEvent(runningState(), { event: 'addendum', sheet: 'x.md', addParts: sheetParts }, { now: LATER }), /delivered/);
   assert.throws(() => applyEvent(r, { event: 'reopen', kind: 'addendum', words: 'otra' }, { now: LATER }), /only a FIX/);
 });
+
+test('an addendum left pending does not block a FIX: it waits for the redelivery, then is approved or launched (review r1 of part 10, F-01)', () => {
+  const sheetParts = [{ id: 'C', title: 'Three', repos: ['root'], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null }];
+  const EARLY = '2026-12-04T08:00:00Z';
+  const LAST = '2026-12-04T10:00:00Z';
+  const fixEv = { event: 'reopen', kind: 'fix', words: 'He visto esto en la PR: y', startSha: { root: SHA('c') }, addParts: [fixPart(1)], part: 'FIX-1', rows: 1 };
+  const proposed = applyEvent(deliveredState(), { event: 'addendum', sheet: 'docs/plans/add.md', addParts: sheetParts }, { now: EARLY });
+  for (const pending of [proposed, applyEvent(proposed, { event: 'addendum', words: 'sí' }, { now: EARLY })]) {
+    const r = applyEvent(pending, fixEv, { now: LATER });
+    assert.equal(r.status, 'reopened');
+    assert.deepEqual(r.addendum, pending.addendum);
+    assert.deepEqual(validateState(r, { now: new Date(LAST) }), []);
+    // While the FIX works, the addendum may be neither proposed again nor approved.
+    assert.throws(() => applyEvent(r, { event: 'addendum', words: 'sí' }, { now: LAST }), /delivered/);
+    let s = applyEvent(r, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1 }, { now: LAST });
+    s = applyEvent(s, { event: 'update', set: { status: 'delivered' } }, { now: LAST });
+    if (!s.addendum.approvedAt) s = applyEvent(s, { event: 'addendum', words: 'sí, ahora' }, { now: LAST });
+    const launched = applyEvent(s, { event: 'reopen', kind: 'addendum', words: 'sí', startSha: { root: SHA('d') } }, { now: LAST });
+    assert.equal(launched.current, 'C');
+    assert.deepEqual(validateState(launched, { now: new Date(LAST) }), []);
+  }
+  // Written by hand while a reopening works, it is refused.
+  const late = applyEvent(proposed, fixEv, { now: LATER });
+  late.addendum.proposedAt = LAST;
+  assert.ok(validateState(late, { now: new Date(LAST) }).some((e) => e.startsWith('addendum: proposed or approved while')));
+});
