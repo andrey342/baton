@@ -30,7 +30,7 @@ Gates of this repo, exactly as written: {{gates}}
 
 {{hooks}}
 
-These are this repo's own scripts and steps, as its profile writes them. A step for every part runs in every part, and a delivery step runs only on a `baton · entrega` message.
+These are this repo's own scripts and steps, as its profile writes them. A step for every part runs in every part, and a delivery step runs only on a `baton · entrega` message. Each step names the shell it runs from: `pwsh` (the PowerShell tool) or `bash` (the Bash tool); a step that names none runs from Bash. A step run from another shell than its own can lose characters on the way (`—` and emoji, seen live), so a session without the PowerShell tool runs a `pwsh` step from Bash as `pwsh -NoProfile -Command "<the step>"` and names it in its result's `deviations`.
 
 ## Already decided (from the plan)
 
@@ -56,7 +56,7 @@ Save each answer verbatim as `{{workerRunDir}}/review-<part>-r<n>.md`: by copy o
 
 > You are the Critic of part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line, filled> to `HEAD` in each of those repos. Critic round <n>. Gates: {{gates}}. Run folder with the part's reviews and earlier Critic rounds: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous Critic round: <path or "none">. Skills of this repo to load first: <the part's Critic skills, or "none">. Answer with the review text only, first line `Verdict: PASS|FAIL`, second line `Model: <your model id>`.
 
-Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}.
+Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}. A FAIL that comes after the part's last review round gets the reserved round (43): one more review round ("Round <n> of {{reviewRounds}}, the reserved one") and one more Critic round, with no replan, as step 5 of "The review loop" in `implementer.md` says. Review rounds and Critic rounds are counted apart.
 
 ## How you end
 

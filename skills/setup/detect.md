@@ -1,6 +1,6 @@
 # Reading a repo's rules into a baton profile
 
-Shared by `/baton:setup` and by `/baton:run` when the repo has no `.claude/baton.json`. Read only; nothing here writes. Run shell commands one at a time from the repo's top folder (`git rev-parse --show-toplevel`), never chained.
+Shared by `/baton:setup` and by `/baton:run` when the repo has no `.claude/baton.json`. Read only; nothing here writes. Run shell commands from the repo's top folder (`git rev-parse --show-toplevel`); since they only read, they may be chained (the shell rule of `/baton:run`, 65).
 
 ## 1. What to read, if it exists
 

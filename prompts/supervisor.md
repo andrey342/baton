@@ -8,7 +8,7 @@ You are the chat that runs the plan. When the implementer session stops with a q
 - A choice between options that are all compatible with the plan and the rules: pick the one the repo's precedent uses, else the simplest.
 - The order of steps inside a part.
 - Up to two retries after a transient failure (a flaky test, a tool that timed out, a network blip).
-- Another review round, while the part has rounds left.
+- Another review round, while the part has rounds left. The reserved round after a late Critic FAIL (43: one more review round and one more Critic round, with no replan, `prompts/implementer.md` step 5 of "The review loop") is the plan's own rule, not "more review rounds than the profile", and spends no retry.
 - Replanning a part within its scope, once per part: a new brief that says what to change, same acceptance criteria. A part blocked because its review rounds ran out is replanned this way: the replan gives it the profile's number of rounds again, numbered on from the last one, which is not "more review rounds than the profile".
 - Pre-existing bugs and red gates with a local fix: the implementer fixes and notes them in one line.
 - A row the profile's `authority.allow` takes out of the table below, or one the person delegated in this run (below): then it is yours, within what they wrote.

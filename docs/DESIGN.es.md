@@ -15,6 +15,7 @@ En la 0.3 el diseño B pasa a ser el de por defecto (`sessions: "per-part"`), y 
 - **El plan tolerante** (D-68): `partHeading`, `decided`, la aceptación en línea, las pausas dentro de una parte y `/baton:plan --adapt`, que escribe un mapa con el hash del plan sin tocarlo.
 - **Pausa y continuación** (D-69): «para» pausa y «stop» termina, el aviso a los 8 mensajes o despertares y la parada a los 9, retomar desde otro chat, y archivar las sesiones solo con el sí del usuario.
 - **Eventos sin ruido y el vigilante** (D-75, 0.3.1): el fin de turno de una parte ya `done` y un `status: reviewing` se contestan sin lecturas; cada evento reconcilia con `list_sessions`; una parte `working` parada sin resultado recibe un solo «continue» y después se escala. No hay despertar de respaldo, porque la sonda S5 no se midió.
+- **Review, entrega y cierre** (D-76, 0.3.1): un FAIL del Critic después de la última ronda de review da una ronda reservada de review y otra de Critic, sin replan, y el estado cuenta `rounds` y `criticRounds` aparte. Un `bind_pr` rechazado no para la entrega, y un `archive_session` que falla por sus argumentos se repite una vez. El cierre hace `git pull --ff-only` en cada base y da por bueno, sin preguntar, el gitlink que un merge commit deja un commit por detrás con el mismo árbol. La regla de shell prohíbe escribir archivos por shell y deja encadenar lecturas, y cada hook dice desde qué shell corre (`shell`: `pwsh` o `bash`).
 
 ### El estado de una pausa
 
@@ -77,7 +78,7 @@ En las pruebas de v0.1 el chat coordinador se llevó el 73 % del coste de cada p
 | Idea de foreman | En baton |
 |---|---|
 | Plantilla de plan con criterios y pausas del autor | `templates/plan.md` y `/baton:plan`; partes y criterios en inglés o español. |
-| Revisor fresco `OK/NO/BLOCKED`, tres rondas | Subagente de solo lectura con prompt fijo del plugin; la sesión solo le pasa hechos (parte, commit de inicio, ronda). |
+| Revisor fresco `OK/NO/BLOCKED`, tres rondas (y la reservada tras un FAIL tardío del Critic, D-76) | Subagente de solo lectura con prompt fijo del plugin; la sesión solo le pasa hechos (parte, commit de inicio, ronda). |
 | Tabla de autoridad cerrada con el porqué visible | `prompts/supervisor.md`; cada decisión es una fila en `decisions.md` y una línea en el chat. |
 | Rama y worktree por plan con el prefijo del repo | `<prefix><plan>` en `.claude/worktrees/baton-<run>`, excluido de git. |
 | Entrega según el repo | `branch`, `pr` (crear o actualizar y comentar), `merge` con `--abort` si falla. |

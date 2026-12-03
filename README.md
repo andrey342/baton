@@ -2,7 +2,7 @@
 
 **Run a written plan part by part from one chat in the Claude desktop app. You approve a model for each part. Each part gets its own nested session, a fresh read-only reviewer checks it until OK, and the chat checks the work itself. It answers what the plan settles and asks you the rest, then delivers across one or several repos the way they ask.**
 
-baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, a small Node script with no dependencies, `scripts/state.mjs`, that writes and checks the run's state. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
+baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, two small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state, and `scripts/findings.mjs`, that logs the reviews' findings. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
 
 ```text
 you ──/baton:run docs/plans/x.md──▶ this chat (coordinator)
@@ -136,7 +136,7 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 | `delivery`, `deliveryOrder`, `merge` | `branch`, the repos' order, `never` | `branch`, `pr`, `merge` or `none`, repo by repo in that order. |
 | `humanBeforePublish` | `false` | `true` asks before each publication, `"ask-once"` once for the run. |
 | `authority` | see above | `allow`, `alwaysAsk`, `neverDelegate`. |
-| `hooks` | none | `onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`: the repo's own scripts, run by the chat or by the part's session, with markers such as `{{repoRunId}}` and `{{repo}}`. |
+| `hooks` | none | `onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`: the repo's own scripts, run by the chat or by the part's session, with markers such as `{{repoRunId}}` and `{{repo}}`, and the `shell` each runs from (`pwsh` or `bash`, by default `bash`). |
 | `runsDir` | `.baton/runs` | The folder that holds the runs, in the checkout and in the worktree. Outside `.claude/`, where a session the app starts may not write. |
 | `untrackedPolicy` | `stop` | Untracked files at the start of a checkout run: `stop`, `ignore` or `exclude-local` (excluded in `info/exclude` until the close). |
 | `gates`, `install`, `reviewRounds` | by stack, by lockfile, `3` | As in 0.2. |
@@ -152,6 +152,34 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 How to choose:
 - **Run the chat you launch from in Sonnet** unless a part needs an Opus implementer: the app never starts a session on a model above the chat's, and the proposal marks such rows.
 - **Cheap parts on Haiku.** The proposal puts each part where its risk is, and you can lower a row ("C en Haiku") without weakening its reviewer.
+
+## 0.3.1
+
+A release of fixes for what broke in real use of 0.3 (the MSG runs analysed in `docs/analysis/fase4a.es.md`). Each change has its entry in [`docs/DECISIONS.md`](docs/DECISIONS.md), D-71 to D-76.
+
+**What changes:**
+- **A run folder the sessions can write** (D-72). Runs live in the profile's `runsDir`, `.baton/runs` by default, outside `.claude/`, where a session the app starts may not write. The first part's first step is a write check. A file the app put in its notes folder instead is taken from there, and the chat says so.
+- **Starting sessions** (D-72). The chat leaves `cwd` out when it is its own folder, passes the native path otherwise, and retries once without it. The table marks a row whose effort is above the chat's, a card's session is found by its title too, and a dry run's table can be approved.
+- **The state is written by a script** (D-73): `scripts/state.mjs` applies each event, validates the whole state and writes it, so `state.json` is never edited by hand. Node 18 or later is now required. The approval is written first and alone, and each part keeps two counters, the actual model next to the approved one, and its times.
+- **Results and findings** (D-74). Each turn of a session keeps its own result file, so the `done` is never overwritten. `scripts/findings.mjs` logs every review and Critic finding and counts the categories repeated across plans. The report's decisions table leaves out the `obs:` rows, and reviews are saved by copy with the hash checked.
+- **Quiet events and a watchdog** (D-75). A turn end after a part's `done`, or with its reviewer still out, costs no reads. Every event reconciles with the app's list of sessions. A part stopped without a result gets one «continue» and is then escalated. No backup wake is scheduled.
+- **Review, delivery and close** (D-76):
+  - a Critic FAIL after the last review round gets a reserved review round and Critic round, with no replan, and review and Critic rounds are counted apart;
+  - a refused `bind_pr` never stops a delivery, and an `archive_session` that fails on its arguments is retried once;
+  - the close pulls each base with `--ff-only` and accepts, without asking, a root gitlink a merge commit left one commit behind with the same tree;
+  - the shell rule forbids writing files through the shell and lets reads be chained;
+  - each hook says the shell it runs from (`shell`: `pwsh` or `bash`).
+
+**Not yet seen live.** 0.3.1 was built by a plan that baton 0.3.0 ran, so no coordinator has run 0.3.1's skills in the app yet. Its scripts are covered by `node --test scripts/`, and the rest only by reading. Not yet seen:
+- the write check refused, and a file taken from the app's notes folder;
+- a start with `cwd` left out in an automatic turn;
+- a quiet wake, the reconciling with `list_sessions`, and the watchdog's «continue»;
+- a late Critic FAIL under the new rule;
+- `bind_pr` refused with the delivery going on, and `archive_session` retried;
+- the close's pull and gitlink check;
+- a hook run from `pwsh`.
+
+The app probes S3 to S6 were not run (D-71), so the effort warning stays and no backup wake is scheduled.
 
 ## Results of the 0.3 round
 
@@ -216,6 +244,7 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 
 ```bash
 claude plugin validate . --strict
+node --test scripts/
 ```
 
 Skill frontmatter is not checked by `validate`; keep descriptions as YAML block scalars (`description: >-`). Design decisions are in [`docs/DECISIONS.md`](docs/DECISIONS.md); the design, in Spanish, in [`docs/DESIGN.es.md`](docs/DESIGN.es.md).
