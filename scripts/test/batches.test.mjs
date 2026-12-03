@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { splitBatches, checkBatches, parseInventory, checkInventory, parseRepo } from '../batches.mjs';
+import { splitBatches, checkBatches, parseInventory, checkInventory, parseRepo, cells, firstCodeSpan } from '../batches.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'batches.mjs');
@@ -176,4 +176,54 @@ test('batches.mjs inventory takes a whole inventory and refuses one without it o
   assert.equal(old.out.applies, false);
   // No review at all: it cannot check.
   assert.equal(run('inventory', tmpDir(), '7', '--repo', repo).code, 2);
+});
+
+test('cells keeps a | inside a code span or escaped as \\|, and firstCodeSpan reads double backticks', () => {
+  assert.deepEqual(cells('| 1 | root | a.mjs | 2 | `x || y` |'), ['1', 'root', 'a.mjs', '2', '`x || y`']);
+  assert.deepEqual(cells('| 1 | root | a.mjs | 2 | x \\|\\| y |'), ['1', 'root', 'a.mjs', '2', 'x || y']);
+  assert.deepEqual(cells('| 1 | root | a.mjs | 2 | `a\\|b` |'), ['1', 'root', 'a.mjs', '2', '`a|b`']);
+  assert.equal(firstCodeSpan('quotes `` say `hi` `` here'), 'say `hi`');
+  assert.equal(firstCodeSpan('no quote'), null);
+});
+
+test('batches.mjs inventory takes facts whose lines hold |, and a table copied inside a fence', () => {
+  const dir = tmpDir();
+  const g = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=baton test', '-c', 'user.email=test@example.com', ...a], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(dir, 'keep.md'), 'unchanged\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'base');
+  const base = g('rev-parse', 'HEAD').trim();
+  fs.writeFileSync(path.join(dir, 'or.mjs'), 'export const a = 1;\nconst words = String(e.stderr || e.message);\n');
+  fs.writeFileSync(path.join(dir, 're.mjs'), 'const RE = /^(a|b)$/;\n');
+  fs.writeFileSync(path.join(dir, 'table.md'), '# T\n\n| x | y |\n|---|---|\n| one | two |\n');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'the part');
+  const runFolder = tmpDir();
+  fs.writeFileSync(path.join(runFolder, 'reviewer.md'), 'Open with ### Inventory\n');
+  const rows = [
+    '| 1 | root | or.mjs | 2 | `const words = String(e.stderr || e.message);` |',
+    '| 2 | root | re.mjs | 1 | the regex `/^(a|b)$/` |',
+    '| 3 | root | table.md | 5 | x \\| y: `\\| one \\| two \\|` |',
+  ];
+  const review = (fence) => `Verdict: OK\nModel: x\n\n### Inventory\n${fence ? '```text\n' : ''}N_scope = 3 · N_reviewed = 3\nSkills: repo-review\n\n| # | Repo | File | Line | Fact |\n|---|---|---|---|---|\n${rows.join('\n')}\n${fence ? '```\n' : ''}\n### Criteria\n- holds\n`;
+  fs.writeFileSync(path.join(runFolder, 'review-7-r1.md'), review(false));
+  fs.writeFileSync(path.join(runFolder, 'review-7-r2.md'), review(true));
+  const repo = `root=${dir}@${base}`;
+  for (const file of ['review-7-r1.md', 'review-7-r2.md']) {
+    const r = run('inventory', runFolder, '7', '--repo', repo, '--file', file, '--sample', '3');
+    assert.equal(r.code, 0, `${file}: ${JSON.stringify(r.out)}`);
+    assert.equal(r.out.checked.length, 3);
+  }
+});
+
+test('batches.mjs split keeps the repo path absolute, so check works from another folder', () => {
+  const { dir, base } = labRepo();
+  const out = path.join(tmpDir(), 'batches-7.json');
+  const made = spawnSync(process.execPath, [script, 'split', '--repo', `root=.@${base}`, '--out', out], { encoding: 'utf8', cwd: dir });
+  assert.equal(made.status, 0, made.stderr);
+  const doc = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.ok(path.isAbsolute(doc.repos.root.path), doc.repos.root.path);
+  const checked = spawnSync(process.execPath, [script, 'check', out], { encoding: 'utf8', cwd: tmpDir() });
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 });

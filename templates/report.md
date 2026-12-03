@@ -52,7 +52,7 @@ The rows themselves: [decisions.md](<runDir>/decisions.md)
 
 ## Notes
 
-<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed after the part's last round, with the commit, or left open. "None." when there are none.>
+<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed in a later review round of the part, with that round, or left open. "None." when there are none.>
 
 - Part B · critic r1 · `src/api.ts:40` · <the note> · fixed in `<sha>`, checked in review r3
 

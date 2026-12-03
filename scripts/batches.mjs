@@ -119,7 +119,8 @@ export function split(repos, { size = 25 } = {}) {
   const doc = {
     version: 1,
     at: iso(new Date()),
-    repos: Object.fromEntries(repos.map((r) => [r.name, { path: r.path, base: r.ref, head: headOf(r.path) }])),
+    // Absolute, so the coordinating chat's `check` reads the same repo from another folder.
+    repos: Object.fromEntries(repos.map((r) => [r.name, { path: path.resolve(r.path).replace(/\\/g, '/'), base: r.ref, head: headOf(r.path) }])),
     total: files.length,
     size,
     batches,
@@ -161,10 +162,59 @@ function answerLines(text) {
 }
 
 const unquote = (s) => s.trim().replace(/^`+|`+$/g, '').trim();
-const cells = (line) => {
-  const t = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return t.split('|').map((c) => c.trim());
-};
+
+/** The length of the run of backticks at `i`. */
+const ticksAt = (s, i) => { let n = 0; while (s[i + n] === '`') n += 1; return n; };
+
+/** Where the code span opened by `n` backticks at `i` closes (the index of its closing run), or -1. */
+function closeOf(s, i, n) {
+  for (let j = i + n; j < s.length;) {
+    const m = ticksAt(s, j);
+    if (m === n) return j;
+    j += m || 1;
+  }
+  return -1;
+}
+
+/**
+ * A table row's cells. A `|` inside a code span (`a || b`) or escaped as `\|` (GFM's way in a
+ * table) does not split a cell, and `\|` is read as `|`, so a fact quotes its line as it is.
+ */
+export function cells(line) {
+  const t = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+  const out = [];
+  let cell = '';
+  for (let i = 0; i < t.length;) {
+    if (t[i] === '\\' && t[i + 1] === '|') { cell += '|'; i += 2; continue; }
+    if (t[i] === '`') {
+      const n = ticksAt(t, i);
+      const end = closeOf(t, i, n);
+      if (end < 0) { cell += t.slice(i, i + n); i += n; continue; }
+      cell += t.slice(i, end + n).replace(/\\\|/g, '|');
+      i = end + n;
+      continue;
+    }
+    if (t[i] === '|') { out.push(cell.trim()); cell = ''; i += 1; continue; }
+    cell += t[i];
+    i += 1;
+  }
+  out.push(cell.trim());
+  return out;
+}
+
+/** The text of the first code span in a fact (`` `` x `y` `` `` gives x `y`), or null. */
+export function firstCodeSpan(s) {
+  for (let i = 0; i < s.length;) {
+    if (s[i] !== '`') { i += 1; continue; }
+    const n = ticksAt(s, i);
+    const end = closeOf(s, i, n);
+    if (end < 0) { i += n; continue; }
+    let text = s.slice(i + n, end);
+    if (text.length > 2 && text.startsWith(' ') && text.endsWith(' ')) text = text.slice(1, -1);
+    return text.trim() ? text : null;
+  }
+  return null;
+}
 
 /**
  * The `### Inventory` section of a review: its N_scope and N_reviewed, its `Skills:` line
@@ -180,12 +230,13 @@ export function parseInventory(text) {
   }
   if (start < 0) return { found: false };
   const inv = { found: true, scope: null, reviewed: null, skills: null, rows: [] };
+  // The section runs to the next heading outside a fence. Its counts and rows are read
+  // inside a fence too, since a reviewer may copy the example of agents/reviewer.md with it.
   fenced = false;
   for (let i = start + 1; i < lines.length; i += 1) {
     const line = lines[i];
     if (FENCE_RE.test(line)) { fenced = !fenced; continue; }
-    if (fenced) continue;
-    if (/^#{1,3}\s/.test(line)) break;
+    if (!fenced && /^#{1,3}\s/.test(line)) break;
     const scope = /N_scope\s*=\s*(\d+)/.exec(line);
     if (scope) inv.scope = Number(scope[1]);
     const reviewed = /N_reviewed\s*=\s*(\d+)/.exec(line);
@@ -198,14 +249,13 @@ export function parseInventory(text) {
     if (/^:?-{2,}:?$/.test(c[0]) || !/^\d+$/.test(c[0])) continue; // the separator and the header row
     const rawLine = unquote(c[3]);
     const fact = c.slice(4).join(' | ').trim();
-    const quote = /`([^`]+)`/.exec(fact);
     inv.rows.push({
       n: Number(c[0]),
       repo: unquote(c[1]),
       path: unquote(c[2]).replace(/\\/g, '/').replace(/^\.\//, ''),
       line: /^\d+$/.test(rawLine) ? Number(rawLine) : null,
       fact,
-      quote: quote ? quote[1] : null,
+      quote: firstCodeSpan(fact),
     });
   }
   return inv;
