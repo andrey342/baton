@@ -87,7 +87,7 @@ Any event may also carry:
 - With `part`, its two counters (54): `rows`, the `decisions.md` rows written for the part (every row: decisions, escalations, observations, answers); `supervisorDecisions`, the ones among them that you decided yourself, under delegation too, which `supervisor.md` limits to six. `retry: true` adds 1 to its `retries`.
 - `set`, `{ "<dotted.path>": <value> }`, for the run's other fields (`status`, `waiting`, `paused`, `closing.phase`, `delivery.worktree`, `authority.publishApproved`…); `parts`, `{ "<id>": { "<dotted.path>": <value> } }`, for a part's (`status`, `logged`, `replanned`, `session.archived`, `implementer.model`…); `push`, `{ "<dotted.path>": <value> }`, to append to a list (`authority.delegated`, `delivery.partial`, `excluded`). What the events above write (the counts, `presses`, `lastSentAt`, `updatedAt`, `approvedAt`, `coordinators`, a part's counters and times, `verified`) is refused there.
 
-A version 1 run (baton 0.2) takes only `update`, and is written back as version 1.
+A version 1 run (baton 0.2) takes only `update`, and is written back as version 1; a `dry-run` of 0.2 that step 1.6 reuses also takes `propose`, which makes it a version 2 run.
 
 ## 1. Preflight
 
