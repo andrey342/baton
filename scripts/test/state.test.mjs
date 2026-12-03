@@ -1,0 +1,394 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError } from '../state.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, '..', 'state.mjs');
+const template = path.join(here, '..', '..', 'templates', 'state.json');
+const readTemplate = () => JSON.parse(fs.readFileSync(template, 'utf8'));
+const SHA = (c) => c.repeat(40);
+const NOW = '2026-12-03T12:00:00Z';
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'baton-state-'));
+
+function proposedState() {
+  return applyEvent(null, {
+    event: 'propose',
+    state: {
+      run: 'demo', plan: 'docs/plans/demo.md', title: 'Demo', mode: 'normal', workspace: 'worktree', sessions: 'per-part',
+      checkout: 'C:/repo', runDir: 'C:/repo/.baton/runs/demo', iteration: 1, gates: [], install: '', reviewRounds: 3,
+      coordinator: { sessionId: 'local_coord1', model: 'opus', effort: 'high' },
+      repos: { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: null } },
+      parts: [
+        { id: 'A', title: 'One', repos: ['root'], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+        { id: 'B', title: 'Two', repos: ['root'], implementer: { model: 'opus', effort: 'high', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+      ],
+    },
+  }, { now: '2026-12-03T10:00:00Z' });
+}
+
+function runningState() {
+  let s = proposedState();
+  s = applyEvent(s, { event: 'approve', words: 'sí, lanza' }, { now: '2026-12-03T10:01:00Z' });
+  return applyEvent(s, {
+    event: 'launch', part: 'A', startSha: { root: SHA('a') },
+    set: { workerRunDir: 'C:/repo/.baton/worktrees/w/.baton/runs/demo', 'repos.root.baseSha': SHA('a') },
+  }, { now: '2026-12-03T10:02:00Z' });
+}
+
+test('the template is valid', () => {
+  assert.deepEqual(validateFile(template), []);
+  const t = readTemplate();
+  for (const p of t.parts) {
+    for (const k of ['supervisorDecisions', 'rows', 'startedAt', 'doneAt']) assert.ok(k in p, `${p.id} has ${k}`);
+    assert.ok('actual' in p.implementer, `${p.id} has the actual model next to the approved one`);
+  }
+  assert.ok(Array.isArray(t.coordinators));
+});
+
+test('applying a done fills endSha, rounds, verified, doneAt, branchSha and the counters', () => {
+  const s = runningState();
+  const done = applyEvent(s, {
+    event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, verdict: 'OK', reviewerModel: 'claude-opus-5-5',
+    wake: true, rows: 2, supervisorDecisions: 1,
+  }, { now: NOW });
+  const a = done.parts.find((p) => p.id === 'A');
+  assert.equal(a.status, 'done');
+  assert.deepEqual(a.endSha, { root: SHA('b') });
+  assert.equal(a.rounds, 2);
+  assert.deepEqual(a.verified, { at: NOW, clean: true, reviewerModel: 'claude-opus-5-5', deviations: [] });
+  assert.equal(a.doneAt, NOW);
+  assert.equal(a.rows, 2);
+  assert.equal(a.supervisorDecisions, 1);
+  assert.equal(done.wakesSinceUser, 1);
+  assert.equal(done.repos.root.branchSha, SHA('b'));
+  assert.equal(done.updatedAt, NOW);
+  // The next part then starts, with its session counted as a message.
+  const next = applyEvent(done, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1 }, { now: NOW });
+  assert.equal(next.current, 'B');
+  assert.equal(next.messagesSinceUser, 1);
+  assert.equal(next.lastSentAt, NOW);
+  assert.deepEqual(validateState(next, { now: new Date(NOW) }), []);
+});
+
+test('a done needs endSha and rounds, and only a part at work is done', () => {
+  const s = runningState();
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', rounds: 1 }, { now: NOW }), StateError);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') } }, { now: NOW }), StateError);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW }), /only a part at work/);
+});
+
+test('a part with a Critic counts its Critic rounds apart from its review rounds (43)', () => {
+  let s = runningState();
+  s = applyEvent(s, { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
+  // The reserved round after a late Critic FAIL: four review rounds over a limit of 3, and two Critic rounds.
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4 }, { now: NOW }), /criticRounds/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1 }, { now: NOW }), /criticRounds/);
+  const done = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2 }, { now: NOW });
+  const a = done.parts.find((p) => p.id === 'A');
+  assert.equal(a.rounds, 4);
+  assert.equal(a.criticRounds, 2);
+  assert.deepEqual(validateState(done, { now: new Date(NOW) }), []);
+  // A done part with a Critic and no Critic round written is refused by validate too.
+  const bad = structuredClone(done);
+  bad.parts[0].criticRounds = 0;
+  assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.includes('criticRounds')));
+  // A part without a Critic needs none, and a proposed part starts at 0.
+  assert.equal(proposedState().parts[1].criticRounds, 0);
+  const plain = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW });
+  assert.deepEqual(validateState(plain, { now: new Date(NOW) }), []);
+});
+
+test('validate rejects a duplicate key (closedAt, as in fase4b)', () => {
+  const text = fs.readFileSync(template, 'utf8').replace('"closedAt": null,', '"closedAt": null,\n  "closedAt": "2026-11-02T09:00:00Z",');
+  assert.deepEqual(duplicateKeys(text), ['closedAt']);
+  const errors = validateState(JSON.parse(text), { text });
+  assert.ok(errors.includes('duplicate key: closedAt'), errors.join('\n'));
+  // Nested keys report their path.
+  assert.deepEqual(duplicateKeys('{"a":{"b":1,"b":2},"c":[{"d":1,"d":2}]}'), ['a.b', 'c[0].d']);
+});
+
+test('validate rejects a time in the future', () => {
+  const t = readTemplate();
+  t.updatedAt = '2999-01-01T00:00:00Z';
+  const errors = validateState(t);
+  assert.ok(errors.some((e) => e.startsWith('updatedAt:') && e.includes('future')), errors.join('\n'));
+  // resumeAt is the one time meant to lie ahead.
+  const r = readTemplate();
+  r.resumeAt = '2999-01-01T00:00:00Z';
+  assert.deepEqual(validateState(r), []);
+});
+
+test('validate rejects a short SHA', () => {
+  const t = readTemplate();
+  t.parts[0].endSha.root = 'bcd2345';
+  t.repos.root.baseSha = 'abc1234';
+  const errors = validateState(t);
+  assert.ok(errors.some((e) => e.startsWith('parts.P1.endSha.root')), errors.join('\n'));
+  assert.ok(errors.some((e) => e.startsWith('repos.root.baseSha')), errors.join('\n'));
+});
+
+test('validate rejects a running run without current', () => {
+  const t = readTemplate();
+  t.current = null;
+  const errors = validateState(t);
+  assert.ok(errors.some((e) => e.includes('a run "running" must name its current part')), errors.join('\n'));
+  // Its current part is at work, or just done (the last part, before the delivery writes its status).
+  t.current = 'P3';
+  assert.ok(validateState(t).some((e) => e.startsWith('current: part P3 is "pending"')));
+  t.current = 'P1';
+  assert.deepEqual(validateState(t), []);
+});
+
+test('validate asks each status for its fields', () => {
+  const t = readTemplate();
+  t.status = 'waiting';
+  t.waiting = null;
+  assert.ok(validateState(t).some((e) => e.startsWith('waiting.kind')));
+  t.waiting = { kind: 'pause', part: 'P3' };
+  assert.deepEqual(validateState(t), []);
+  const p = readTemplate();
+  p.status = 'paused';
+  assert.ok(validateState(p).some((e) => e.startsWith('paused:')));
+  const c = readTemplate();
+  c.status = 'closing';
+  assert.ok(validateState(c).some((e) => e.startsWith('closing.phase')));
+  const d = readTemplate();
+  d.parts[0].verified = null;
+  d.parts[0].doneAt = null;
+  const errors = validateState(d);
+  assert.ok(errors.some((e) => e.startsWith('parts.P1.verified')));
+  assert.ok(errors.some((e) => e.startsWith('parts.P1.doneAt')));
+});
+
+test('the approval is written alone, first, and no launch goes without it (47)', () => {
+  const s = proposedState();
+  assert.throws(() => applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') } }, { now: NOW }), /not approved/);
+  assert.throws(() => applyEvent(s, { event: 'approve', words: 'sí', set: { archiveSessions: true } }, { now: NOW }), /alone/);
+  const a = applyEvent(s, { event: 'approve', words: 'sí, lanza' }, { now: NOW });
+  assert.equal(a.proposal.approvedAt, NOW);
+  assert.equal(a.proposal.words, 'sí, lanza');
+  assert.equal(a.status, 'proposed');
+  assert.deepEqual(a.presses.map((p) => p.what), ['proposal', 'approve']);
+  assert.throws(() => applyEvent(a, { event: 'approve', words: 'sí' }, { now: NOW }), /already approved/);
+  // A launched run without its worker folder or base is not valid.
+  const bad = applyEvent(a, { event: 'launch', part: 'A', startSha: { root: SHA('a') } }, { now: NOW });
+  assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.startsWith('workerRunDir')));
+});
+
+test('a proposal proposed again counts its revision and keeps its delegations', () => {
+  let s = proposedState();
+  s = applyEvent(s, { event: 'update', person: 'autorizo push', push: { 'authority.delegated': { row: 'publish', scope: 'push', at: '$now', words: 'autorizo push' } } }, { now: NOW });
+  assert.equal(s.authority.delegated[0].at, NOW);
+  const again = applyEvent(s, { event: 'propose', state: { ...proposedState(), authority: undefined } }, { now: NOW });
+  assert.equal(again.proposal.revisions, 2);
+  assert.equal(again.authority.delegated.length, 1);
+  const revised = applyEvent(again, { event: 'revise', person: 'change: baja B a sonnet', parts: { B: { 'implementer.model': 'sonnet' } } }, { now: NOW });
+  assert.equal(revised.proposal.revisions, 3);
+  assert.equal(revised.parts[1].implementer.model, 'sonnet');
+  assert.equal(revised.presses.at(-1).what, 'change: baja B a sonnet');
+});
+
+test('a dry run\'s yes writes the proposal already approved', () => {
+  const s = applyEvent(null, { event: 'propose', words: 'sí', state: { ...proposedState(), proposal: undefined } }, { now: NOW });
+  assert.equal(s.proposal.approvedAt, NOW);
+  assert.deepEqual(s.presses.map((p) => p.what), ['proposal', 'approve']);
+});
+
+test('a word of the person resets the counts and leaves a press', () => {
+  let s = runningState();
+  s = applyEvent(s, { event: 'update', wake: true, sent: 3 }, { now: NOW });
+  assert.equal(s.wakesSinceUser, 1);
+  assert.equal(s.messagesSinceUser, 3);
+  s = applyEvent(s, { event: 'update', person: 'Continue' }, { now: NOW });
+  assert.equal(s.wakesSinceUser, 0);
+  assert.equal(s.messagesSinceUser, 0);
+  assert.equal(s.warnedAt8, null);
+  assert.deepEqual(s.presses.at(-1), { at: NOW, what: 'Continue' });
+  // A refused message is undone.
+  s = applyEvent(s, { event: 'update', sent: 1 }, { now: NOW });
+  s = applyEvent(s, { event: 'update', sent: -1 }, { now: NOW });
+  assert.equal(s.messagesSinceUser, 0);
+});
+
+test('a session keeps its id, transcript, the actual model and the coordinators', () => {
+  let s = runningState();
+  s = applyEvent(s, {
+    event: 'session', part: 'A', sent: 1,
+    session: { id: 'local_a', name: 'baton-demo-a', transcript: 'x.jsonl' },
+    actual: { model: 'claude-sonnet-5-5', effort: 'medium' },
+    coordinator: { sessionId: 'local_coord2', model: 'opus', effort: 'xhigh' },
+  }, { now: NOW });
+  const a = s.parts[0];
+  assert.deepEqual(a.session, { archived: false, archiveTries: 0, id: 'local_a', name: 'baton-demo-a', transcript: 'x.jsonl' });
+  assert.equal(a.implementer.model, 'sonnet', 'the approved row stays');
+  assert.deepEqual(a.implementer.actual, { model: 'claude-sonnet-5-5', effort: 'medium', at: NOW });
+  assert.deepEqual(s.coordinators.map((c) => c.sessionId), ['local_coord1', 'local_coord2']);
+  assert.equal(s.coordinator.sessionId, 'local_coord2');
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+});
+
+test('set may not touch what the script writes itself', () => {
+  const s = runningState();
+  for (const k of ['updatedAt', 'messagesSinceUser', 'presses', 'proposal.approvedAt', 'parts']) {
+    assert.throws(() => applyEvent(s, { event: 'update', set: { [k]: 1 } }, { now: NOW }), /may not set/, k);
+  }
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { rows: 9 } } }, { now: NOW }), /may not set/);
+});
+
+test('a 0.3.0 part keeps its decisions as rows', () => {
+  const t = readTemplate();
+  delete t.coordinators;
+  for (const p of t.parts) { p.decisions = 2; delete p.rows; delete p.supervisorDecisions; }
+  assert.deepEqual(validateState(t), []);
+  const s = applyEvent(t, { event: 'update', part: 'P2', supervisorDecisions: 1 }, { now: NOW });
+  assert.equal(s.parts[1].rows, 2);
+  assert.equal(s.parts[1].supervisorDecisions, 1);
+  assert.equal('decisions' in s.parts[1], false);
+  // A new session with this chat as coordinator keeps it a 0.3.0 state: no list, no 0.3.1 fields asked.
+  for (const p of t.parts) { delete p.startedAt; delete p.doneAt; }
+  const started = applyEvent(t, {
+    event: 'session', part: 'P2', session: { id: 'local_b', name: 'baton-example-p2' },
+    coordinator: { sessionId: 'local_new', model: 'opus', effort: 'high' },
+  }, { now: NOW });
+  assert.equal(started.coordinators, undefined);
+  assert.equal(started.coordinator.sessionId, 'local_new');
+  assert.deepEqual(validateState(started, { now: new Date(NOW) }), []);
+});
+
+test('a 0.3.0 state written by hand goes on to its end (Critic r1, F-01)', () => {
+  // As fase4a-limites left it: short commits, a done part without verified and with rounds 0, a critic row of its own shape.
+  const t = readTemplate();
+  delete t.coordinators;
+  t.status = 'delivered';
+  t.current = null;
+  t.repos.root.branchSha = 'c0f338c';
+  t.parts[0].endSha = { root: 'bf54f0b' };
+  t.parts[0].verified = null;
+  t.parts[0].rounds = 0;
+  t.parts[0].critic = 'skipped';
+  for (const p of t.parts) { delete p.startedAt; delete p.doneAt; }
+  assert.deepEqual(validateState(t), []);
+  const closed = applyEvent(t, { event: 'update', set: { closedAt: '$now' } }, { now: NOW });
+  assert.equal(closed.closedAt, NOW);
+  assert.deepEqual(validateState(closed, { now: new Date(NOW) }), []);
+  // Something that is no commit at all is still refused.
+  t.parts[0].endSha = { root: 'HEAD' };
+  assert.ok(validateState(t).some((e) => e.startsWith('parts.P1.endSha.root')));
+  // A 0.3.1 state keeps the full rules.
+  const strict = readTemplate();
+  strict.parts[0].endSha = { root: 'bf54f0b' };
+  assert.ok(validateState(strict).some((e) => e.includes('full 40-character')));
+});
+
+test('a 0.2 state keeps its own statuses, and its dry run is proposed again (Critic r1, F-02)', () => {
+  const v1 = { status: 'closed-merged', worktree: 'C:/w', branch: 'baton/x', baseSha: 'abc1234', presses: [] };
+  assert.deepEqual(validateState(v1), []);
+  const dry = { ...v1, status: 'dry-run' };
+  const s = applyEvent(dry, { event: 'propose', state: { ...proposedState(), proposal: undefined } }, { now: NOW });
+  assert.equal(s.version, 2);
+  assert.equal(s.status, 'proposed');
+  assert.equal(s.proposal.revisions, 1);
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  assert.throws(() => applyEvent({ ...readTemplate(), status: 'delivered' }, { event: 'propose', state: proposedState() }, { now: NOW }), /only a "proposed" run/);
+});
+
+test('the command runs when reached through a link to its folder', () => {
+  const dir = tmpDir();
+  const link = path.join(dir, 'scripts-link');
+  fs.symlinkSync(path.dirname(script), link, 'junction');
+  const r = spawnSync(process.execPath, [path.join(link, 'state.mjs'), 'validate', path.join(dir, 'missing.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 1, `stdout: ${r.stdout} stderr: ${r.stderr}`);
+  assert.match(r.stderr, /missing\.json/);
+  const ok = spawnSync(process.execPath, [path.join(link, 'state.mjs'), 'validate', template], { encoding: 'utf8' });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /is valid/);
+});
+
+test('apply writes the file only when the result is valid', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, `${JSON.stringify(runningState(), null, 2)}\n`);
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => applyFile(file, { event: 'update', set: { status: 'waiting' } }), (e) => e.errors.some((x) => x.startsWith('waiting.kind')));
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'nothing was written');
+  const out = applyFile(file, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'A' } } });
+  assert.equal(out.status, 'waiting');
+  assert.deepEqual(validateFile(file), []);
+  assert.deepEqual(fs.readdirSync(dir), ['state.json'], 'no temporary file left');
+});
+
+test('a list of events is applied in order and written once, or not at all', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify(runningState()));
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => applyFile(file, [
+    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, wake: true },
+    { event: 'next', part: 'B' },
+  ]), /event 2 of 2: .*startSha.*nothing was written/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  const out = applyFile(file, [
+    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, wake: true, rows: 1 },
+    { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1 },
+  ]);
+  assert.equal(out.current, 'B');
+  assert.equal(out.wakesSinceUser, 1);
+  assert.equal(out.messagesSinceUser, 1);
+});
+
+test('apply repairs a duplicate key by writing it once', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  const text = fs.readFileSync(template, 'utf8').replace('"closedAt": null,', '"closedAt": null,\n  "closedAt": null,');
+  fs.writeFileSync(file, text);
+  const out = applyFile(file, { event: 'update', wake: true });
+  assert.deepEqual(out.repaired, ['duplicate key kept once: closedAt']);
+  assert.deepEqual(duplicateKeys(fs.readFileSync(file, 'utf8')), []);
+});
+
+test('the summary says when the quota warns and when it holds', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  const s = runningState();
+  s.wakesSinceUser = 7;
+  fs.writeFileSync(file, JSON.stringify(s));
+  assert.equal(applyFile(file, { event: 'update', wake: true }).quota, 'warn');
+  assert.equal(applyFile(file, { event: 'update', set: { warnedAt8: '$now' } }).quota, null);
+  assert.equal(applyFile(file, { event: 'update', wake: true }).quota, 'hold');
+});
+
+test('the command line: apply from stdin and validate', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify(runningState()));
+  const r = spawnSync(process.execPath, [script, 'apply', file, '-'], { input: '{"event":"update","person":"«Sí»"}', encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).status, 'running');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).presses.at(-1).what, '«Sí»');
+  const v = spawnSync(process.execPath, [script, 'validate', template], { encoding: 'utf8' });
+  assert.equal(v.status, 0, v.stderr);
+  const bad = spawnSync(process.execPath, [script, 'apply', file, '{"event":"done","part":"A"}'], { encoding: 'utf8' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /endSha/);
+});
+
+test('runid: up to 40 characters, and the session name within 24 (D-21)', () => {
+  assert.deepEqual(runId('docs/plans/PLAN-0.4.es.md'), { run: 'plan-0-4-es', run12: 'plan-0-4-es' });
+  const long = runId('docs/plans/Fase 4c: idempotencia de los conectores y más.md', { part: 'P7' });
+  assert.ok(long.run.length <= 40, long.run);
+  assert.equal(long.run, 'fase-4c-idempotencia-de-los-conectores-y');
+  assert.equal(long.run12, 'fase-4c-idem');
+  assert.equal(long.session, 'baton-fase-4c-idem-p7');
+  assert.ok(long.session.length <= 24);
+  const suffixed = runId('x/' + 'a'.repeat(60) + '.md', { suffix: 3 });
+  assert.equal(suffixed.run.length, 40);
+  assert.ok(suffixed.run.endsWith('-3'));
+  assert.equal(runId('plan.md', { part: 'abcdefghijklm' }).session.length, 24);
+  assert.throws(() => runId('plan.md', { part: 'abcdefghijklmn' }), /24/);
+  assert.equal(nowIso(new Date('2026-12-03T12:00:00.123Z')), '2026-12-03T12:00:00Z');
+});

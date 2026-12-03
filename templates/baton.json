@@ -7,8 +7,10 @@
   "branch": { "name": null, "createdBy": "baton" },
   "repoRunId": "{{yyyymmdd}}-{{run}}",
   "repos": [],
+  "runsDir": ".baton/runs",
   "untrackedPolicy": "stop",
   "hooks": {
+    "$comment": "Each hook is null or an object, e.g. { \"by\": \"session\", \"run\": \"./scripts/task-pr.ps1 {{repo}}\", \"repo\": \"root\", \"shell\": \"pwsh\" }. shell: \"bash\" (the default) or \"pwsh\", the shell the hook runs from. skills/run/hooks.md has every field.",
     "onStart": null,
     "beforePart": null,
     "afterPart": null,

@@ -1,0 +1,8 @@
+{
+  "name": "baton-scripts",
+  "private": true,
+  "description": "baton's scripts for state, logs and arithmetic (D-73). No dependencies. `main` lets `node --test scripts/` run the tests on Node 22 and later, which load a directory given to --test as a module.",
+  "type": "module",
+  "main": "run-tests.mjs",
+  "engines": { "node": ">=18" }
+}

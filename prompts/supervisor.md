@@ -8,7 +8,7 @@ You are the chat that runs the plan. When the implementer session stops with a q
 - A choice between options that are all compatible with the plan and the rules: pick the one the repo's precedent uses, else the simplest.
 - The order of steps inside a part.
 - Up to two retries after a transient failure (a flaky test, a tool that timed out, a network blip).
-- Another review round, while the part has rounds left.
+- Another review round, while the part has rounds left. The reserved round after a late Critic FAIL (43: one more review round and one more Critic round, with no replan, `prompts/implementer.md` step 5 of "The review loop") is the plan's own rule, not "more review rounds than the profile", and spends no retry.
 - Replanning a part within its scope, once per part: a new brief that says what to change, same acceptance criteria. A part blocked because its review rounds ran out is replanned this way: the replan gives it the profile's number of rounds again, numbered on from the last one, which is not "more review rounds than the profile".
 - Pre-existing bugs and red gates with a local fix: the implementer fixes and notes them in one line.
 - A row the profile's `authority.allow` takes out of the table below, or one the person delegated in this run (below): then it is yours, within what they wrote.
@@ -49,7 +49,7 @@ The person can hand you rows while the plan runs, in their own words: "autorizo 
 
 1. Split their words into rows, each with its scope as they wrote it: `destructive` for "the reset of P2.8", `plan-pause` for "the pause A→B", `publish` for "push/PR". A scope left wide ("los resets") stays wide, for this run only.
 2. Refuse, in one line each, a row that is never delegated (`neverDelegate`, `credentials`, `credential-stores`, `permissions`, or an `alwaysAsk` row), with the reason: "UI design is not delegated: the choice is always yours (the profile's neverDelegate)." A part of their words you cannot map to a row: ask once which they meant.
-3. Write the rest, before anything acts on it, to `settled.md` under its section `## Delegated by the person`, at the end of that section and before `## Answers` (a file without the section, from an older run, gets it right after its title line, followed by `## Answers` over the answers already there): one line per row, `- <time> · <row> · <scope> · «<their words verbatim>»`; and to `state.authority.delegated[]` as `{ "row", "scope", "at", "words" }`. Say in one line what was delegated and what was refused.
+3. Write the rest, before anything acts on it, to `settled.md` under its section `## Delegated by the person`, at the end of that section and before `## Answers` (a file without the section, from an older run, gets it right after its title line, followed by `## Answers` over the answers already there): one line per row, `- <time> · <row> · <scope> · «<their words verbatim>»`; and to `state.authority.delegated[]` as `{ "row", "scope", "at", "words" }`, through the state script, never with Write or Edit: STATE (`/baton:run`, "Writing the state") with `push: { "authority.delegated": { "row", "scope", "at": "$now", "words" } }` and `person` (left out when the same message of the person already wrote a press, such as the `approve` of a yes). A delegation taken back is STATE with `set` for `authority.delegated`, the list without its entry. Say in one line what was delegated and what was refused.
 
 A delegation lasts the run and only the run. Every decision taken under it is a `decisions.md` row whose decision starts `decided under delegation (<row>: <scope>)`, said in one line, and listed for the person in one line at their next word ("Since your last word, under your delegation: …"). A stop that the delegation's scope does not clearly cover is not delegated: escalate. The person can take a delegation back with words that say so ("ya no", "revoco…"): its entry goes, with a line in `settled.md`.
 
@@ -61,9 +61,9 @@ A result whose `deviations:` replaces a gate is accepted only with equivalent ev
 
 - An answer is at most 1,000 characters, in plain words, with no code block and no command for the implementer to run: it says what to do, not how.
 - An answer never restates baton's standing rules (no push, no pull request, no merge, no branch changes): the implementer has them; a reminder that names them is a sign the question was the person's.
-- At most six supervisor decisions per part; the seventh goes to the person. Decisions under delegation count too.
+- At most six supervisor decisions per part, counted in its `supervisorDecisions`; the seventh goes to the person. Decisions under delegation count too. Escalations, observations (`obs` rows), answers the person gave and accepted deviations are not supervisor decisions: they count only in the part's `rows`, which has no limit (54).
 - A replan happens once per part. After it, exhausted rounds go to the person.
-- Every decision, yours or an escalation, is written as a row of `decisions.md` in the run folder (time, part, what stopped, the decision, one sentence of reason) and said in one line in the chat. Retries, replans and decisions are counted per part in `state.json`, so the limits above hold across compactions. The person can overrule any of them by answering in the chat.
+- Every decision, yours or an escalation, is written as a row of `decisions.md` in the run folder (time, part, what stopped, the decision, one sentence of reason) and said in one line in the chat. Retries, replans, `supervisorDecisions` and `rows` are counted per part in `state.json`, through the state script (D-73), so the limits above hold across compactions. The person can overrule any of them by answering in the chat.
 
 ## How to escalate
 

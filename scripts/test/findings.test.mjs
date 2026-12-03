@@ -1,0 +1,167 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { parseRound, parseHeading, logPart, repeated, readRegister } from '../findings.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, '..', 'findings.mjs');
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'baton-findings-'));
+
+const REVIEW_NO = `Verdict: NO
+Model: claude-opus-5-5
+
+### F-01 · P2 · tests · scripts/a.mjs:12 · The test does not cover the empty list
+The scenario.
+
+### F-02 · P3 · docs · README.md:40 · A name · with the separator inside
+
+\`\`\`md
+### F-99 · P1 · build · quoted.md:1 · a heading quoted in a sample is not a finding
+\`\`\`
+
+### Criteria
+- holds
+
+### Gates
+- 0
+
+### What I checked
+- fine
+`;
+
+const CRITIC_FAIL = `Verdict: FAIL
+Model: claude-opus-5-5
+
+### F-01 · P2 · error-handling · scripts/b.mjs:7 · A state of 0.3.0 cannot be written
+
+### Criteria
+- does not hold
+
+### Gates
+- 0
+
+### What I checked
+- the rest
+`;
+
+const FIELDS = ['plan', 'part', 'kind', 'round', 'verdict', 'id', 'priority', 'category', 'file', 'title', 'at'];
+
+function runFolder() {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'review-4-r1.md'), REVIEW_NO);
+  fs.writeFileSync(path.join(dir, 'critic-4-r1.md'), CRITIC_FAIL);
+  fs.writeFileSync(path.join(dir, 'review-4-r2.md'), 'Verdict: OK\nModel: claude-opus-5-5\n\n### Criteria\n\n### Gates\n');
+  // Another part's round, and a part whose id starts the same way: neither is part 4's.
+  fs.writeFileSync(path.join(dir, 'review-3-r1.md'), REVIEW_NO);
+  fs.writeFileSync(path.join(dir, 'review-40-r1.md'), REVIEW_NO);
+  // Each round's time is its file's.
+  fs.utimesSync(path.join(dir, 'review-4-r1.md'), new Date('2026-12-03T15:00:00Z'), new Date('2026-12-03T15:00:00Z'));
+  fs.utimesSync(path.join(dir, 'critic-4-r1.md'), new Date('2026-12-03T15:30:00Z'), new Date('2026-12-03T15:30:00Z'));
+  return dir;
+}
+
+test('a heading gives id, priority, category, file and title', () => {
+  assert.deepEqual(parseHeading('F-01', '· P2 · tests · src/a.js:12 · The title'), {
+    id: 'F-01', priority: 'P2', category: 'tests', file: 'src/a.js:12', title: 'The title',
+  });
+  assert.equal(parseHeading('F-02', '· P3 · docs · a.md:1 · one · two').title, 'one · two');
+  assert.equal(parseHeading('F-03', '| P1 | build | x.cs:3 | broken').category, 'build');
+});
+
+test('a review read whole: its verdict, and fenced headings are not findings', () => {
+  const r = parseRound(REVIEW_NO);
+  assert.equal(r.verdict, 'NO');
+  assert.deepEqual(r.findings.map((f) => f.id), ['F-01', 'F-02']);
+  const wrapped = parseRound(`\`\`\`\n${CRITIC_FAIL}\`\`\`\n`);
+  assert.equal(wrapped.verdict, 'FAIL');
+  assert.equal(wrapped.findings.length, 1);
+  assert.equal(parseRound('Veredicto: NO\nModel: x\n\n### F-01 · P2 · tests · a:1 · t\n').verdict, 'NO');
+});
+
+test('log, over a NO review and a FAIL Critic, writes one line per ### F- heading, in one format, with its round\'s at', () => {
+  const dir = runFolder();
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  const out = logPart(dir, '4', register, 'plan-x');
+  assert.equal(out.added, 3);
+  const lines = readRegister(register);
+  assert.equal(lines.length, 3);
+  for (const l of lines) assert.deepEqual(Object.keys(l), FIELDS, 'every line has the same fields, in the same order');
+  const [r1, r2, c1] = lines;
+  assert.deepEqual(
+    { kind: r1.kind, round: r1.round, verdict: r1.verdict, id: r1.id, priority: r1.priority, category: r1.category, file: r1.file, at: r1.at },
+    { kind: 'review', round: 1, verdict: 'NO', id: 'F-01', priority: 'P2', category: 'tests', file: 'scripts/a.mjs:12', at: '2026-12-03T15:00:00Z' },
+  );
+  assert.equal(r2.title, 'A name · with the separator inside');
+  assert.deepEqual(
+    { plan: c1.plan, part: c1.part, kind: c1.kind, round: c1.round, verdict: c1.verdict, category: c1.category, at: c1.at },
+    { plan: 'plan-x', part: '4', kind: 'critic', round: 1, verdict: 'FAIL', category: 'error-handling', at: '2026-12-03T15:30:00Z' },
+  );
+});
+
+test('log again writes nothing twice, and keeps a line of 0.3 for the same round', () => {
+  const dir = runFolder();
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  // What a 0.3 coordinator wrote by hand for review r1's F-01: no kind, no id, no verdict.
+  fs.writeFileSync(register, `${JSON.stringify({ plan: 'plan-x', part: '4', round: 1, priority: 'P2', category: 'tests', file: 'scripts/a.mjs:12', title: 'The test does not cover the empty list', at: '2026-12-03T15:01:00Z' })}\n`);
+  assert.equal(logPart(dir, '4', register, 'plan-x').added, 2);
+  assert.equal(logPart(dir, '4', register, 'plan-x').added, 0);
+  assert.equal(readRegister(register).length, 3);
+});
+
+test('repeated, over two plans with the same category, gives it; one plan alone does not', () => {
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  const older = path.join(tmpDir(), 'findings.jsonl');
+  const line = (plan, category) => JSON.stringify({ plan, part: '1', kind: 'review', round: 1, category });
+  fs.writeFileSync(register, [line('a', 'docs'), line('a', 'docs'), line('a', 'tests'), line('b', 'docs')].join('\n'));
+  fs.writeFileSync(older, `${line('c', 'Docs')}\n`);
+  assert.deepEqual(repeated([register]), [{ category: 'docs', plans: 2, findings: 3, planIds: ['a', 'b'] }]);
+  // A register of 0.3.0 runs counts too, and a file that does not exist is empty.
+  const both = repeated([register, older, path.join(tmpDir(), 'none.jsonl')]);
+  assert.deepEqual(both.map((r) => [r.category, r.plans]), [['docs', 3]]);
+  assert.deepEqual(repeated([register], { min: 1 }).map((r) => r.category), ['docs', 'tests']);
+});
+
+test('repeated reads a register given twice once: the same path, another spelling, or through a junction', () => {
+  const dir = tmpDir();
+  const register = path.join(dir, 'findings.jsonl');
+  const line = (plan, category) => JSON.stringify({ plan, part: '1', kind: 'review', round: 1, category });
+  fs.writeFileSync(register, [line('a', 'docs'), line('b', 'docs')].join('\n'));
+  const once = [{ category: 'docs', plans: 2, findings: 2, planIds: ['a', 'b'] }];
+  // deliver.md with runsDir `.claude/runs`: the run's register and the repo's are one file.
+  assert.deepEqual(repeated([register, register]), once);
+  const spellings = [path.join(dir, '.', 'findings.jsonl')];
+  if (process.platform === 'win32') spellings.push(register.toUpperCase());
+  for (const other of spellings) assert.deepEqual(repeated([register, other]), once);
+  // The folder reached through a junction (a directory link Windows makes without rights).
+  const link = path.join(tmpDir(), 'linked');
+  fs.symlinkSync(dir, link, 'junction');
+  assert.deepEqual(repeated([register, path.join(link, 'findings.jsonl')]), once);
+  // Two files with the same lines are still two registers.
+  const copy = path.join(tmpDir(), 'findings.jsonl');
+  fs.copyFileSync(register, copy);
+  assert.equal(repeated([register, copy])[0].findings, 4);
+  // A missing file given twice is still empty.
+  const none = path.join(tmpDir(), 'none.jsonl');
+  assert.deepEqual(repeated([register, none, none]), once);
+});
+
+test('the command line: log and repeated print JSON and exit 0; a bad call exits non-zero', () => {
+  const dir = runFolder();
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  const log = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x'], { encoding: 'utf8' });
+  assert.equal(log.status, 0, log.stderr);
+  assert.equal(JSON.parse(log.stdout).added, 3);
+  logPart(dir, '3', register, 'plan-y');
+  const rep = spawnSync(process.execPath, [script, 'repeated', register], { encoding: 'utf8' });
+  assert.equal(rep.status, 0, rep.stderr);
+  assert.deepEqual(JSON.parse(rep.stdout).map((r) => r.category), ['docs', 'tests']);
+  const noPlan = spawnSync(process.execPath, [script, 'log', dir, '4', register], { encoding: 'utf8' });
+  assert.equal(noPlan.status, 1);
+  assert.equal(spawnSync(process.execPath, [script, 'nothing'], { encoding: 'utf8' }).status, 2);
+  fs.writeFileSync(register, 'not json\n');
+  assert.equal(spawnSync(process.execPath, [script, 'repeated', register], { encoding: 'utf8' }).status, 1);
+});

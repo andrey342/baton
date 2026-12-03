@@ -2,7 +2,7 @@
 
 **Run a written plan part by part from one chat in the Claude desktop app. You approve a model for each part. Each part gets its own nested session, a fresh read-only reviewer checks it until OK, and the chat checks the work itself. It answers what the plan settles and asks you the rest, then delivers across one or several repos the way they ask.**
 
-baton 0.3 is a Claude Code plugin with no code: five skills, one agent, three prompts and some templates. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
+baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, two small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state, and `scripts/findings.mjs`, that logs the reviews' findings. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
 
 ```text
 you ──/baton:run docs/plans/x.md──▶ this chat (coordinator)
@@ -22,6 +22,7 @@ you ──«Sí, lanza cada parte…»───────▶ │ 2. launch: br
 - The **Claude desktop app, Code tab**: baton starts each part's session with the app's nested sessions. `/baton:setup`, `/baton:plan`, `/baton:status` and `/baton:run --dry-run` also work in a terminal.
 - A git repository with at least one commit; with several repos, each one a repository of its own (submodules or folders).
 - The chat in **auto** permission mode (the sessions inherit it).
+- **Node 18 or later** on the `PATH`: the chat writes the run's state through `scripts/state.mjs` (D-73). Without it, `/baton:run` shows its proposal but does not launch.
 - For pull requests: an `origin` remote and `gh` signed in, in each repo.
 
 Tested on Windows 10, in the Claude desktop app for 0.2 and with the Claude Code CLI 2.1.296 for 0.3 (see "Results of the 0.3 round").
@@ -65,7 +66,7 @@ claude plugin marketplace remove baton --scope user
 7. **When something needs you**, the chat asks with buttons and sends a push notification: a question the plan does not settle, a pause the plan wrote, a blocked part, or a word to go on after nine messages or wake-ups (a push warns at eight). Answer in the chat; your words reach the session verbatim.
 8. **Pause and go on.** "para" (or `/baton:status pause`) pauses: the sessions at work save their state in `pause-<part>.md`. "sigue" or "continúa" picks the run up again, from this chat or from another one, which then becomes the coordinator. "stop" ends the run, keeping its branches.
 9. **Delivery** follows the repos, in `deliveryOrder`. You get the branches as they are, a pull request per repo (the report as its body, the sibling pull requests linked), or a local merge. A pause can deliver some repos first (`deliver: backend`). The repo's own scripts can do the publishing (a `deliver` hook). Nothing is ever forced or deleted.
-10. **Report and close.** `.claude/runs/<run>/report.md` holds the parts, commits per repo, gates, reviews, every decision with its reason, what you answered and what needed you. Once you merge, "cierra" (`/baton:status close`) runs the repo's close hooks, takes each repo back to its base and removes local exclusions.
+10. **Report and close.** `.baton/runs/<run>/report.md` holds the parts, commits per repo, gates, reviews, every decision with its reason, what you answered and what needed you. Once you merge, "cierra" (`/baton:status close`) runs the repo's close hooks, takes each repo back to its base and removes local exclusions.
 
 ## The plan
 
@@ -107,7 +108,7 @@ deliver: frontend
 - **Pauses.** A heading or line starting with Pause, Pausa, Stop here or Human decision pauses before the next part; `deliver: <repos>` delivers those first. A line that stops before a step ("Parada antes de P2.8") pauses inside the part.
 - **The `baton:` line** takes `mode=cheap|normal|thorough`, `models=B:opus/high`, `delivery=branch|pr|merge|none`, `branch=`, `base=`, `partHeading=` and `decided=§5,§13` (numbered sections that count as decided).
 - **What the plan settles** ("Already decided", the parts, the repo's rules) is what the chat answers from. Anything else comes to you, and your answers go to `settled.md`, which the reviewer reads too.
-- **`/baton:plan --adapt <plan>`** is for a plan in its own format, such as a versioned document. It never changes the plan. It shows the parts, repos, criteria, pauses and partial deliveries it understood, asks what is doubtful, and writes `.claude/runs/_maps/<plan>.json` with the plan's `git hash-object`. `/baton:run` uses the map while the hash matches, and says so when the plan changed.
+- **`/baton:plan --adapt <plan>`** is for a plan in its own format, such as a versioned document. It never changes the plan. It shows the parts, repos, criteria, pauses and partial deliveries it understood, asks what is doubtful, and writes `.baton/runs/_maps/<plan>.json` with the plan's `git hash-object`. `/baton:run` uses the map while the hash matches, and says so when the plan changed.
 
 ## Who decides what
 
@@ -131,11 +132,12 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 | `workspace` | `worktree` | `worktree`: the plan works in its own worktree (one repo). `checkout`: in the folder you use, needed with several repos; one open run per checkout. |
 | `sessions` | `per-part` | `per-plan` keeps 0.2's single session for the whole plan. |
 | `repos` | `root` at `.` | `name`, `path`, `base`, `rules` and `reviewSkills` per repo. |
-| `base`, `branchPrefix`, `branch` | the checkout's branch, `baton/` | The plan's branch (the same name in every repo); `branch.createdBy`: `baton`, `hook` or `part:<id>`. |
+| `base`, `branchPrefix`, `branch` | the checkout's branch, `baton/` | The plan's branch (the same name in every repo); `branch.createdBy`: `baton`, `hook`, `part:<id>` or `part:first` (each plan's first part). A plan's `baton: branchCreatedBy=…` overrides it for that plan. |
 | `delivery`, `deliveryOrder`, `merge` | `branch`, the repos' order, `never` | `branch`, `pr`, `merge` or `none`, repo by repo in that order. |
 | `humanBeforePublish` | `false` | `true` asks before each publication, `"ask-once"` once for the run. |
 | `authority` | see above | `allow`, `alwaysAsk`, `neverDelegate`. |
-| `hooks` | none | `onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`: the repo's own scripts, run by the chat or by the part's session, with markers such as `{{repoRunId}}` and `{{repo}}`. |
+| `hooks` | none | `onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`: the repo's own scripts, run by the chat or by the part's session, with markers such as `{{repoRunId}}` and `{{repo}}`, and the `shell` each runs from (`pwsh` or `bash`, by default `bash`). |
+| `runsDir` | `.baton/runs` | The folder that holds the runs, in the checkout and in the worktree. Outside `.claude/`, where a session the app starts may not write. |
 | `untrackedPolicy` | `stop` | Untracked files at the start of a checkout run: `stop`, `ignore` or `exclude-local` (excluded in `info/exclude` until the close). |
 | `gates`, `install`, `reviewRounds` | by stack, by lockfile, `3` | As in 0.2. |
 | `models.start`, `modes` | `inherit`/`high`, `sonnet`/`medium` | Where the proposal starts. You always approve the table. |
@@ -150,6 +152,34 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 How to choose:
 - **Run the chat you launch from in Sonnet** unless a part needs an Opus implementer: the app never starts a session on a model above the chat's, and the proposal marks such rows.
 - **Cheap parts on Haiku.** The proposal puts each part where its risk is, and you can lower a row ("C en Haiku") without weakening its reviewer.
+
+## 0.3.1
+
+A release of fixes for what broke in real use of 0.3 (the MSG runs analysed in `docs/analysis/fase4a.es.md`). Each change has its entry in [`docs/DECISIONS.md`](docs/DECISIONS.md), D-71 to D-76.
+
+**What changes:**
+- **A run folder the sessions can write** (D-72). Runs live in the profile's `runsDir`, `.baton/runs` by default, outside `.claude/`, where a session the app starts may not write. The first part's first step is a write check. A file the app put in its notes folder instead is taken from there, and the chat says so.
+- **Starting sessions** (D-72). The chat leaves `cwd` out when it is its own folder, passes the native path otherwise, and retries once without it. The table marks a row whose effort is above the chat's, a card's session is found by its title too, and a dry run's table can be approved.
+- **The state is written by a script** (D-73): `scripts/state.mjs` applies each event, validates the whole state and writes it, so `state.json` is never edited by hand. Node 18 or later is now required. The approval is written first and alone, and each part keeps two counters, the actual model next to the approved one, and its times.
+- **Results and findings** (D-74). Each turn of a session keeps its own result file, so the `done` is never overwritten. `scripts/findings.mjs` logs every review and Critic finding and counts the categories repeated across plans. The report's decisions table leaves out the `obs:` rows, and reviews are saved by copy with the hash checked.
+- **Quiet events and a watchdog** (D-75). A turn end after a part's `done`, or with its reviewer still out, costs no reads. Every event reconciles with the app's list of sessions. A part stopped without a result gets one «continue» and is then escalated. No backup wake is scheduled.
+- **Review, delivery and close** (D-76):
+  - a Critic FAIL after the last review round gets a reserved review round and Critic round, with no replan, and review and Critic rounds are counted apart;
+  - a refused `bind_pr` never stops a delivery, and an `archive_session` that fails on its arguments is retried once;
+  - the close pulls each base with `--ff-only` and accepts, without asking, a root gitlink a merge commit left one commit behind with the same tree;
+  - the shell rule forbids writing files through the shell and lets reads be chained;
+  - each hook says the shell it runs from (`shell`: `pwsh` or `bash`).
+
+**Not yet seen live.** 0.3.1 was built by a plan that baton 0.3.0 ran, so no coordinator has run 0.3.1's skills in the app yet. Its scripts are covered by `node --test scripts/`, and the rest only by reading. Not yet seen:
+- the write check refused, and a file taken from the app's notes folder;
+- a start with `cwd` left out in an automatic turn;
+- a quiet wake, the reconciling with `list_sessions`, and the watchdog's «continue»;
+- a late Critic FAIL under the new rule;
+- `bind_pr` refused with the delivery going on, and `archive_session` retried;
+- the close's pull and gitlink check;
+- a hook run from `pwsh`.
+
+The app probes S3 to S6 were not run (D-71), so the effort warning stays and no backup wake is scheduled.
 
 ## Results of the 0.3 round
 
@@ -192,12 +222,13 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 
 ## Files
 
-- **In your checkout,** `.claude/runs/<run>/`: `state.json`, `decisions.md`, `report.md`, and at the end a copy of the sessions' files.
-  - `.claude/runs/findings.jsonl` collects review findings across plans; a category that repeats becomes a proposed rule in the report.
-  - `.claude/runs/_maps/` holds `--adapt`'s maps.
-- **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md`, `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and `pause-<part>.md`.
-- `/.claude/worktrees/` and `/.claude/runs/` are added to `.git/info/exclude`. The profile is the repo's to commit or not.
-- **Windows:** baton writes its state files with Write and Edit only, which keep them UTF-8. A shell redirection or a script can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
+- **In your checkout,** `.baton/runs/<run>/` (the profile's `runsDir`; a session that the app starts may not write under `.claude/`, so runs left `.claude/runs/` in 0.3.1, where earlier runs stay and are still read): `state.json`, `decisions.md`, `report.md`, and at the end a copy of the sessions' files.
+  - `.baton/runs/findings.jsonl` collects review and Critic findings across plans, one line each with its round's time, written by `node scripts/findings.mjs log`; `findings.mjs repeated` finds the categories in two or more plans, and each becomes a proposed rule in the report.
+  - `.baton/runs/_maps/` holds `--adapt`'s maps.
+- **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md` (the part's `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (later turns of that session, each in its own file), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and `pause-<part>.md`.
+- `/.claude/worktrees/` and `/.baton/runs/` (the `runsDir`) are added to `.git/info/exclude`. The profile is the repo's to commit or not.
+- **`state.json`** is written only by `node scripts/state.mjs apply <state.json> <event>`: the chat says what happened (a part done, a session started, a word of yours) and the script writes it, with the time from the clock and a check of the whole state before each write (D-73). `node scripts/state.mjs validate <state.json>` checks a state by hand.
+- **Windows:** the script reads the event and writes the state as UTF-8. The chat passes the event through a Bash heredoc, PowerShell 7's pipe (UTF-8) or a file written with Write; Windows PowerShell 5.1's pipe is not UTF-8. baton's other files are written with Write and Edit only, which keep them UTF-8: a shell redirection can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
 
 ## Limitations
 
@@ -213,6 +244,7 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 
 ```bash
 claude plugin validate . --strict
+node --test scripts/
 ```
 
 Skill frontmatter is not checked by `validate`; keep descriptions as YAML block scalars (`description: >-`). Design decisions are in [`docs/DECISIONS.md`](docs/DECISIONS.md); the design, in Spanish, in [`docs/DESIGN.es.md`](docs/DESIGN.es.md).

@@ -2,7 +2,7 @@
   "version": 2,
   "run": "example",
   "plan": "docs/plans/example.md",
-  "planMap": { "path": ".claude/runs/_maps/example.json", "hash": "3b18e512dba79e4c8300dd08aeb37f8e728b8dad", "madeAt": "2026-11-01T09:40:00Z" },
+  "planMap": { "path": ".baton/runs/_maps/example.json", "hash": "3b18e512dba79e4c8300dd08aeb37f8e728b8dad", "madeAt": "2026-11-01T09:40:00Z" },
   "title": "Example plan",
   "mode": "normal",
   "status": "running",
@@ -11,18 +11,21 @@
   "sessions": "per-part",
   "checkout": "C:/path/to/repo",
   "worktree": null,
-  "runDir": "C:/path/to/repo/.claude/runs/example",
-  "workerRunDir": "C:/path/to/repo/.claude/runs/example",
+  "runDir": "C:/path/to/repo/.baton/runs/example",
+  "workerRunDir": "C:/path/to/repo/.baton/runs/example",
   "repoRunId": "20261101-example",
   "coordinator": { "sessionId": "local_…", "model": "opus", "effort": "high" },
+  "coordinators": [
+    { "sessionId": "local_…", "model": "opus", "effort": "high", "since": "2026-11-01T10:00:00Z" }
+  ],
   "proposal": {
     "approvedAt": "2026-11-01T10:05:00Z",
     "words": "Sí, lanza cada parte en su sesión con esta tabla",
     "revisions": 2
   },
   "repos": {
-    "root": { "path": "C:/path/to/repo", "branch": "feat/example", "base": "main", "baseSha": "abc1234", "createdBy": "baton" },
-    "backend": { "path": "C:/path/to/repo/backend", "branch": "feat/example", "base": "develop", "baseSha": "def5678", "createdBy": "baton" }
+    "root": { "path": "C:/path/to/repo", "branch": "feat/example", "base": "main", "baseSha": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36", "branchSha": "bf54f0bb9fcc79755a125f402d359e4454b55063", "createdBy": "baton" },
+    "backend": { "path": "C:/path/to/repo/backend", "branch": "feat/example", "base": "develop", "baseSha": "06b81e55c92e2f277ea6103765188548b6b4c487", "branchSha": null, "createdBy": "baton" }
   },
   "gates": ["npm test"],
   "install": "npm ci",
@@ -31,32 +34,34 @@
   "parts": [
     {
       "id": "P1", "title": "First piece", "repos": ["root"], "status": "done",
-      "implementer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Steps prescribed by the plan; a mistake is cheap" },
+      "implementer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Steps prescribed by the plan; a mistake is cheap", "actual": { "model": "claude-sonnet-5-5", "effort": "medium", "at": "2026-11-01T10:06:00Z" } },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Mechanical part" },
       "critic": null, "weight": "S", "uses": [], "pauses": [],
-      "session": { "id": "local_…", "name": "baton-example-p1", "archived": false, "archiveTries": 0 },
-      "startSha": { "root": "abc1234" }, "endSha": { "root": "bcd2345" },
-      "rounds": 2, "verdict": "OK", "logged": 1, "decisions": 1, "retries": 0, "replanned": false,
+      "session": { "id": "local_…", "name": "baton-example-p1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
+      "startSha": { "root": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36" }, "endSha": { "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
+      "startedAt": "2026-11-01T10:05:00Z", "doneAt": "2026-11-01T11:00:00Z",
+      "rounds": 2, "criticRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
       "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] }
     },
     {
       "id": "P2", "title": "Next piece", "repos": ["backend", "root"], "status": "working",
-      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: security and a public contract (§3)" },
+      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: security and a public contract (§3)", "actual": { "model": "claude-opus-5-5", "effort": "medium", "at": "2026-11-01T11:01:00Z" } },
       "reviewer": { "model": "opus", "effort": "high", "skills": [], "reason": "One step above the implementer on a risky part" },
       "critic": { "model": "opus", "effort": "high", "skills": [], "reason": "Independent acceptance of the contract" },
       "weight": "L", "uses": ["docker-stack"],
       "pauses": [{ "before": "P2.8", "text": "data reset" }],
-      "session": { "id": "local_…", "name": "baton-example-p2", "archived": false },
-      "startSha": { "backend": "def5678", "root": "bcd2345" }, "endSha": null,
-      "rounds": 0, "logged": 0, "decisions": 0, "retries": 0, "replanned": false, "verified": null
+      "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
+      "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
+      "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
+      "rounds": 0, "criticRounds": 0, "reservedRound": null, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null
     },
     {
       "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseDeliver": ["backend"],
-      "implementer": { "model": "sonnet", "effort": "high", "skills": [], "reason": "Documentation with the design already chosen" },
+      "implementer": { "model": "sonnet", "effort": "high", "skills": [], "reason": "Documentation with the design already chosen", "actual": null },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Documentation" },
       "critic": null, "weight": "M", "uses": [], "pauses": [],
-      "session": null, "startSha": null, "endSha": null,
-      "rounds": 0, "logged": 0, "decisions": 0, "retries": 0, "replanned": false, "verified": null
+      "session": null, "startSha": null, "endSha": null, "startedAt": null, "doneAt": null,
+      "rounds": 0, "criticRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null
     }
   ],
   "current": "P2",
@@ -85,8 +90,9 @@
   "waiting": null,
   "presses": [
     { "at": "2026-11-01T10:00:00Z", "what": "proposal" },
+    { "at": "2026-11-01T10:05:00Z", "what": "approve" },
     { "at": "2026-11-01T10:05:00Z", "what": "launch" }
   ],
   "startedAt": "2026-11-01T10:00:00Z",
-  "updatedAt": "2026-11-01T11:00:00Z"
+  "updatedAt": "2026-11-01T11:01:00Z"
 }
