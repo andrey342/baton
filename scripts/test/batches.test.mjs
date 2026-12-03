@@ -256,6 +256,32 @@ test('batches.mjs split keeps the repo path absolute, so check works from anothe
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 });
 
+test('check --at-split holds the batches to the diff at the head they were dealt at, so a fix that adds a file after the split passes (critic-8-r2 F-01)', () => {
+  const { dir, base } = labRepo();
+  const out = path.join(tmpDir(), 'batches-final-root-r1.json');
+  assert.equal(run('split', '--repo', `root=${dir}@${base}`, '--out', out).code, 0);
+  // The round's fix adds a test file the split never saw.
+  fs.mkdirSync(path.join(dir, 'tests'));
+  fs.writeFileSync(path.join(dir, 'tests', 'x.test.js'), 'test\n');
+  execFileSync('git', ['-C', dir, '-c', 'user.name=baton test', '-c', 'user.email=test@example.com', 'add', '-A'], { encoding: 'utf8' });
+  execFileSync('git', ['-C', dir, '-c', 'user.name=baton test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'fix'], { encoding: 'utf8' });
+  const now = run('check', out);
+  assert.equal(now.code, 1);
+  assert.ok(now.out.reasons.some((r) => r.includes('tests/x.test.js')), JSON.stringify(now.out));
+  const atSplit = run('check', out, '--at-split');
+  assert.equal(atSplit.code, 0, JSON.stringify(atSplit.out));
+  assert.equal(atSplit.out.atSplit, true);
+  assert.equal(atSplit.out.total, 4);
+  // A batch that lost a file of the split still fails it; a file without its head cannot apply.
+  const doc = JSON.parse(fs.readFileSync(out, 'utf8'));
+  doc.batches[0].files.pop();
+  fs.writeFileSync(out, JSON.stringify(doc));
+  assert.equal(run('check', out, '--at-split').code, 1);
+  delete doc.repos.root.head;
+  fs.writeFileSync(out, JSON.stringify(doc));
+  assert.equal(run('check', out, '--at-split').code, 2);
+});
+
 test('a — row is read with its backticks off, and binary is checked against the file (review-7-r4 F-01)', () => {
   const at = { 'e.py': '', 'full.py': 'x = 1\n', 'img.png': 'PNG\0\0data', 'text.txt': 'plain text\n' };
   const readAtHead = (repo, p) => (p in at ? at[p] : null);

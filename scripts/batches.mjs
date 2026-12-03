@@ -2,7 +2,7 @@
 // baton's audit batches and the check of a review's inventory (proposals 1, 27 and 50, D-77).
 //
 //   node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>] [--only <list>]
-//   node batches.mjs check <batches.json> [--repo <name>=<path>]
+//   node batches.mjs check <batches.json> [--repo <name>=<path>] [--at-split]
 //   node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...]
 //                              [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review file>]
 //                              [--batch <batches.json>:<n>]
@@ -19,6 +19,8 @@
 // from the base the file names to HEAD now: it fails when a batch lost a file, holds a file
 // twice or one the diff does not have, that is, when the sum of the batches is not the number
 // of files in the diff (proposals 27 and 50). A batches file that does not exist does not apply.
+// With `--at-split` the diff ends at the head the file was dealt at (its `repos.<name>.head`), not
+// at HEAD now: the final review's check, whose own fixes may add files after the split (D-78).
 // `inventory` reads the last `review-<part>-r<n>.md` of a part (or `--file`) and checks its
 // `### Inventory` against the part's diff, `<start>...HEAD` in each repo: one row per file,
 // N_scope = N_reviewed = the rows = the diff, every file of the diff in a row, the skills the
@@ -59,8 +61,8 @@ function git(repoPath, args, { allowFail = false } = {}) {
 }
 
 /** The files of `<from>...HEAD` in one repo, in path order. */
-export function diffFiles(repoPath, from) {
-  const out = git(repoPath, ['diff', '--name-only', '-z', `${from}...HEAD`]);
+export function diffFiles(repoPath, from, to = 'HEAD') {
+  const out = git(repoPath, ['diff', '--name-only', '-z', `${from}...${to}`]);
   return out.split('\0').filter(Boolean).sort();
 }
 
@@ -115,7 +117,7 @@ export function checkBatches(diff, batches) {
 
 function filesOf(repos, from) {
   const files = [];
-  for (const r of repos) for (const p of diffFiles(r.path, r[from])) files.push({ repo: r.name, path: p });
+  for (const r of repos) for (const p of diffFiles(r.path, r[from], r.to || 'HEAD')) files.push({ repo: r.name, path: p });
   return files;
 }
 
@@ -185,12 +187,15 @@ function readBatches(file) {
   return doc;
 }
 
-export function check(file, overrides = []) {
+export function check(file, overrides = [], { atSplit = false } = {}) {
   if (!fs.existsSync(file)) return { applies: false, file };
   const doc = readBatches(file);
   const over = Object.fromEntries(overrides.map((r) => [r.name, r.path]));
-  const repos = Object.entries(doc.repos).map(([name, r]) => ({ name, path: over[name] || r.path, ref: r.base }));
+  // `atSplit`: the diff up to the head the file was dealt at, so the round's own fixes, which
+  // may add a file after the split, do not fail it (the final review, Critic r2 of part 8, F-01).
+  const repos = Object.entries(doc.repos).map(([name, r]) => ({ name, path: over[name] || r.path, ref: r.base, to: atSplit ? r.head : null }));
   for (const r of repos) if (!r.path || !r.ref) throw new UsageError(`${file}: repo ${r.name} needs "path" and "base"`);
+  if (atSplit) for (const r of repos) if (!r.to) throw new UsageError(`${file}: repo ${r.name} has no "head", so --at-split cannot apply`);
   const only = Array.isArray(doc.only) ? doc.only : null;
   const kept = keepOnly(filesOf(repos, 'ref'), only);
   const verdict = checkBatches(kept.files, doc.batches);
@@ -198,7 +203,7 @@ export function check(file, overrides = []) {
     verdict.ok = false;
     verdict.reasons.push(`in the file's only list and no longer in the diff: ${kept.absent.join(', ')}`);
   }
-  return { applies: true, file, ...(only ? { only: only.length } : {}), ...verdict };
+  return { applies: true, file, ...(atSplit ? { atSplit: true } : {}), ...(only ? { only: only.length } : {}), ...verdict };
 }
 
 // ---------------------------------------------------------------- the inventory
@@ -494,7 +499,7 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
 
 const USAGE = `usage:
   node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>] [--only <list>]
-  node batches.mjs check <batches.json> [--repo <name>=<path>]
+  node batches.mjs check <batches.json> [--repo <name>=<path>] [--at-split]
   node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...] [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review>] [--batch <batches.json>:<n>]`;
 
 /** `<name>=<path>@<ref>`; the ref after the last `@`, which a commit or a branch never holds. */
@@ -524,6 +529,8 @@ export function main(argv) {
         if (rest[n + 1] === undefined) throw new UsageError(`${a} needs a value`);
         if (a === '--repo') opts.repo.push(rest[n + 1]); else opts[a.slice(2)] = rest[n + 1];
         n += 1;
+      } else if (a === '--at-split') {
+        opts.atSplit = true;
       } else if (a.startsWith('--')) {
         throw new UsageError(`unknown option ${a}`);
       } else {
@@ -555,7 +562,7 @@ export function main(argv) {
         out = ok ? doc : { ok, ...verdict };
       }
     } else if (cmd === 'check' && args.length === 1) {
-      out = check(args[0], opts.repo.map((s) => parseRepo(s, { needRef: false })));
+      out = check(args[0], opts.repo.map((s) => parseRepo(s, { needRef: false })), { atSplit: Boolean(opts.atSplit) });
       ok = out.applies === false || out.ok;
     } else if (cmd === 'inventory' && args.length === 2 && opts.repo.length) {
       const repos = opts.repo.map((s) => parseRepo(s));
