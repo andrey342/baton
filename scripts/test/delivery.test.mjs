@@ -92,6 +92,11 @@ test('test domains and addresses', () => {
   // Addresses on reserved names only (RFC 2606), with a test-domain list that leaves `.invalid` out.
   assert.deepEqual(addressesIn('mail jane.doe@acme.invalid and dev@example.com', ['example.com']), ['jane.doe@acme.invalid']);
   assert.deepEqual(addressesIn('![logo](img/logo@2x.png)'), []);
+  // A git remote is not an address: the SCP form and the user of an ssh:// URL (Critic r1 of part 8, F-01).
+  assert.deepEqual(addressesIn('git clone git@github.com:org/repo.git'), []);
+  assert.deepEqual(addressesIn('\turl = git@gitlab.com:team/lib.git'), []);
+  assert.deepEqual(addressesIn('ssh://git@bitbucket.org/team/x.git'), []);
+  assert.deepEqual(addressesIn('Contact: jane.doe@acme.invalid: or mailto:ana@acme.invalid', ['example.com']), ['jane.doe@acme.invalid', 'ana@acme.invalid']);
   assert.deepEqual(addressesIn('ana@acme.invalid', ['example.com', 'acme.invalid']), []);
 });
 

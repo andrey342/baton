@@ -206,10 +206,17 @@ export function isTestDomain(domain, testDomains = DEFAULT_TEST_DOMAINS) {
   });
 }
 
-/** The addresses in a line that are not test data. */
+/**
+ * The addresses in a line that are not test data. A git remote is not an address: the SCP form
+ * `user@host:path` (a `:` right after the host, with no space) and the user of a URL
+ * (`ssh://git@host/…`, right after `://`) are skipped (Critic r1 of part 8, F-01).
+ */
 export function addressesIn(line, testDomains) {
   const found = [];
   for (const m of line.matchAll(EMAIL_RE)) {
+    const end = m.index + m[0].length;
+    if (line[end] === ':' && end + 1 < line.length && !/\s/.test(line[end + 1])) continue;
+    if (line.slice(0, m.index).endsWith('://')) continue;
     const addr = m[0].replace(/^[._%+-]+/, '').replace(/[.-]+$/, '');
     const domain = addr.slice(addr.indexOf('@') + 1);
     const last = domain.split('.').pop().toLowerCase();

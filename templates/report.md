@@ -68,7 +68,7 @@ The rows themselves: [decisions.md](<runDir>/decisions.md)
 
 ## Size
 
-<One table per delivery, from `state.delivery.size` (`node PLUGIN/scripts/delivery.mjs size`, never counted by hand): a row per repo with its files and lines, the same per kind, and the growth against the delivery before or the plan's `scope=`, with the alert and the person's answer when there was one. The kinds come from the profile's `sizeAlert.kinds`.>
+<One table per delivery, the earlier ones from `state.delivery.size` and this one from the `entry` that `node PLUGIN/scripts/delivery.mjs size` printed at step 1 of the delivery (it enters the state only with its outcome), never counted by hand: a row per repo with its files and lines, the same per kind, and the growth against the delivery before or the plan's `scope=`, with the alert and the person's answer when there was one. The kinds come from the profile's `sizeAlert.kinds`.>
 
 **Partial, <date> (pause before <part>)**
 
