@@ -118,15 +118,21 @@ function walkTimes(value, at, now, errors) {
   else if (isObj(value)) for (const [k, v] of Object.entries(value)) walkTimes(v, at ? `${at}.${k}` : k, now, errors);
 }
 
-function checkShaMap(map, at, errors) {
+// A state of 0.3.0 or before was written by hand from a template with short commits:
+// what it holds already is taken as a commit when it is 7 to 40 hex characters.
+const SHORT_SHA_RE = /^[0-9a-f]{7,40}$/;
+
+function checkShaMap(map, at, errors, legacy = false) {
   if (map === null || map === undefined) return;
+  const ok = (sha) => (legacy ? SHORT_SHA_RE : SHA_RE).test(sha);
+  const what = legacy ? 'a commit (7 to 40 hex characters)' : 'a full 40-character commit';
   if (typeof map === 'string') {
-    if (!SHA_RE.test(map)) errors.push(`${at}: "${map}" is not a full 40-character commit`);
+    if (!ok(map)) errors.push(`${at}: "${map}" is not ${what}`);
     return;
   }
   if (!isObj(map)) { errors.push(`${at}: must be an object of commits per repo`); return; }
   for (const [repo, sha] of Object.entries(map)) {
-    if (sha !== null && (typeof sha !== 'string' || !SHA_RE.test(sha))) errors.push(`${at}.${repo}: "${sha}" is not a full 40-character commit`);
+    if (sha !== null && (typeof sha !== 'string' || !ok(sha))) errors.push(`${at}.${repo}: "${sha}" is not ${what}`);
   }
 }
 
@@ -151,14 +157,15 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
 
   const version = state.version === undefined ? 1 : state.version;
   if (version !== 1 && version !== 2) errors.push(`version: ${state.version} is not 1 or 2`);
-  if (!RUN_STATUSES.includes(state.status)) errors.push(`status: "${state.status}" is not one of ${RUN_STATUSES.join(', ')}`);
   walkTimes(state, '', now, errors);
 
   if (version === 1) {
-    // baton 0.2: read and written back as it is, never upgraded in flight.
-    if (state.baseSha) checkShaMap(state.baseSha, 'baseSha', errors);
+    // baton 0.2: read and written back as it is, never upgraded in flight, with the statuses it had.
+    if (typeof state.status !== 'string' || !state.status) errors.push('status: missing');
+    if (state.baseSha) checkShaMap(state.baseSha, 'baseSha', errors, true);
     return errors;
   }
+  if (!RUN_STATUSES.includes(state.status)) errors.push(`status: "${state.status}" is not one of ${RUN_STATUSES.join(', ')}`);
 
   for (const k of ['run', 'plan', 'title']) if (typeof state[k] !== 'string' || !state[k]) errors.push(`${k}: missing`);
   if (!isObj(state.proposal) || !isCount(state.proposal.revisions)) errors.push('proposal.revisions: missing');
@@ -169,7 +176,10 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (typeof state.updatedAt !== 'string') errors.push('updatedAt: missing');
   if (!isObj(state.repos)) errors.push('repos: must be an object');
   // Fields that 0.3.1 added are required in a state that 0.3.1 started (it has `coordinators`).
+  // A state of 0.3.0 (`legacy`) goes on to its end with what it was written with by hand: short
+  // commits, a done part without `verified` or rounds, a critic row of its own shape (review r1 of the Critic, F-01).
   const v031 = Array.isArray(state.coordinators);
+  const legacy = !v031;
   if (state.coordinators !== undefined && !v031) errors.push('coordinators: must be a list');
 
   const launched = LAUNCHED.includes(state.status);
@@ -181,8 +191,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     for (const [name, repo] of Object.entries(state.repos)) {
       if (!isObj(repo)) { errors.push(`repos.${name}: must be an object`); continue; }
       if (launched && (repo.baseSha === null || repo.baseSha === undefined)) errors.push(`repos.${name}.baseSha: missing in a run "${state.status}"`);
-      checkShaMap(repo.baseSha, `repos.${name}.baseSha`, errors);
-      checkShaMap(repo.branchSha, `repos.${name}.branchSha`, errors);
+      checkShaMap(repo.baseSha, `repos.${name}.baseSha`, errors, legacy);
+      checkShaMap(repo.branchSha, `repos.${name}.branchSha`, errors, legacy);
     }
   }
 
@@ -199,21 +209,21 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!PART_STATUSES.includes(part.status)) errors.push(`${label}.status: "${part.status}" is not one of ${PART_STATUSES.join(', ')}`);
     checkRow(part.implementer, `${label}.implementer`, errors);
     checkRow(part.reviewer, `${label}.reviewer`, errors);
-    if (part.critic !== null && part.critic !== undefined) checkRow(part.critic, `${label}.critic`, errors);
+    if (!legacy && part.critic !== null && part.critic !== undefined) checkRow(part.critic, `${label}.critic`, errors);
     if (!Array.isArray(part.repos)) errors.push(`${label}.repos: must be a list`);
-    checkShaMap(part.startSha, `${label}.startSha`, errors);
-    checkShaMap(part.endSha, `${label}.endSha`, errors);
+    checkShaMap(part.startSha, `${label}.startSha`, errors, legacy);
+    checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
     for (const k of ['rounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (v031) for (const k of ['supervisorDecisions', 'rows']) if (!isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
       if (v031 && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "${part.status}"`);
     }
-    if (part.status === 'done') {
+    if (part.status === 'done' && v031) {
       if (!isObj(part.endSha) || Object.keys(part.endSha).length === 0) errors.push(`${label}.endSha: missing in a part "done"`);
       if (!isObj(part.verified)) errors.push(`${label}.verified: missing in a part "done"`);
       if (!isCount(part.rounds) || part.rounds === 0) errors.push(`${label}.rounds: a part "done" had at least one review round`);
-      if (v031 && typeof part.doneAt !== 'string') errors.push(`${label}.doneAt: missing in a part "done"`);
+      if (typeof part.doneAt !== 'string') errors.push(`${label}.doneAt: missing in a part "done"`);
     }
   });
 
@@ -326,7 +336,9 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
 
   if (ev.event === 'propose') {
     if (!isObj(ev.state)) throw new StateError('"propose" needs "state": the whole proposed run');
-    if (s && s.status !== 'proposed') throw new StateError(`the run is "${s.status}": only a "proposed" run is proposed again`);
+    // A 0.2 dry run (version 1) is reused by its plan's next proposal, in the same folder (run step 1.6).
+    const reusedDryRun = s && s.status === 'dry-run' && (s.version === undefined || s.version === 1);
+    if (s && s.status !== 'proposed' && !reusedDryRun) throw new StateError(`the run is "${s.status}": only a "proposed" run (or a 0.2 dry run) is proposed again`);
     const before = s;
     s = structuredClone(ev.state);
     s.version = 2;

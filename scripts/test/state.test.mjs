@@ -239,6 +239,43 @@ test('a 0.3.0 part keeps its decisions as rows', () => {
   assert.deepEqual(validateState(started, { now: new Date(NOW) }), []);
 });
 
+test('a 0.3.0 state written by hand goes on to its end (Critic r1, F-01)', () => {
+  // As fase4a-limites left it: short commits, a done part without verified and with rounds 0, a critic row of its own shape.
+  const t = readTemplate();
+  delete t.coordinators;
+  t.status = 'delivered';
+  t.current = null;
+  t.repos.root.branchSha = 'c0f338c';
+  t.parts[0].endSha = { root: 'bf54f0b' };
+  t.parts[0].verified = null;
+  t.parts[0].rounds = 0;
+  t.parts[0].critic = 'skipped';
+  for (const p of t.parts) { delete p.startedAt; delete p.doneAt; }
+  assert.deepEqual(validateState(t), []);
+  const closed = applyEvent(t, { event: 'update', set: { closedAt: '$now' } }, { now: NOW });
+  assert.equal(closed.closedAt, NOW);
+  assert.deepEqual(validateState(closed, { now: new Date(NOW) }), []);
+  // Something that is no commit at all is still refused.
+  t.parts[0].endSha = { root: 'HEAD' };
+  assert.ok(validateState(t).some((e) => e.startsWith('parts.P1.endSha.root')));
+  // A 0.3.1 state keeps the full rules.
+  const strict = readTemplate();
+  strict.parts[0].endSha = { root: 'bf54f0b' };
+  assert.ok(validateState(strict).some((e) => e.includes('full 40-character')));
+});
+
+test('a 0.2 state keeps its own statuses, and its dry run is proposed again (Critic r1, F-02)', () => {
+  const v1 = { status: 'closed-merged', worktree: 'C:/w', branch: 'baton/x', baseSha: 'abc1234', presses: [] };
+  assert.deepEqual(validateState(v1), []);
+  const dry = { ...v1, status: 'dry-run' };
+  const s = applyEvent(dry, { event: 'propose', state: { ...proposedState(), proposal: undefined } }, { now: NOW });
+  assert.equal(s.version, 2);
+  assert.equal(s.status, 'proposed');
+  assert.equal(s.proposal.revisions, 1);
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  assert.throws(() => applyEvent({ ...readTemplate(), status: 'delivered' }, { event: 'propose', state: proposedState() }, { now: NOW }), /only a "proposed" run/);
+});
+
 test('the command runs when reached through a link to its folder', () => {
   const dir = tmpDir();
   const link = path.join(dir, 'scripts-link');
