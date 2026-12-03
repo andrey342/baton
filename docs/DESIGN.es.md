@@ -80,7 +80,7 @@ En las pruebas de v0.1 el chat coordinador se llevó el 73 % del coste de cada p
 | Tabla de autoridad cerrada con el porqué visible | `prompts/supervisor.md`; cada decisión es una fila en `decisions.md` y una línea en el chat. |
 | Rama y worktree por plan con el prefijo del repo | `<prefix><plan>` en `.claude/worktrees/baton-<run>`, excluido de git. |
 | Entrega según el repo | `branch`, `pr` (crear o actualizar y comentar), `merge` con `--abort` si falla. |
-| Informe y registro de hallazgos | `report.md` con commits de git, revisiones, decisiones, respuestas y pulsaciones; `findings.jsonl` propone reglas cuando un hallazgo se repite. |
+| Informe y registro de hallazgos | `report.md` con commits de git, revisiones, decisiones, respuestas y pulsaciones; `findings.jsonl` propone reglas cuando un hallazgo se repite. Desde 0.3.1 lo escribe `scripts/findings.mjs log` (reviews y Critic, con la hora de cada ronda), y `findings.mjs repeated` cuenta las categorías por plan (D-74). |
 
 **Lo que se tira:** el vigilante, la máquina de estados, los procesos `claude -p`, los hilos `--bg`, el panel propio y los guards. La app ya despierta al coordinador, ya muestra las sesiones en la barra lateral y ya avisa cuando una necesita al usuario.
 

@@ -31,8 +31,8 @@ The text that is run, sent or written into the brief never holds a `{{`: check i
 | `afterPart` | before each part's review | not possible (the review is inside the session): taken as `session`, and said | the brief makes it every part's last step before the review |
 | `snapshot` | after the submodules' delivery, before the root's | replaces baton's own snapshot commit (`deliver.md`) | part of the session's delivery: needs a `deliver` hook |
 | `deliver` | at the delivery, per repo in `deliveryOrder` | runs per repo instead of baton's own push and pull request | the session delivers on `baton · entrega: <repos>` (`deliver.md`) |
-| `onClose` | at the close, after the person's merge | runs at the close | sent to the last part's session at the close |
-| `afterMerge` | at the close, after `onClose` | runs at the close | sent to the last part's session at the close |
+| `onClose` | at the close, after the person's merge | runs at the close | sent to the last part's session at the close, as `baton · close:` |
+| `afterMerge` | at the close, after `onClose` | runs at the close | sent to the last part's session at the close, as `baton · after merge:` |
 
 **Running a coordinator hook.** One command, in the foreground, from the checkout (the profile writes paths from there), as written once its markers are filled. It must end in about two minutes: anything longer belongs to a session (`by: "session"`), since nothing runs in the background from the coordinator. Its exact command, exit code and last lines become a `decisions.md` row. A non-zero exit stops the step it belongs to (the launch, the delivery, the close), says so, and escalates.
 
@@ -72,7 +72,8 @@ Until then, such a run still holds a checkout: its repos may be on its branch an
 In this order:
 1. `onClose`, then `afterMerge`.
    - A coordinator hook runs.
-   - A session hook goes as a message to the last part's session: `baton · after merge: <its text>`. When it pushes (a gitlink bump, say), it goes as `baton · entrega: <repos> · after merge: <its text>`, since only an `entrega` lets a session push. When that session no longer exists, start one for it, as `/baton:event` "The next part's session" says (this turn is the person's), named `baton-<run12>-close`.
+   - A session hook goes as a message to the last part's session: `onClose` as `baton · close: <its text>`, `afterMerge` as `baton · after merge: <its text>`. When it pushes (a gitlink bump, say), it goes as `baton · entrega: <repos> · close: <its text>` (or `· after merge: <its text>`), since only an `entrega` lets a session push. When that session no longer exists, start one for it, as `/baton:event` "The next part's session" says (this turn is the person's), named `baton-<run12>-close`.
+   - The session saves each step's result in a file of its own, `result-<last part>-close.md` and `result-<last part>-after-merge.md`, never over the part's `result-<last part>.md` (49). With both as session hooks, `close:` goes first and `after merge:` after its `done`.
    - With a session hook, the close waits for it. STATE with `set` for `status: closing` and `closing.phase: "close"` (and `sent: 1` for the message), and end the turn. Steps 2 to 4 must not run under a session that is still working in the checkout. That session's next result is an event (`/baton:event` finds the run by `closing` and the session by its name). A `done` there goes on with steps 2 to 4. A `blocked` or `failed` escalates, and the run stays `closing`.
 2. In a checkout run, each repo goes back to its base, `git -C <path> switch <base>`, when its tree is clean: submodules first, then a root that holds them. The root's check is `status --porcelain --ignore-submodules=all`, as everywhere in a run, since its gitlinks follow the submodules. Otherwise say which stays on the branch.
 3. Each `state.excluded` line is removed from its exclude file with Edit, exactly that line, and `state.excluded` empties.

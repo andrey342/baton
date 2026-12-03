@@ -40,9 +40,9 @@ Rules for every step:
 | `<checkout>/<runsDir>/<run>/state.json` (**runDir**) | `PLUGIN/scripts/state.mjs`, on your events, from the proposal on | the run's state, shaped like `PLUGIN/templates/state.json` (version 2; "State versions" in `/baton:event` for version 1) |
 | `runDir/decisions.md` | you, from the approval on | one table row per approval, supervisor decision or escalation |
 | `runDir/report.md` | you, at the end | from `PLUGIN/templates/report.md` |
-| `<checkout>/<runsDir>/findings.jsonl` | you | one JSON line per finding of a `NO` review, across plans |
+| `<checkout>/<runsDir>/findings.jsonl` | `PLUGIN/scripts/findings.mjs log`, on your events | one JSON line per finding of a review or Critic round, across plans, in one format with the round's time; `findings.mjs repeated` counts its categories for the report |
 | `<checkout>/<runsDir>/_maps/<plan name>.json` | `/baton:plan --adapt` | a plan's map |
-| `<worktree>/<runsDir>/<run>/` (**workerRunDir**) | you: `plan.md`, `implementer.md`, `reviewer.md`, `brief.md`, `settled.md`, a `brief-<part>-replan.md` when a part is replanned; each part's session: `.write-check`, `result-<part>.md`, `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` | everything the parts' sessions read and write, inside their own folder (D-04, D-15) |
+| `<worktree>/<runsDir>/<run>/` (**workerRunDir**) | you: `plan.md`, `implementer.md`, `reviewer.md`, `brief.md`, `settled.md`, a `brief-<part>-replan.md` when a part is replanned; each part's session: `.write-check`, `result-<part>.md` (its turns up to its `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (each later turn's own, never over the `done`), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` | everything the parts' sessions read and write, inside their own folder (D-04, D-15) |
 
 `<checkout>` is `git rev-parse --show-toplevel` of this chat's folder. The worktree is `<checkout>/.claude/worktrees/baton-<run>`. With `workspace: "checkout"` there is no worktree: the run works in the checkout itself, and runDir and workerRunDir are one folder, `<checkout>/<runsDir>/<run>/`.
 

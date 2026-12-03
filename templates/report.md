@@ -25,10 +25,23 @@
 
 ## Decisions by the supervisor
 
+<The rows of `decisions.md` without the `obs:` ones: decisions, answers and escalations. "None." when empty.>
+
 | When | Part | Stop | Decision | Why |
 |---|---|---|---|---|
 | 20:12 | A | question | answered from the plan | The plan's "Already decided" says … |
 | 20:40 | B | question | passed to you | Touches delivery, which is always yours |
+
+Every row, observations included: [decisions.md](<runDir>/decisions.md)
+
+## Observations
+
+<The `obs:` rows of `decisions.md`, summed up by kind: one line each with its count, its parts and one example in a few words, never row by row. "None." when there are none.>
+
+- `obs: start_session` × 3 (parts B, C, D): refused in an automatic turn; the card started it
+- `obs: <file> taken from <path>` × 1 (part A): the app put the result in its notes folder
+
+The rows themselves: [decisions.md](<runDir>/decisions.md)
 
 ## Reviews
 
@@ -39,7 +52,9 @@
 
 ## Repeated findings
 
-<If a finding category appears in two or more plans of this repo (`<runsDir>/findings.jsonl`, and `.claude/runs/findings.jsonl` for runs of 0.3.0 and before), propose here one rule for CLAUDE.md, in the repo's language, so the implementer stops failing on it. Otherwise: "None yet.">
+<Computed, never counted by hand: `node PLUGIN/scripts/findings.mjs repeated <runsDir>/findings.jsonl .claude/runs/findings.jsonl` (the second for runs of 0.3.0 and before) lists each finding category found in two or more plans of this repo, review and Critic findings alike. For each, propose here one rule for CLAUDE.md, in the repo's language, so the implementer stops failing on it. An empty list: "None yet.">
+
+- `<category>` · <plans> plans, <findings> findings (<plan ids>): <the proposed rule>
 
 ## Cost
 

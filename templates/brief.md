@@ -50,16 +50,16 @@ Prompt for each round (fill the part, its **Review from** line with the start co
 
 > Review part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line: one "<repo> `<start commit>` in `<path>`" per repo of the part> to `HEAD` in each of those repos. Round <n> of {{reviewRounds}}. Gates: {{gates}}. Run folder with earlier reviews: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous review of this part: <path or "none">. Skills of this repo to load first: <the part's reviewer skills, or "none">. Answer with the review text only, first line `Verdict: OK|NO|BLOCKED`, second line `Model: <your model id>`.
 
-Save each answer verbatim as `{{workerRunDir}}/review-<part>-r<n>.md`.
+Save each answer verbatim as `{{workerRunDir}}/review-<part>-r<n>.md`: by copy of the Agent tool's own output file with the hash checked when it holds the review alone, else with Write, as step 3 of "The review loop" in `implementer.md` says.
 
 **The Critic**, for a part with a **Critic** line, after its review is OK: the same subagent type with that line's model and effort, and this prompt:
 
 > You are the Critic of part <part> of the plan `{{planCopy}}` in the folder `{{worktree}}`: the changes from <the part's **Review from** line, filled> to `HEAD` in each of those repos. Critic round <n>. Gates: {{gates}}. Run folder with the part's reviews and earlier Critic rounds: `{{workerRunDir}}`; answers settled during the run: `{{workerRunDir}}/settled.md`; previous Critic round: <path or "none">. Skills of this repo to load first: <the part's Critic skills, or "none">. Answer with the review text only, first line `Verdict: PASS|FAIL`, second line `Model: <your model id>`.
 
-Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}.
+Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}.
 
 ## How you end
 
-Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says.
+Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says. A turn after the part's `done` (an `entrega`, a `close:` or an `after merge:` message) saves `result-<part>-deliver.md`, `result-<part>-close.md` or `result-<part>-after-merge.md` instead, and never overwrites `result-<part>.md`.
 
 {{extra}}
