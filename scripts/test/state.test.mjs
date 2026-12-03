@@ -228,6 +228,27 @@ test('a 0.3.0 part keeps its decisions as rows', () => {
   assert.equal(s.parts[1].rows, 2);
   assert.equal(s.parts[1].supervisorDecisions, 1);
   assert.equal('decisions' in s.parts[1], false);
+  // A new session with this chat as coordinator keeps it a 0.3.0 state: no list, no 0.3.1 fields asked.
+  for (const p of t.parts) { delete p.startedAt; delete p.doneAt; }
+  const started = applyEvent(t, {
+    event: 'session', part: 'P2', session: { id: 'local_b', name: 'baton-example-p2' },
+    coordinator: { sessionId: 'local_new', model: 'opus', effort: 'high' },
+  }, { now: NOW });
+  assert.equal(started.coordinators, undefined);
+  assert.equal(started.coordinator.sessionId, 'local_new');
+  assert.deepEqual(validateState(started, { now: new Date(NOW) }), []);
+});
+
+test('the command runs when reached through a link to its folder', () => {
+  const dir = tmpDir();
+  const link = path.join(dir, 'scripts-link');
+  fs.symlinkSync(path.dirname(script), link, 'junction');
+  const r = spawnSync(process.execPath, [path.join(link, 'state.mjs'), 'validate', path.join(dir, 'missing.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 1, `stdout: ${r.stdout} stderr: ${r.stderr}`);
+  assert.match(r.stderr, /missing\.json/);
+  const ok = spawnSync(process.execPath, [path.join(link, 'state.mjs'), 'validate', template], { encoding: 'utf8' });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /is valid/);
 });
 
 test('apply writes the file only when the result is valid', () => {

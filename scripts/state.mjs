@@ -303,10 +303,13 @@ function newPartFields(part) {
 
 function switchCoordinator(state, coordinator, now) {
   if (!isObj(coordinator) || typeof coordinator.sessionId !== 'string') throw new StateError('"coordinator" needs { sessionId, model, effort }');
-  if (!Array.isArray(state.coordinators)) state.coordinators = [];
-  const last = state.coordinators[state.coordinators.length - 1];
-  if (!last || last.sessionId !== coordinator.sessionId) {
-    state.coordinators.push({ sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null, since: now });
+  // `coordinators` marks a state that 0.3.1 started (it is asked for 0.3.1's fields): a state of 0.3.0
+  // goes on without the list, so its earlier parts are not asked for times they never had.
+  if (Array.isArray(state.coordinators)) {
+    const last = state.coordinators[state.coordinators.length - 1];
+    if (!last || last.sessionId !== coordinator.sessionId) {
+      state.coordinators.push({ sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null, since: now });
+    }
   }
   state.coordinator = { sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null };
 }
@@ -579,6 +582,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
 }
 
 export function validateFile(stateFile, { now = new Date() } = {}) {
+  if (!fs.existsSync(stateFile)) throw new StateError(`${stateFile} does not exist`);
   const text = fs.readFileSync(stateFile, 'utf8');
   const state = parseJson(text, stateFile);
   return validateState(state, { text, now });
@@ -629,8 +633,12 @@ export function main(argv) {
   }
 }
 
+// Run as a command, also when reached through a symbolic link or a junction: both sides are real paths.
+function realPath(p) {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
 const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
-if (process.argv[1] && samePath(path.resolve(process.argv[1]), fileURLToPath(import.meta.url))) {
+if (process.argv[1] && samePath(realPath(process.argv[1]), realPath(fileURLToPath(import.meta.url)))) {
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 18) {
     process.stderr.write(`baton's scripts need Node 18 or later; this is ${process.versions.node}\n`);

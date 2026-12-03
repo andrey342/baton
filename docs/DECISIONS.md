@@ -488,7 +488,8 @@ The person decided to let baton carry code («Sí, las cinco», 2026-12-03), wit
   - every commit in full (40 characters);
   - no time in the future (`resumeAt` excepted).
 
-  A state started before 0.3.1 has no `coordinators`, and is not asked for the fields 0.3.1 added. A version 1 state gets only the generic checks and the `update` event.
+  A state started before 0.3.1 has no `coordinators`, and is not asked for the fields 0.3.1 added. No event adds the list to it: a new coordinator only replaces `coordinator` there, so a run of 0.3.0 goes on to its end (review r1, F-01). A version 1 state gets only the generic checks and the `update` event.
+- **Run as a command through a link too.** The script compares the real paths of `process.argv[1]` and of itself, so a `PLUGIN` reached through a symbolic link or a junction still runs it. Before review r1 (F-02) it then did nothing and exited 0, which the skills read as «written».
 - **`runid <plan>`.** The run id goes up to 40 characters (18 before, which gave different plans one id). `run12` names the sessions within the app's 24 characters (D-21), and `--suffix` keeps `-2`, `-3`… within the 40.
 - **Only the script writes the state.** `skills/run`, `skills/event` (with `deliver.md`) and `skills/status`, `hooks.md` and `supervisor.md` change `state.json` only through it, never with Write or Edit. One call goes in each message of writes, so an event costs no extra call. A session start costs one more (below).
 - **The approval first (47).** On the yes, STATE `approve` is the first write, alone in its message, before `decisions.md`, the brief or anything else. `launch` refuses a state without `approvedAt`. A `proposed` run whose `decisions.md` has the «table approved» row is approved on resuming, without asking again: that was a launch of 0.3.0 that stopped between its writes. A dry run's yes writes the proposal already approved, as its first write.

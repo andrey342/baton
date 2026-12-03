@@ -1,6 +1,6 @@
 # The repo's own process: hooks, branch creation, untracked files and the close
 
-Read by `/baton:run` at the launch, and by `/baton:event`, `deliver.md` and `/baton:status close` when the run's profile has `hooks`, a `branch.createdBy` other than `baton`, or `untrackedPolicy: "exclude-local"` (D6). baton runs a repo's own scripts where the repo asks for them, and never invents one: a hook is only what the profile writes.
+Read by `/baton:run` at the launch, and by `/baton:event`, `deliver.md` and `/baton:status close` when the run's profile has `hooks` or `untrackedPolicy: "exclude-local"`, or the run's `branchCreatedBy` (the state's: the plan's `branchCreatedBy=`, else the profile's `branch.createdBy`) is other than `baton` (D6). baton runs a repo's own scripts where the repo asks for them, and never invents one: a hook is only what the profile writes.
 
 ## Hooks
 
