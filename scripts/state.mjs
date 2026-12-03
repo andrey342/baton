@@ -213,7 +213,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!Array.isArray(part.repos)) errors.push(`${label}.repos: must be a list`);
     checkShaMap(part.startSha, `${label}.startSha`, errors, legacy);
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
-    for (const k of ['rounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43).
+    for (const k of ['rounds', 'criticRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (v031) for (const k of ['supervisorDecisions', 'rows']) if (!isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
@@ -223,6 +224,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       if (!isObj(part.endSha) || Object.keys(part.endSha).length === 0) errors.push(`${label}.endSha: missing in a part "done"`);
       if (!isObj(part.verified)) errors.push(`${label}.verified: missing in a part "done"`);
       if (!isCount(part.rounds) || part.rounds === 0) errors.push(`${label}.rounds: a part "done" had at least one review round`);
+      if (isObj(part.critic) && (!isCount(part.criticRounds) || part.criticRounds === 0)) errors.push(`${label}.criticRounds: a part "done" with a Critic had at least one Critic round`);
       if (typeof part.doneAt !== 'string') errors.push(`${label}.doneAt: missing in a part "done"`);
     }
   });
@@ -348,7 +350,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       s.authority = { ...(s.authority || {}), delegated: before.authority.delegated };
     }
     s.parts = (s.parts || []).map((p) => {
-      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, logged: 0, verified: null, ...p };
+      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, ...p };
       newPartFields(part);
       return part;
     });
@@ -434,6 +436,11 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (part.status !== 'working' && part.status !== 'paused') throw new StateError(`part ${part.id} is "${part.status}": only a part at work is done`);
     if (!isObj(ev.endSha) || Object.keys(ev.endSha).length === 0) throw new StateError('"done" needs "endSha": each repo\'s top commit');
     if (!isCount(ev.rounds) || ev.rounds === 0) throw new StateError('"done" needs "rounds": the number of review rounds');
+    if (ev.criticRounds !== undefined && !isCount(ev.criticRounds)) throw new StateError('"criticRounds" is the number of Critic rounds, a count');
+    // A part with a Critic row counts its Critic rounds apart from its review rounds (43), in a state of 0.3.1.
+    if (Array.isArray(s.coordinators) && isObj(part.critic) && (!isCount(ev.criticRounds) || ev.criticRounds === 0)) {
+      throw new StateError(`part ${part.id} has a Critic: "done" needs "criticRounds", the number of Critic rounds`);
+    }
     newPartFields(part);
     part.status = 'done';
     part.endSha = ev.endSha;

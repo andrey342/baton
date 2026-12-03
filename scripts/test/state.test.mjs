@@ -82,6 +82,27 @@ test('a done needs endSha and rounds, and only a part at work is done', () => {
   assert.throws(() => applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW }), /only a part at work/);
 });
 
+test('a part with a Critic counts its Critic rounds apart from its review rounds (43)', () => {
+  let s = runningState();
+  s = applyEvent(s, { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
+  // The reserved round after a late Critic FAIL: four review rounds over a limit of 3, and two Critic rounds.
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4 }, { now: NOW }), /criticRounds/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1 }, { now: NOW }), /criticRounds/);
+  const done = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2 }, { now: NOW });
+  const a = done.parts.find((p) => p.id === 'A');
+  assert.equal(a.rounds, 4);
+  assert.equal(a.criticRounds, 2);
+  assert.deepEqual(validateState(done, { now: new Date(NOW) }), []);
+  // A done part with a Critic and no Critic round written is refused by validate too.
+  const bad = structuredClone(done);
+  bad.parts[0].criticRounds = 0;
+  assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.includes('criticRounds')));
+  // A part without a Critic needs none, and a proposed part starts at 0.
+  assert.equal(proposedState().parts[1].criticRounds, 0);
+  const plain = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW });
+  assert.deepEqual(validateState(plain, { now: new Date(NOW) }), []);
+});
+
 test('validate rejects a duplicate key (closedAt, as in fase4b)', () => {
   const text = fs.readFileSync(template, 'utf8').replace('"closedAt": null,', '"closedAt": null,\n  "closedAt": "2026-11-02T09:00:00Z",');
   assert.deepEqual(duplicateKeys(text), ['closedAt']);

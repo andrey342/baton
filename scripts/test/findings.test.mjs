@@ -125,6 +125,30 @@ test('repeated, over two plans with the same category, gives it; one plan alone 
   assert.deepEqual(repeated([register], { min: 1 }).map((r) => r.category), ['docs', 'tests']);
 });
 
+test('repeated reads a register given twice once: the same path, another spelling, or through a junction', () => {
+  const dir = tmpDir();
+  const register = path.join(dir, 'findings.jsonl');
+  const line = (plan, category) => JSON.stringify({ plan, part: '1', kind: 'review', round: 1, category });
+  fs.writeFileSync(register, [line('a', 'docs'), line('b', 'docs')].join('\n'));
+  const once = [{ category: 'docs', plans: 2, findings: 2, planIds: ['a', 'b'] }];
+  // deliver.md with runsDir `.claude/runs`: the run's register and the repo's are one file.
+  assert.deepEqual(repeated([register, register]), once);
+  const spellings = [path.join(dir, '.', 'findings.jsonl')];
+  if (process.platform === 'win32') spellings.push(register.toUpperCase());
+  for (const other of spellings) assert.deepEqual(repeated([register, other]), once);
+  // The folder reached through a junction (a directory link Windows makes without rights).
+  const link = path.join(tmpDir(), 'linked');
+  fs.symlinkSync(dir, link, 'junction');
+  assert.deepEqual(repeated([register, path.join(link, 'findings.jsonl')]), once);
+  // Two files with the same lines are still two registers.
+  const copy = path.join(tmpDir(), 'findings.jsonl');
+  fs.copyFileSync(register, copy);
+  assert.equal(repeated([register, copy])[0].findings, 4);
+  // A missing file given twice is still empty.
+  const none = path.join(tmpDir(), 'none.jsonl');
+  assert.deepEqual(repeated([register, none, none]), once);
+});
+
 test('the command line: log and repeated print JSON and exit 0; a bad call exits non-zero', () => {
   const dir = runFolder();
   const register = path.join(tmpDir(), 'findings.jsonl');

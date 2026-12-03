@@ -25,6 +25,14 @@ const FENCE_RE = /^\s*(```|~~~)/;
 const VERDICT_RE = /^\s*(?:Verdict|Veredicto)\s*:\s*\**\s*([A-Za-z]+)/;
 const HEADING_RE = /^###\s+(F-[0-9A-Za-z]+)\s*(.*)$/;
 
+/** A path with its links and junctions resolved; a path that does not exist is only made absolute. */
+function realPath(p) {
+  try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
+}
+/** Paths compared as the file system does: without case on Windows. */
+const samePathKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+const samePath = (a, b) => samePathKey(a) === samePathKey(b);
+
 // ---------------------------------------------------------------- reading one round
 
 /**
@@ -151,10 +159,31 @@ export function logPart(runFolder, part, registerFile, plan) {
   return { file: registerFile, part, rounds: roundFiles(runFolder, part).length, found: lines.length, added: added.length };
 }
 
-/** Categories that appear in `min` plans or more, over every register given; each plan counts once per category. */
+/**
+ * The registers given, each once: two paths that resolve to the same file (the same path
+ * twice, another spelling, a link) are read once. A file that does not exist is kept by its
+ * resolved path, and counts as empty.
+ */
+export function distinctFiles(files) {
+  const seen = new Set();
+  const out = [];
+  for (const file of files) {
+    const key = samePathKey(realPath(file));
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(file);
+  }
+  return out;
+}
+
+/**
+ * Categories that appear in `min` plans or more, over every register given; each plan counts
+ * once per category. A register given twice (deliver.md passes the run's own and the repo's,
+ * which are one file when the profile's runsDir is `.claude/runs`) is read once.
+ */
 export function repeated(files, { min = 2 } = {}) {
   const byCategory = new Map();
-  for (const file of files) {
+  for (const file of distinctFiles(files)) {
     for (const l of readRegister(file)) {
       const category = typeof l.category === 'string' ? l.category.trim().toLowerCase() : '';
       if (!category || !l.plan) continue;
@@ -211,10 +240,6 @@ export function main(argv) {
 }
 
 // Run as a command, also when reached through a symbolic link or a junction: both sides are real paths.
-function realPath(p) {
-  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
-}
-const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 if (process.argv[1] && samePath(realPath(process.argv[1]), realPath(fileURLToPath(import.meta.url)))) {
   const major = Number(process.versions.node.split('.')[0]);
   if (major < 18) {
