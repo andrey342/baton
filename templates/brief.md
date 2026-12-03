@@ -15,7 +15,7 @@ Your role and the rules of every part are in `{{workerRunDir}}/implementer.md`: 
 
 ## Before the first part
 
-First step of the first part, before anything else: with the Write tool, write `{{workerRunDir}}/.write-check` holding the UTC time. If the app refuses it, stop there: do not work around it through the shell, and end the turn at once with `status: blocked` and `reason: run folder not writable`, the app's words verbatim and the path where the app put the file, if it says. A later part skips this step.
+First step of the first part, before anything else: with the Write tool, write `{{workerRunDir}}/.write-check` holding the UTC time. If the app refuses it, stop there: do not work around it through the shell, and end the turn at once with `status: blocked` and `reason: run folder not writable`, the app's words verbatim and the path where the app put the file, if it says. A later part skips this step, unless the message that started its session asks for it (a session started outside the part's folder, D-81).
 
 Install command to run once, before anything else, from the folder: {{install}}. The first part's session runs it; a later part's session runs it again only when the folder lacks what it installs. If it fails, end with `status: blocked` and its last lines.
 
