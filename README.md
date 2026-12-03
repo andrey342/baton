@@ -185,7 +185,7 @@ A release of fixes for what broke in real use of 0.3 (the MSG runs analysed in `
 
 **Not yet seen live.** 0.3.1 was built by a plan that baton 0.3.0 ran, so no coordinator ran 0.3.1's skills until the 0.4 round, from the CLI with the app's tools stubbed (below). That round saw:
 - starts in event turns with `cwd` left out;
-- the reconciling with `list_sessions` at every event;
+- the reconciling with `list_sessions` at the parts' events (the two final-review events skipped it, D-85);
 - the watchdog's single «continue».
 
 Still not seen:

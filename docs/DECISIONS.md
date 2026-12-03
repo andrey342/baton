@@ -731,13 +731,14 @@ Reviewers were Sonnet medium, and the final review Sonnet high, set by the lab's
 
 **Two faults, fixed here:**
 - **A reopening's final review wrote over the first one's files.** Both were round 1 of `frontend`, so `batches-final-frontend-r1.json` and `final-frontend-r1-b1.md` were written again, 14 minutes after the first. The coordinator saw it and said so. The report keeps the first round's verdict only through `result-D-final.md`.
-  - Now `prompts/implementer.md` ("The final review") and `deliver.md` (the redelivery's step 0) say: when the session's part was added after the delivery, its final review's files carry the part after the repo (`batches-final-<repo>-<part>-r<n>.json`, `final-<repo>-<part>-r<n>-b<k>.md`, `final-only-<repo>-<part>-r<n>.txt`).
+  - Now `prompts/implementer.md` ("The final review"), the auditor's prompt in `templates/brief.md` (review r1, F-01) and `deliver.md` (the redelivery's step 0) say: when the session's part was added after the delivery, its final review's files carry the part after the repo (`batches-final-<repo>-<part>-r<n>.json`, `final-<repo>-<part>-r<n>-b<k>.md`, `final-only-<repo>-<part>-r<n>.txt`).
   - The coordinator's glob `final-*-r*-b*.md` matches both kinds, and `batches.mjs check` runs on the files the result names.
 - **A fact on a line that holds backticks.** A reviewer quoted it between single backticks, which close at the line's own, so the row could not hold (C r1, FIX-1 r2). `batches.mjs` already reads a span opened by a longer run of backticks (``` `` x `y` `` ```, tested in `firstCodeSpan`). `agents/reviewer.md` now says to quote such a line that way, or by a fragment with no backtick.
 
 **Seen, and left as they are:**
 - **An implementer's prose before its block** (C's second turn). The rules already forbid it. The 400 characters then held no block, and the coordinator read `result-C.md`.
 - **A Critic P3 left open under a PASS.** No review round followed, as D-77 allows, and the final review refuted it.
+- **No `list_sessions` at the two final-review events** (c14 and c20, `closing.phase: "review"`), although step 1 of `/baton:event` asks for it at every event that reads. The other eight events reconciled. The rule stays as it is (review r1 of part 15, F-02).
 
 **Lab only, not baton:**
 - **The plugin's own folder.** With `--plugin-dir` on the worktree, which holds the lab, the CLI refused every Write into the lab, even with an allow rule. In `dontAsk` mode, `Edit(./**)` passed without the flag and failed with it. The coordinator held the launch three times, half-made nothing, and never wrote through the shell. The round then loaded an export of the same commit.
