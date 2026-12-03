@@ -796,6 +796,8 @@ function applyAnswers(s, answers, now) {
     if (a.default === true) {
       if (!q) throw new StateError(`"${a.id}" is a sheet review item: only an open question has a default`);
       if (typeof q.default !== 'string' || !q.default) throw new StateError(`open question ${a.id} has no default: it needs the person's words`);
+      // A default never replaces the person's own answer, given in a change before the yes (review-13-r1, F-01).
+      if (q.answeredBy === 'person') throw new StateError(`open question ${a.id} is answered by the person already («${q.words}»): a default does not replace it`);
       item.answer = q.default;
       item.answeredBy = 'default';
       item.words = typeof a.words === 'string' && a.words ? a.words : null;

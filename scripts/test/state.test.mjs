@@ -191,6 +191,12 @@ test('the plan\'s open questions and the sheet review are answered with "answers
   assert.equal(s.sheetReview[0].answer, 'R1: la pongo yo');
   s = withSheet(s);
   assert.equal(s.sheetReview[0].answeredBy, 'person');
+  // An answer given in a change is never replaced by a default after the yes; new words of the person do replace it (review-13-r1, F-01).
+  const changed = applyEvent(s, { event: 'revise', person: 'change', answers: [{ id: 'Q1', words: 'Q1: Postgres' }] }, { now: T(2) });
+  const yes = applyEvent(changed, { event: 'approve', words: 'sí, lanza' }, { now: T(3) });
+  assert.throws(() => applyEvent(yes, { event: 'update', answers: [{ id: 'Q1', default: true, words: 'sí, lanza' }] }, { now: T(3) }), /answered by the person already/);
+  assert.equal(applyEvent(yes, { event: 'update', answers: [{ id: 'Q1', words: 'Q1: MySQL' }] }, { now: T(3) }).openQuestions[0].answer, 'Q1: MySQL');
+  assert.deepEqual([changed.openQuestions[0].answer, changed.openQuestions[0].answeredBy], ['Q1: Postgres', 'person']);
   // The yes is written alone (47): its answers go in the next event, before the launch.
   s = applyEvent(s, { event: 'approve', words: 'sí, lanza; Q2: Ana' }, { now: T(3) });
   assert.throws(() => applyEvent(s, { event: 'approve', words: 'sí', answers: [{ id: 'Q2', words: 'Ana' }] }, { now: T(3) }), /alone|already approved/);
