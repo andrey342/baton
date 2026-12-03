@@ -31,7 +31,7 @@ const SESSION_NAME_MAX = 24;
 // Fields only the script's own event logic writes: `set` and `parts` may not touch them.
 // The parts change only through `parts` (by id) and the part events.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -299,6 +299,10 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
     // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43).
     for (const k of ['rounds', 'criticRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    if (part.replacedSessions !== undefined) {
+      if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
+      else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
+    }
     if (v031) for (const k of ['supervisorDecisions', 'rows']) if (!isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
@@ -421,6 +425,20 @@ function newPartFields(part) {
   }
 }
 
+// The id a part's `session` held before a write: a string, or null when it has none.
+function sessionIdOf(part) {
+  return isObj(part.session) && typeof part.session.id === 'string' ? part.session.id : null;
+}
+
+// A part whose session id changes keeps the id it lost in `replacedSessions` (D-81): a session
+// this chat replaced (the watchdog's new session, a lost one started again) is never adopted again
+// by its name, even when the turn breaks before the new id is written (review-5-r7, F-01).
+function retireSession(part, before) {
+  if (before === null || sessionIdOf(part) === before) return;
+  if (!Array.isArray(part.replacedSessions)) part.replacedSessions = [];
+  if (!part.replacedSessions.includes(before)) part.replacedSessions.push(before);
+}
+
 function switchCoordinator(state, coordinator, now) {
   if (!isObj(coordinator) || typeof coordinator.sessionId !== 'string') throw new StateError('"coordinator" needs { sessionId, model, effort }');
   // `coordinators` marks a state that 0.3.1 started (it is asked for 0.3.1's fields): a state of 0.3.0
@@ -530,8 +548,10 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
+      const before = sessionIdOf(p);
       const was = isObj(p.session) && p.session.id === given.id ? p.session : {};
       p.session = { archived: false, archiveTries: 0, ...was, ...given };
+      retireSession(p, before);
     }
     if (ev.actual !== undefined) {
       if (!isObj(ev.actual) || typeof ev.actual.model !== 'string') throw new StateError('"actual" needs { model, effort } as get_session gives them');
@@ -602,10 +622,12 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     for (const [id, fields] of Object.entries(ev.parts)) {
       const part = findPart(s, id, 'parts');
       if (!isObj(fields)) throw new StateError(`"parts.${id}" is an object of "dotted.path": value`);
+      const before = sessionIdOf(part);
       for (const [k, v] of Object.entries(fields)) {
         guard(k, PART_PROTECTED, `"parts.${id}"`);
         setPath(part, k, v);
       }
+      retireSession(part, before);
     }
   }
   if (ev.push !== undefined) {

@@ -255,6 +255,34 @@ test('a session keeps its id, transcript, the actual model and the coordinators'
   assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
 });
 
+test('a session the part lost is kept in replacedSessions, before and after its replacement starts (D-81)', () => {
+  let s = runningState();
+  s = applyEvent(s, { event: 'session', part: 'A', sent: 1, session: { id: 'local_s1', name: 'baton-demo-a' } }, { now: NOW });
+  // The watchdog's «Start a new session for A»: the first write message clears the id, with the start.
+  s = applyEvent(s, { event: 'update', parts: { A: { session: { name: 'baton-demo-a', id: null } } } }, { now: NOW });
+  let a = s.parts[0];
+  assert.equal(a.session.id, null);
+  assert.deepEqual(a.replacedSessions, ['local_s1'], 'kept even if the turn breaks before the new id');
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  s = applyEvent(s, { event: 'session', part: 'A', sent: 1, session: { id: 'local_s2', name: 'baton-demo-a' } }, { now: NOW });
+  a = s.parts[0];
+  assert.equal(a.session.id, 'local_s2');
+  assert.deepEqual(a.replacedSessions, ['local_s1']);
+  // A lost session started again straight over the old id: the old one is kept too, once.
+  s = applyEvent(s, { event: 'session', part: 'A', sent: 1, session: { id: 'local_s3', name: 'baton-demo-a' } }, { now: NOW });
+  s = applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_s3', name: 'baton-demo-a', transcript: 't.jsonl' } }, { now: NOW });
+  assert.deepEqual(s.parts[0].replacedSessions, ['local_s1', 'local_s2'], 'the same id written again replaces nothing');
+  // Archiving or a part sent to an earlier part's session replaces nothing.
+  s = applyEvent(s, { event: 'update', parts: { A: { 'session.archived': true } } }, { now: NOW });
+  s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_s3', name: 'baton-demo-a' } }, { now: NOW });
+  assert.equal(s.parts[1].replacedSessions, undefined);
+  // Only the script writes the list, and a replaced id is never the part's again.
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { replacedSessions: [] } } }, { now: NOW }), /may not set/);
+  const bad = structuredClone(s);
+  bad.parts[0].session.id = 'local_s1';
+  assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => /replacedSessions, D-81/.test(e)));
+});
+
 test('set may not touch what the script writes itself', () => {
   const s = runningState();
   for (const k of ['updatedAt', 'messagesSinceUser', 'presses', 'proposal.approvedAt', 'parts']) {
