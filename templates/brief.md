@@ -27,6 +27,8 @@ Skills of this repo to load and follow: {{implementerSkills}}
 
 Gates of this repo, exactly as written: {{gates}}
 
+The command is what is in backticks; a note in parentheses says which variables a gate needs set and whether it is the repo's CI. Each gate's tests ran, skipped and conditional (not run) go into your result, and a red your run caused is fixed, never a deviation: "The gates, honestly" in `implementer.md`. A script you write for a part checks each step's exit code and deletes or overwrites nothing after a step that failed (its rule 11).
+
 ## The repo's own steps
 
 {{hooks}}

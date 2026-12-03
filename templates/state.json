@@ -27,7 +27,7 @@
     "root": { "path": "C:/path/to/repo", "branch": "feat/example", "base": "main", "baseSha": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36", "branchSha": "bf54f0bb9fcc79755a125f402d359e4454b55063", "createdBy": "baton" },
     "backend": { "path": "C:/path/to/repo/backend", "branch": "feat/example", "base": "develop", "baseSha": "06b81e55c92e2f277ea6103765188548b6b4c487", "branchSha": null, "createdBy": "baton" }
   },
-  "gates": ["npm test"],
+  "gates": ["npm run lint", { "run": "npm test", "requiresEnv": ["DB_TEST_URL"], "ci": true }],
   "install": "npm ci",
   "reviewRounds": 3,
   "delivery": {

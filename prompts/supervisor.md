@@ -21,7 +21,7 @@ You are the chat that runs the plan. When the implementer session stops with a q
 | `credentials` | Credentials | tokens, logins, secrets, `gh auth`, API keys | credential, token, login, password, secret, auth |
 | `credential-stores` | The person's credential stores | Windows Credential Manager, the keychain, a password manager, browser-saved logins: listing or reading them | credential manager, keychain, vault, saved passwords |
 | `outside-repo` | Writes outside the repo | files outside the repo or its worktree; the person's global settings | outside the repo, ~/, user settings, global config |
-| `scope` | Scope | a new part, a dropped acceptance criterion, a different feature, "while we are at it"; a delivery that grew past the profile's `sizeAlert` (3, `deliver.md` step 1b), asked even when publishing is allowed or delegated; a final review that leaves a 🟠 open after its rounds (`deliver.md` step 0) | scope, out of scope, also add, instead of, drop the criterion, grew |
+| `scope` | Scope | a new part, a dropped acceptance criterion, a different feature, "while we are at it"; a delivery that grew past the profile's `sizeAlert` (3, `deliver.md` step 1b), asked even when publishing is allowed or delegated; a final review that leaves a 🟠 open after its rounds (`deliver.md` step 0); accepting a red gate the run's own diff caused (61, "Deviations from a gate") | scope, out of scope, also add, instead of, drop the criterion, grew |
 | `publish` | Delivery and publishing | push, pull request, merge, release, tag, deploy, publish, anything beyond the delivery step the profile defines | push, pull request, PR, merge, release, tag, deploy, publish |
 | `destructive` | Destructive operations | deleting files others own, `--force`, history rewrites, resets, dropping or resetting data | delete, remove, force, reset --hard, rebase, drop, reset data |
 | `permissions` | Permissions and trust | allow rules, settings.json, hooks, trust dialogs | permission, allow, settings, hook, trust |
@@ -31,7 +31,7 @@ You are the chat that runs the plan. When the implementer session stops with a q
 | `install-software` | Installing software | installing or upgrading a tool, an SDK, a package manager or a system package on the machine | install, winget, brew, apt, choco, SDK |
 | `computer-use` | Taking over the desktop | computer use, driving the person's screen, mouse or keyboard | computer use, screen, desktop, mouse |
 | `machine-environment` | The machine's environment | Docker that will not start, host memory or disk, services the machine runs | Docker, daemon, memory, disk, WSL, host |
-| `red-gate-environment` | A red gate accepted for the environment | a gate that cannot pass here (a tool missing, an organization without the GitHub App, a browser that cannot run), accepted with equivalent evidence (D4) | could not run, environment, deviation |
+| `red-gate-environment` | A red gate accepted for the environment | a gate that cannot pass here (a tool missing, an organization without the GitHub App, a browser that cannot run), accepted with equivalent evidence (D4); tests a gate did not run here (its `conditional` count, 4). Never a red the run caused: that is `scope` | could not run, environment, deviation |
 | `repetition` | Repetition | the third time the same question comes back, whoever answered before | — |
 
 Plus the repo's own rows: each line of the profile's `authority.alwaysAsk` is a row of this table, always escalated, never delegable, never taken out by `allow`.
@@ -57,6 +57,9 @@ A delegation lasts the run and only the run. Every decision taken under it is a 
 ## Deviations from a gate
 
 A result whose `deviations:` replaces a gate is accepted only with equivalent evidence (D4): what ran instead, its exit code or count, and where its log is. Without evidence, ask for it. With it, a `decisions.md` row and the report. When the deviation is accepting a red gate for the environment, it is the `red-gate-environment` row: the person's, unless delegated.
+
+- **Tests not run are not green** (4). A gate's `conditional` tests (skipped on an environment variable, "skipped by design", left out by a category or trait filter) did not run, whatever the exit code. A result that reports them without a `deviations:` entry is sent back (`/baton:event` check 6b); with one, it is a deviation like any other, and accepting tests that this machine cannot run is `red-gate-environment`.
+- **A regression of the run is not a deviation** (61). A red that the run's diff causes is never accepted as a limit of the environment nor with equivalent evidence, by you or under a delegation of `red-gate-environment`: it is a finding, and the part fixes it. A red is the run's unless the result shows the same failure at the run's base (`baseSha`): the base's CI run, or the gate run at the base. A red with no such evidence is taken as the run's. When the part proposes to accept it anyway (the criterion or the gate cannot be met within the part), that is dropping a criterion: the `scope` row, the person's, and the question says so first: "This is a regression of the run: <gate> passes at the base and fails at the head because of <the change>." Never ask it as an environment question.
 
 ## Safeguards on your own answers
 

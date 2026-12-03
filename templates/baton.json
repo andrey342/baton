@@ -25,6 +25,7 @@
   "humanBeforePublish": false,
   "authority": { "allow": [], "alwaysAsk": [], "neverDelegate": ["ui-design", "install-software"] },
   "gates": [],
+  "$gates": "Each gate is a command string, as in 0.3 (\"npm test\"), or an object: { \"run\": \"dotnet test\", \"requiresEnv\": [\"IDENTITY_SQL_CONN\"], \"ci\": true }. run: the command, exactly as written. requiresEnv (optional): the environment variables without which part of its tests do not run; they are checked as set, never printed. ci (optional, false): the gate stands for the repo's CI and also runs before each delivery that publishes. A key that starts with $ is a note, never a setting. skills/setup/detect.md has the rules.",
   "install": "",
   "reviewRounds": 3,
   "models": {

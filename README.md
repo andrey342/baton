@@ -142,7 +142,7 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 | `hooks` | none | `onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`: the repo's own scripts, run by the chat or by the part's session, with markers such as `{{repoRunId}}` and `{{repo}}`, and the `shell` each runs from (`pwsh` or `bash`, by default `bash`). |
 | `runsDir` | `.baton/runs` | The folder that holds the runs, in the checkout and in the worktree. Outside `.claude/`, where a session the app starts may not write. |
 | `untrackedPolicy` | `stop` | Untracked files at the start of a checkout run: `stop`, `ignore` or `exclude-local` (excluded in `info/exclude` until the close). |
-| `gates`, `install`, `reviewRounds` | by stack, by lockfile, `3` | As in 0.2. |
+| `gates`, `install`, `reviewRounds` | by stack, by lockfile, `3` | As in 0.2. From 0.4 (D-79) a gate may also be an object, `{ "run", "requiresEnv", "ci" }`; a string still works. Every gate reports the tests it ran, skipped and left out on a condition (a variable, a category): those left out count as not run, never as green, and need a declared deviation. `requiresEnv` names the variables some tests need; `ci: true` marks the gate that stands for your CI, which also runs before each delivery that publishes. |
 | `models.start`, `modes` | `inherit`/`high`, `sonnet`/`medium` | Where the proposal starts. You always approve the table. |
 | `plan.partHeading`, `plan.decided` | none | See "The plan". |
 | `rules`, `notes` | detected | Rule files and the repo's own processes, passed to every brief. |
