@@ -14,7 +14,7 @@ D-01 to D-14 were fixed when the design was chosen; D-15 to D-46 came up while b
 - **D-08 · One press launches the plan:** the person's sentence. No confirmation dialog: the skill says in one line what it detected and what it will do, and starts.
 - **D-09 · State lives in files** (`state.json`, briefs, results, reviews, decisions), never only in the chat's memory. Reopening the app and saying "sigue" is enough.
 - **D-10 · Message quota:** a counter in `state.json` and a stop with a button. Set by measurement in D-33.
-- **D-11 · No code and no hooks in the plugin:** only skills, an agent, prompts and templates. Anything that needs code (counting tokens, say) is an optional script whose absence breaks nothing.
+- **D-11 · No code and no hooks in the plugin:** only skills, an agent, prompts and templates. Anything that needs code (counting tokens, say) is an optional script whose absence breaks nothing. *Replaced by D-73 in 0.3.1.*
 - **D-12 · Installation:** `claude plugin marketplace add andrey342/baton` and `claude plugin install baton@baton --scope user|project`, run by the chat from one sentence. In tests, project scope in the test repo with `.claude/settings.json` committed, so the worktree's session loads the plugin; after a change, uninstall and install again (or bump the version) to refresh the cached copy.
 - **D-13 · Language:** text for the person in the language of their conversation; the plan and the reviews in the plan's language.
 - **D-14 · Nothing destructive by default:** no `--force`, no deleting branches or worktrees with changes, no changes to the repo's or the person's settings.
@@ -463,3 +463,37 @@ How the plan reads them, the conservative way, as the coordinator settled for pa
 - **The first turn's effort (18, the warning only).** `start_session` takes an effort at or below this chat's. `set_session_effort` was seen counting only from the session's next turn (three parts approved at `high` ran at `medium`), and S3 was not measured. So the model table marks each implementer row whose effort is above this chat's: «the first turn will run at <this chat's effort>». The raise right after the start stays. `prompts/models.md` ("The ceiling") no longer says the table needs no mark. Part 11 (40) may still make the row's effort count from the first turn.
 - **A card found by title too (22).** The app names a card's session from its `title`, not its `name`. So "a card still waiting" in `/baton:event`, the resumes and `/baton:status` look for a part's session in `list_sessions` by its `name` or its `title`.
 - **A dry run's table approved (25).** A dry run writes nothing, so the person's yes to its table found no `proposed` state. Step 3 of `/baton:run` now treats that yes as an approval. It writes batch 3's state, already approved, and goes on to the launch in the same turn, after the preflight's checks run again. A change or a stop to that table works as for a proposal: the change writes a proposal, and the stop writes nothing.
+
+**D-73 · The state is written by a script; D-11 gives way (part 3).** D-11 kept code out of the plugin. In real use, a state written by hand with Write and Edit failed:
+- the last part of `fase4a-p7b` was left without `endSha`, `rounds` or `verified` after 42 loose Edits;
+- `decisions.md` got round times that were made up, two of them in the future;
+- `fase4a-limites` closed with `closedAt` twice;
+- the counters and `presses` were not kept, and an approved model was overwritten (F8).
+
+The person decided to let baton carry code («Sí, las cinco», 2026-12-03), within limits:
+- **What the code is.** Small Node scripts in `scripts/`, only for the state, the logs and arithmetic. No watchers, no hooks and nothing in the background. Node 18 or later, with no dependency beyond Node's own modules. The tests live in `scripts/test/` and run with `node --test scripts/`, a gate of the repo from this part on. On Node 22 and later, a folder given to `--test` is loaded as a module, so `scripts/package.json` names `run-tests.mjs` as its `main`, which loads every test file.
+- **The preflight.** `/baton:run` checks `node --version`. Without Node 18, the proposal is shown, nothing is written, and the launch does not go on.
+- **`scripts/state.mjs apply <state.json> <event>`.** The event comes as JSON on standard input, as a file, or inline, and can be a list of events applied in order. The script applies it, validates the whole result, and writes the file whole (a temporary file, then a rename). When the result is not valid, nothing is written, and the errors name each field.
+  - The events are `propose`, `revise`, `approve`, `launch`, `next`, `session`, `done` and `update`.
+  - Any event can also carry `person`, `wake`, `sent`, `coordinator`, the two counters, `retry`, and `set`, `parts` and `push` for the other fields.
+  - What the events themselves write is refused in `set` and `parts`: the counts, `presses`, `lastSentAt`, `updatedAt`, `approvedAt`, `coordinators`, and a part's counters, times and `verified`.
+  - The time comes from the machine's clock in UTC. `"$now"` stands for it inside a value, so the coordinator never writes a time of its own.
+  - It prints the status, the counts and `quota` (`warn` at 8, `hold` at 9).
+  - A key read twice is written back once (the last value, as `JSON.parse` reads it), and the output says so.
+- **`validate <state.json>`** checks the following:
+  - JSON with no duplicate key;
+  - the fields every v2 state needs;
+  - by `status`: an approved table and `workerRunDir` once launched, a `current` part at work in a `running` run, `waiting.kind`, `paused`, `closing.phase`, and `delivery.mode`;
+  - by part status: `startSha` and `startedAt` at work; `endSha`, `verified`, `rounds` and `doneAt` once done;
+  - every commit in full (40 characters);
+  - no time in the future (`resumeAt` excepted).
+
+  A state started before 0.3.1 has no `coordinators`, and is not asked for the fields 0.3.1 added. A version 1 state gets only the generic checks and the `update` event.
+- **`runid <plan>`.** The run id goes up to 40 characters (18 before, which gave different plans one id). `run12` names the sessions within the app's 24 characters (D-21), and `--suffix` keeps `-2`, `-3`… within the 40.
+- **Only the script writes the state.** `skills/run`, `skills/event` (with `deliver.md`) and `skills/status`, `hooks.md` and `supervisor.md` change `state.json` only through it, never with Write or Edit. One call goes in each message of writes, so an event costs no extra call. A session start costs one more (below).
+- **The approval first (47).** On the yes, STATE `approve` is the first write, alone in its message, before `decisions.md`, the brief or anything else. `launch` refuses a state without `approvedAt`. A `proposed` run whose `decisions.md` has the «table approved» row is approved on resuming, without asking again: that was a launch of 0.3.0 that stopped between its writes. A dry run's yes writes the proposal already approved, as its first write.
+- **Two counters per part (54).** `supervisorDecisions` counts the stops the coordinator decided itself, under delegation too, and holds the limit of six. `rows` counts every `decisions.md` row of the part: escalations, observations and answers. 0.3.0's `decisions` is read as `rows`.
+- **Approved and actual (8).** Each part's `implementer` keeps its approved row and adds `actual` (`model`, `effort`, `at`). The coordinator reads it with `get_session` right after the start, so a start is five calls instead of four. A card's session, or a start whose read was lost, gets it at its first event. Every message of the person leaves a `presses` entry.
+- **What a hand-over needs (74, in part).** Each part has `startedAt` and `doneAt`, and its `session` has its `transcript`. `coordinators[]` lists each chat that led the run and since when. The trace, `events.jsonl`, comes in part 14.
+- **The branches.** `branchCreatedBy` is chosen per plan: the plan's `baton: branchCreatedBy=`, else the profile's `branch.createdBy`. It is written into the state at the proposal, so it no longer carries over from an earlier run, which had to be fixed by hand nine times in the MSG runs. The profile accepts `part:first`. `done` writes each repo's `branchSha` from its `endSha`.
+- **Not seen live.** No coordinator has run these skills yet: this plan is run by baton 0.3.0. The PowerShell 7 pipe kept «Sí», and Windows PowerShell 5.1's turned it into `?S??` (a probe in this part), so 5.1 passes the event as a file.

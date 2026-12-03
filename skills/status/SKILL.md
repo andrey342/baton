@@ -9,7 +9,7 @@ argument-hint: "[run] [pause|continue|stop|close]"
 
 Arguments: `$ARGUMENTS`: an optional run id (the folder name under the profile's `runsDir`, `.baton/runs/` by default, or under `.claude/runs/` for a run of 0.3.0 and before) and an optional action. "sigue", "continúa", "retoma" and "continue" mean `continue`; "para", "pausa" and "pause" mean `pause` (D10: the run can go on later); "stop", "detén el plan", "cancela el plan" and "termina el plan aquí" mean `stop`, the end of the run; "cierra", "close", "merged" and "ya está mergeado" mean `close`. When "para" comes with words that end the run ("para el plan del todo", "no sigas nunca"), it is `stop`; unsure, it is `pause`, which loses nothing.
 
-The app's tools named below (`get_session`, `stop_session`, SendMessage, `start_session`) often arrive deferred: when one is listed only by name, load it with ToolSearch (`select:<name>`) before deciding you do not have it. The run's files and their fields are described in `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md` ("Files"); `state.json` is shaped like `${CLAUDE_PLUGIN_ROOT}/templates/state.json`. Talk to the person in the language of the conversation. When the conversation holds nothing from them but the command, take the language of their earlier messages or of their own CLAUDE.md (user memory or instructions in your context); if nothing says, the plan's language (D-41).
+The app's tools named below (`get_session`, `stop_session`, SendMessage, `start_session`) often arrive deferred: when one is listed only by name, load it with ToolSearch (`select:<name>`) before deciding you do not have it. The run's files and their fields are described in `${CLAUDE_PLUGIN_ROOT}/skills/run/SKILL.md` ("Files"); `state.json` is shaped like `${CLAUDE_PLUGIN_ROOT}/templates/state.json`, and is changed only by STATE, an event that `${CLAUDE_PLUGIN_ROOT}/scripts/state.mjs` applies, validates and writes ("Writing the state" in that skill; D-73), never with Write or Edit. Talk to the person in the language of the conversation. When the conversation holds nothing from them but the command, take the language of their earlier messages or of their own CLAUDE.md (user memory or instructions in your context); if nothing says, the plan's language (D-41).
 
 ## Which runs
 
@@ -23,7 +23,7 @@ For each open run, and the last finished one, a few lines:
 - the parts: `✓ A <title> (review r2 OK)`, `● B <title> (at work)`, `○ C <title> (pause before)`;
 - what waits for the person, in full, when `waiting` is set, and how to answer (reply in this chat, or the button offered);
 - the implementer session as a link, `[baton · <title>](#local_<id>)`, and whether it still exists (`mcp__ccd_session_mgmt__get_session`, when you have it): v1, `worker`; v2, the `session` of each part that has one, with the part's implementer model and effort;
-- `messagesSinceUser`, decisions so far, and the delivery (mode, pull request URL, worktree removed or kept) when done.
+- `messagesSinceUser`, decisions so far (each part's `supervisorDecisions` and `rows`; a state of 0.3.0, its `decisions`), and the delivery (mode, pull request URL, worktree removed or kept) when done.
 
 A report changes nothing: do not send messages, start sessions or deliver from it. End with what the person can say next ("sigue" to pick it up, "para" to pause it, "stop" to end it).
 
@@ -35,7 +35,7 @@ For an open run that is `running` or `waiting` (D10). A `proposed` run has nothi
 2. **Act, in one message:**
    - `mcp__ccd_session_mgmt__stop_session` for each of those sessions that is running a turn now, to stop it at once;
    - then, to each of them, SendMessage "baton · pausa: guarda tu estado en `pause-<X>.md` (qué está hecho, qué está a medias, qué toca después), no uses computer use y termina con status: paused", each adding 1 to `messagesSinceUser`;
-   - Write `state.json`: `status: paused`, those parts `paused`, `paused: { "at", "from": <the status before>, "waiting": <the waiting before>, "parts": [<ids>], "next": null, "held": [] }` (`next` and `held` are filled by `/baton:event` while paused; the whole shape is in `docs/DESIGN.es.md`) and `waiting: null`;
+   - STATE `update` with `person` (their word, which resets the counts first), `sent` (the messages above), `set` with `status: paused`, `paused: { "at": "$now", "from": <the status before>, "waiting": <the waiting before>, "parts": [<ids>], "next": null, "held": [] }` (`next` and `held` are filled by `/baton:event` while paused; the whole shape is in `docs/DESIGN.es.md`) and `waiting: null`, and `parts` with those parts' `status: paused`; with `part` and `rows: 1` for the row below (the current part);
    - a `decisions.md` row "paused by the person: <parts>".
    
    A part with no session at work gets no message, and its line says so. A card not clicked stays as it is, and `continue` follows "a card still waiting" in `/baton:event` for it (`list_sessions` by the part's `session.name` and by the card's title, since the app names a card's session from its title, D-72), never a new start on a guess. A session that is gone is started again on `continue`, from its brief.
@@ -59,7 +59,7 @@ This turn is the person's, so a session the close needs may be started. A run th
 
 `stop` is the end of the run (D10); to go on later, `pause`. A `paused` run can be stopped too.
 
-1. Set `status: stopped` and `waiting: null` in `state.json`, with `updatedAt`. Lines the run added to an exclude file (`state.excluded`) stay until the close; say so, and that `/baton:status close` removes them.
+1. STATE `update` with `person` and `set` with `status: stopped` and `waiting: null` (the script sets `updatedAt`). Lines the run added to an exclude file (`state.excluded`) stay until the close; say so, and that `/baton:status close` removes them.
 2. If the implementer session (v1 `worker`, v2 the current part's `session`) is working, stop its turn with `mcp__ccd_session_mgmt__stop_session` when you have it; never archive or delete it.
 3. Add a row to `decisions.md`: stopped by the person (a `proposed` run may have none yet: Write it with the header `| When | Part | Stop | Decision | Why |` and its separator first).
 4. Say what stays: the branch, the worktree with its path, and the commits so far (`git log --oneline <baseSha>..<branch>`, one per repo with several). To remove the worktree yourself later: `git worktree remove .claude/worktrees/baton-<run>`. A checkout run has no worktree: each repo stays on the plan's branch, and `git -C <path> switch <base>` takes it back. Nothing is deleted.

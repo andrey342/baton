@@ -61,9 +61,9 @@ A result whose `deviations:` replaces a gate is accepted only with equivalent ev
 
 - An answer is at most 1,000 characters, in plain words, with no code block and no command for the implementer to run: it says what to do, not how.
 - An answer never restates baton's standing rules (no push, no pull request, no merge, no branch changes): the implementer has them; a reminder that names them is a sign the question was the person's.
-- At most six supervisor decisions per part; the seventh goes to the person. Decisions under delegation count too.
+- At most six supervisor decisions per part, counted in its `supervisorDecisions`; the seventh goes to the person. Decisions under delegation count too. Escalations, observations (`obs` rows), answers the person gave and accepted deviations are not supervisor decisions: they count only in the part's `rows`, which has no limit (54).
 - A replan happens once per part. After it, exhausted rounds go to the person.
-- Every decision, yours or an escalation, is written as a row of `decisions.md` in the run folder (time, part, what stopped, the decision, one sentence of reason) and said in one line in the chat. Retries, replans and decisions are counted per part in `state.json`, so the limits above hold across compactions. The person can overrule any of them by answering in the chat.
+- Every decision, yours or an escalation, is written as a row of `decisions.md` in the run folder (time, part, what stopped, the decision, one sentence of reason) and said in one line in the chat. Retries, replans, `supervisorDecisions` and `rows` are counted per part in `state.json`, through the state script (D-73), so the limits above hold across compactions. The person can overrule any of them by answering in the chat.
 
 ## How to escalate
 

@@ -2,7 +2,7 @@
 
 **Run a written plan part by part from one chat in the Claude desktop app. You approve a model for each part. Each part gets its own nested session, a fresh read-only reviewer checks it until OK, and the chat checks the work itself. It answers what the plan settles and asks you the rest, then delivers across one or several repos the way they ask.**
 
-baton 0.3 is a Claude Code plugin with no code: five skills, one agent, three prompts and some templates. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
+baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, a small Node script with no dependencies, `scripts/state.mjs`, that writes and checks the run's state. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
 
 ```text
 you ──/baton:run docs/plans/x.md──▶ this chat (coordinator)
@@ -22,6 +22,7 @@ you ──«Sí, lanza cada parte…»───────▶ │ 2. launch: br
 - The **Claude desktop app, Code tab**: baton starts each part's session with the app's nested sessions. `/baton:setup`, `/baton:plan`, `/baton:status` and `/baton:run --dry-run` also work in a terminal.
 - A git repository with at least one commit; with several repos, each one a repository of its own (submodules or folders).
 - The chat in **auto** permission mode (the sessions inherit it).
+- **Node 18 or later** on the `PATH`: the chat writes the run's state through `scripts/state.mjs` (D-73). Without it, `/baton:run` shows its proposal but does not launch.
 - For pull requests: an `origin` remote and `gh` signed in, in each repo.
 
 Tested on Windows 10, in the Claude desktop app for 0.2 and with the Claude Code CLI 2.1.296 for 0.3 (see "Results of the 0.3 round").
@@ -131,7 +132,7 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 | `workspace` | `worktree` | `worktree`: the plan works in its own worktree (one repo). `checkout`: in the folder you use, needed with several repos; one open run per checkout. |
 | `sessions` | `per-part` | `per-plan` keeps 0.2's single session for the whole plan. |
 | `repos` | `root` at `.` | `name`, `path`, `base`, `rules` and `reviewSkills` per repo. |
-| `base`, `branchPrefix`, `branch` | the checkout's branch, `baton/` | The plan's branch (the same name in every repo); `branch.createdBy`: `baton`, `hook` or `part:<id>`. |
+| `base`, `branchPrefix`, `branch` | the checkout's branch, `baton/` | The plan's branch (the same name in every repo); `branch.createdBy`: `baton`, `hook`, `part:<id>` or `part:first` (each plan's first part). A plan's `baton: branchCreatedBy=…` overrides it for that plan. |
 | `delivery`, `deliveryOrder`, `merge` | `branch`, the repos' order, `never` | `branch`, `pr`, `merge` or `none`, repo by repo in that order. |
 | `humanBeforePublish` | `false` | `true` asks before each publication, `"ask-once"` once for the run. |
 | `authority` | see above | `allow`, `alwaysAsk`, `neverDelegate`. |
@@ -198,7 +199,8 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
   - `.baton/runs/_maps/` holds `--adapt`'s maps.
 - **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md`, `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and `pause-<part>.md`.
 - `/.claude/worktrees/` and `/.baton/runs/` (the `runsDir`) are added to `.git/info/exclude`. The profile is the repo's to commit or not.
-- **Windows:** baton writes its state files with Write and Edit only, which keep them UTF-8. A shell redirection or a script can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
+- **`state.json`** is written only by `node scripts/state.mjs apply <state.json> <event>`: the chat says what happened (a part done, a session started, a word of yours) and the script writes it, with the time from the clock and a check of the whole state before each write (D-73). `node scripts/state.mjs validate <state.json>` checks a state by hand.
+- **Windows:** the script reads the event and writes the state as UTF-8. The chat passes the event through a Bash heredoc, PowerShell 7's pipe (UTF-8) or a file written with Write; Windows PowerShell 5.1's pipe is not UTF-8. baton's other files are written with Write and Edit only, which keep them UTF-8: a shell redirection can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
 
 ## Limitations
 

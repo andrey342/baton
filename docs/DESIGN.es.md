@@ -1,6 +1,6 @@
 # baton: el diseño
 
-baton ejecuta un plan escrito por partes desde un chat de la app de escritorio de Claude, con las sesiones anidadas de la propia app y sin código propio. Este documento explica el diseño de la 0.3 (una sesión por parte), el de la 0.2 (el A, una sesión para todo el plan) del que viene, cómo usa las sesiones nativas, qué conserva de foreman y por qué, las alternativas descartadas y las limitaciones conocidas. Las decisiones, con su porqué, están en [`DECISIONS.md`](DECISIONS.md): D-01…D-14 se fijaron al elegir el diseño A, D-58…D-70 son las de la 0.3, y las demás salieron al construir y probar.
+baton ejecuta un plan escrito por partes desde un chat de la app de escritorio de Claude, con las sesiones anidadas de la propia app y, desde la 0.3.1, un solo script pequeño de Node que escribe y valida el estado del run (D-73, que sustituye a D-11). Este documento explica el diseño de la 0.3 (una sesión por parte), el de la 0.2 (el A, una sesión para todo el plan) del que viene, cómo usa las sesiones nativas, qué conserva de foreman y por qué, las alternativas descartadas y las limitaciones conocidas. Las decisiones, con su porqué, están en [`DECISIONS.md`](DECISIONS.md): D-01…D-14 se fijaron al elegir el diseño A, D-58…D-70 son las de la 0.3, y las demás salieron al construir y probar.
 
 ## La 0.3: una sesión por parte
 

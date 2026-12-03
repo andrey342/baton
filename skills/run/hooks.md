@@ -40,10 +40,12 @@ The text that is run, sent or written into the brief never holds a `{{`: check i
 
 ## Who creates the branches
 
-`branch.createdBy`:
+The plan's `baton:` line says it for one plan, `branchCreatedBy=<value>`; without it, the profile's `branch.createdBy`. The proposal writes the one it took as the state's `branchCreatedBy`, so it is chosen per plan and never carried over from an earlier run (D-73):
 - **`baton`** (default): the launch makes them, as its batch 4 says.
-- **`hook`**: `onStart` makes them. baton creates none. Right after the hook, each repo must show the branch: `git -C <path> rev-parse --verify <branch>`, and in a checkout run `git -C <path> branch --show-current`. Each repo's `repos.<name>` keeps `branch`, `branchSha` (the `rev-parse`) and `createdBy: "hook"`. A repo without it stops the launch, which names the repo.
-- **`part:<id>`**: that part makes them. The brief says so as that part's first step. Until it is done, each repo's `startSha` is its base's commit. At that part's `done`, the same check runs before anything else, and fills `branchSha`.
+- **`hook`**: `onStart` makes them. baton creates none. Right after the hook, each repo must show the branch: `git -C <path> rev-parse --verify <branch>`, and in a checkout run `git -C <path> branch --show-current`. Each repo's `repos.<name>` keeps `branch`, `branchSha` (the `rev-parse`, in full) and `createdBy: "hook"`, in the launch's STATE. A repo without it stops the launch, which names the repo.
+- **`part:<id>`**: that part makes them. **`part:first`**, in a profile that serves many plans, is the first part of each, and is written to the state as `part:<its id>`. The brief says so as that part's first step. Until it is done, each repo's `startSha` is its base's commit. At that part's `done`, the same check runs before anything else.
+
+`branchSha`, whoever made the branch, is the branch's head as baton last saw it: STATE `done` writes each repo's `endSha` there at every part's `done`.
 
 In a worktree run, a branch made by a hook is added as `git worktree add .claude/worktrees/baton-<run> <branch>`.
 
@@ -54,7 +56,7 @@ In a checkout run, at the launch's clean-start check (`/baton:run` step 10), the
 - **`ignore`**: they are named in a line, and the launch goes on.
 - **`exclude-local`**: before anything else in batch 4, each untracked path goes into that repo's own exclude file as one anchored line, `/<path relative to the repo>`.
   - The file is `git -C <path> rev-parse --git-path info/exclude` (a submodule has its own). Edit it, or Write it if absent.
-  - Each line goes into `state.excluded` as `{ "repo", "path", "line" }`, and the clean check runs again.
+  - Each line goes into `state.excluded` as `{ "repo", "path", "line" }` (with the launch's STATE, in its `set`), and the clean check runs again.
   - Nothing outside those lines changes. A file the repo already ignores is left alone.
 
 A proposal or dry run only says what would happen.
@@ -71,7 +73,7 @@ In this order:
 1. `onClose`, then `afterMerge`.
    - A coordinator hook runs.
    - A session hook goes as a message to the last part's session: `baton · after merge: <its text>`. When it pushes (a gitlink bump, say), it goes as `baton · entrega: <repos> · after merge: <its text>`, since only an `entrega` lets a session push. When that session no longer exists, start one for it, as `/baton:event` "The next part's session" says (this turn is the person's), named `baton-<run12>-close`.
-   - With a session hook, the close waits for it. Set `status: closing` with `closing.phase: "close"`, and end the turn. Steps 2 to 4 must not run under a session that is still working in the checkout. That session's next result is an event (`/baton:event` finds the run by `closing` and the session by its name). A `done` there goes on with steps 2 to 4. A `blocked` or `failed` escalates, and the run stays `closing`.
+   - With a session hook, the close waits for it. STATE with `set` for `status: closing` and `closing.phase: "close"` (and `sent: 1` for the message), and end the turn. Steps 2 to 4 must not run under a session that is still working in the checkout. That session's next result is an event (`/baton:event` finds the run by `closing` and the session by its name). A `done` there goes on with steps 2 to 4. A `blocked` or `failed` escalates, and the run stays `closing`.
 2. In a checkout run, each repo goes back to its base, `git -C <path> switch <base>`, when its tree is clean: submodules first, then a root that holds them. The root's check is `status --porcelain --ignore-submodules=all`, as everywhere in a run, since its gitlinks follow the submodules. Otherwise say which stays on the branch.
 3. Each `state.excluded` line is removed from its exclude file with Edit, exactly that line, and `state.excluded` empties.
-4. `state.closedAt`, the status back to what it was (`delivered` or `stopped`), `closing.phase` cleared, a `decisions.md` row "closed", and one line.
+4. One STATE (`PLUGIN/scripts/state.mjs`, "Writing the state" in `/baton:run`) for steps 3 and 4: `set` with `excluded: []`, `closedAt: "$now"`, the status back to what it was (`delivered` or `stopped`) and `closing.phase: null`. The script validates the state before it writes it, so a `closedAt` is never written twice (42). Then a `decisions.md` row "closed", and one line.
