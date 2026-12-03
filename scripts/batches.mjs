@@ -179,18 +179,21 @@ function closeOf(s, i, n) {
 /**
  * A table row's cells. A `|` inside a code span (`a || b`) or escaped as `\|` (GFM's way in a
  * table) does not split a cell, and `\|` is read as `|`, so a fact quotes its line as it is.
+ * With `{ unescape: false }` a `\|` stays as written, for a line whose text holds `\|` itself.
  */
-export function cells(line) {
+export function cells(line, { unescape = true } = {}) {
   const t = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+  const pipe = unescape ? '|' : '\\|';
   const out = [];
   let cell = '';
   for (let i = 0; i < t.length;) {
-    if (t[i] === '\\' && t[i + 1] === '|') { cell += '|'; i += 2; continue; }
+    if (t[i] === '\\' && t[i + 1] === '|') { cell += pipe; i += 2; continue; }
     if (t[i] === '`') {
       const n = ticksAt(t, i);
       const end = closeOf(t, i, n);
       if (end < 0) { cell += t.slice(i, i + n); i += n; continue; }
-      cell += t.slice(i, end + n).replace(/\\\|/g, '|');
+      const span = t.slice(i, end + n);
+      cell += unescape ? span.replace(/\\\|/g, '|') : span;
       i = end + n;
       continue;
     }
@@ -249,13 +252,17 @@ export function parseInventory(text) {
     if (/^:?-{2,}:?$/.test(c[0]) || !/^\d+$/.test(c[0])) continue; // the separator and the header row
     const rawLine = unquote(c[3]);
     const fact = c.slice(4).join(' | ').trim();
+    const quote = firstCodeSpan(fact);
+    // The quote as written too: a line of shell or a regex may hold `\|` itself.
+    const asWritten = firstCodeSpan(cells(line, { unescape: false }).slice(4).join(' | ').trim());
     inv.rows.push({
       n: Number(c[0]),
       repo: unquote(c[1]),
       path: unquote(c[2]).replace(/\\/g, '/').replace(/^\.\//, ''),
       line: /^\d+$/.test(rawLine) ? Number(rawLine) : null,
       fact,
-      quote: firstCodeSpan(fact),
+      quote,
+      ...(asWritten && asWritten !== quote ? { quoteAsWritten: asWritten } : {}),
     });
   }
   return inv;
@@ -274,9 +281,11 @@ export function checkRow(row, readAtHead) {
   if (text === null) return { ok: false, why: `${row.path} is not at HEAD` };
   if (!row.quote) return { ok: false, why: 'the fact quotes nothing in backticks' };
   const lines = text.split(/\r?\n/);
-  const want = squash(row.quote);
+  // Read with GFM's `\|` taken as `|`, or as written when the line holds `\|` itself.
+  const wanted = [row.quote, row.quoteAsWritten].filter(Boolean).map(squash);
   for (let l = Math.max(1, row.line - 2); l <= Math.min(lines.length, row.line + 2); l += 1) {
-    if (squash(lines[l - 1]).includes(want)) return { ok: true, why: `quoted text at line ${l}` };
+    const at = squash(lines[l - 1]);
+    if (wanted.some((w) => at.includes(w))) return { ok: true, why: `quoted text at line ${l}` };
   }
   return { ok: false, why: `\`${row.quote}\` is not at ${row.path}:${row.line} at HEAD` };
 }

@@ -197,6 +197,7 @@ test('batches.mjs inventory takes facts whose lines hold |, and a table copied i
   fs.writeFileSync(path.join(dir, 'or.mjs'), 'export const a = 1;\nconst words = String(e.stderr || e.message);\n');
   fs.writeFileSync(path.join(dir, 're.mjs'), 'const RE = /^(a|b)$/;\n');
   fs.writeFileSync(path.join(dir, 'table.md'), '# T\n\n| x | y |\n|---|---|\n| one | two |\n');
+  fs.writeFileSync(path.join(dir, 'esc.md'), '# E\n\n| --mode | a \\| b |\n');
   g('add', '-A');
   g('commit', '-q', '-m', 'the part');
   const runFolder = tmpDir();
@@ -205,15 +206,17 @@ test('batches.mjs inventory takes facts whose lines hold |, and a table copied i
     '| 1 | root | or.mjs | 2 | `const words = String(e.stderr || e.message);` |',
     '| 2 | root | re.mjs | 1 | the regex `/^(a|b)$/` |',
     '| 3 | root | table.md | 5 | x \\| y: `\\| one \\| two \\|` |',
+    // A line that holds `\|` itself, quoted as the file has it.
+    '| 4 | root | esc.md | 3 | `| --mode | a \\| b |` |',
   ];
-  const review = (fence) => `Verdict: OK\nModel: x\n\n### Inventory\n${fence ? '```text\n' : ''}N_scope = 3 · N_reviewed = 3\nSkills: repo-review\n\n| # | Repo | File | Line | Fact |\n|---|---|---|---|---|\n${rows.join('\n')}\n${fence ? '```\n' : ''}\n### Criteria\n- holds\n`;
+  const review = (fence) => `Verdict: OK\nModel: x\n\n### Inventory\n${fence ? '```text\n' : ''}N_scope = 4 · N_reviewed = 4\nSkills: repo-review\n\n| # | Repo | File | Line | Fact |\n|---|---|---|---|---|\n${rows.join('\n')}\n${fence ? '```\n' : ''}\n### Criteria\n- holds\n`;
   fs.writeFileSync(path.join(runFolder, 'review-7-r1.md'), review(false));
   fs.writeFileSync(path.join(runFolder, 'review-7-r2.md'), review(true));
   const repo = `root=${dir}@${base}`;
   for (const file of ['review-7-r1.md', 'review-7-r2.md']) {
-    const r = run('inventory', runFolder, '7', '--repo', repo, '--file', file, '--sample', '3');
+    const r = run('inventory', runFolder, '7', '--repo', repo, '--file', file, '--sample', '4');
     assert.equal(r.code, 0, `${file}: ${JSON.stringify(r.out)}`);
-    assert.equal(r.out.checked.length, 3);
+    assert.equal(r.out.checked.length, 4);
   }
 });
 
