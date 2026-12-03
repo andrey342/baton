@@ -24,10 +24,11 @@ For each open run, and the last finished one, a few lines:
 - what waits for the person, in full, when `waiting` is set, and how to answer (reply in this chat, or the button offered);
 - the implementer session as a link, `[baton · <title>](#local_<id>)`, and whether it still exists (`mcp__ccd_session_mgmt__get_session`, when you have it): v1, `worker`; v2, the `session` of each part that has one, with the part's implementer model and effort;
 - `messagesSinceUser`, decisions so far (each part's `supervisorDecisions` and `rows`; a state of 0.3.0, its `decisions`), and the delivery (mode, pull request URL, worktree removed or kept) when done;
-- **the watchdog** (35), for each part `working` with a `session.id`: its `get_session` above. When it is not running, one more message of reads holds the test of "The watchdog" in `${CLAUDE_PLUGIN_ROOT}/skills/event/SKILL.md`, exactly as written there: the two `find`s on `result-<X>.md` (`-newermt "<lastSentAt>"` and `-newer "<runDir>/state.json"`) and a Read of the file when either prints it. What it says:
+- **the watchdog** (35), for each part `working` with a `session.id`: in the same message as its `get_session` above, Read `<workerRunDir>/result-<X>.md` (it may not exist) and its time, `find "<workerRunDir>" -maxdepth 1 -iname "result-<X>.md" -exec date -u -r {} +%Y-%m-%dT%H:%M:%SZ \;`. Then apply the test of "The watchdog" in `${CLAUDE_PLUGIN_ROOT}/skills/event/SKILL.md` exactly as written there, with "A result already handled" before it (the part's `resultAt`). What it says:
   - stopped by that test (with its rule that a `reviewing` result counts as no result after 60 idle minutes): «stopped without a result»;
-  - a result no event has handled yet: «a result not read yet: "sigue" reads it»;
-  - a result an earlier event handled: nothing about the session, since the part waits on the person or on this chat (what `waiting` says). A `state: needs_input` session is said as waiting for an approval in its own window, with its link.
+  - a **new** result: «a result not read yet: "sigue" reads it»;
+  - a result already handled: nothing about the session, since the part waits on the person or on this chat (what `waiting` says);
+  - a `state: needs_input` session: waiting for an approval in its own window, with its link.
 
 A report changes nothing: it sends no message, starts no session and delivers nothing. The one exception is a part stopped without a result, which gets what "The watchdog" in `${CLAUDE_PLUGIN_ROOT}/skills/event/SKILL.md` says (load it unless its text is already in this conversation): the first time, the one «continue» message, with `stalled` set; when the part already has `stalled` and is still stopped, no second message, but its escalation and buttons. That is the person's turn, so their word resets the counts first (STATE `update` with `person`). End with what the person can say next ("sigue" to pick it up, "para" to pause it, "stop" to end it).
 
