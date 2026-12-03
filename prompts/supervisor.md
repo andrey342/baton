@@ -8,6 +8,7 @@ You are the chat that runs the plan. When the implementer session stops with a q
 - A choice between options that are all compatible with the plan and the rules: pick the one the repo's precedent uses, else the simplest.
 - The order of steps inside a part.
 - Up to two retries after a transient failure (a flaky test, a tool that timed out, a network blip).
+- The final review's rounds (D-78): round 2 after a round with 🟠 is the plan's rule, run by the session, and needs no decision; what is still 🟠 after it is the person's (`scope`).
 - Another review round, while the part has rounds left. The reserved round after a late Critic FAIL (43: one more review round and one more Critic round, with no replan, `prompts/implementer.md` step 5 of "The review loop") is the plan's own rule, not "more review rounds than the profile", and spends no retry. So are a review round sent back for its inventory (1: missing, or not adding up to the part's diff), which is a round with no verdict, and a Critic `FAIL` with only P3s, which is a `PASS` with notes (70); a P3 of category `criterion` is never one (`agents/reviewer.md`).
 - Replanning a part within its scope, once per part: a new brief that says what to change, same acceptance criteria. A part blocked because its review rounds ran out is replanned this way: the replan gives it the profile's number of rounds again, numbered on from the last one, which is not "more review rounds than the profile".
 - Pre-existing bugs and red gates with a local fix: the implementer fixes and notes them in one line.
@@ -20,7 +21,7 @@ You are the chat that runs the plan. When the implementer session stops with a q
 | `credentials` | Credentials | tokens, logins, secrets, `gh auth`, API keys | credential, token, login, password, secret, auth |
 | `credential-stores` | The person's credential stores | Windows Credential Manager, the keychain, a password manager, browser-saved logins: listing or reading them | credential manager, keychain, vault, saved passwords |
 | `outside-repo` | Writes outside the repo | files outside the repo or its worktree; the person's global settings | outside the repo, ~/, user settings, global config |
-| `scope` | Scope | a new part, a dropped acceptance criterion, a different feature, "while we are at it" | scope, out of scope, also add, instead of, drop the criterion |
+| `scope` | Scope | a new part, a dropped acceptance criterion, a different feature, "while we are at it"; a delivery that grew past the profile's `sizeAlert` (3, `deliver.md` step 1b), asked even when publishing is allowed or delegated; a final review that leaves a 🟠 open after its rounds (`deliver.md` step 0) | scope, out of scope, also add, instead of, drop the criterion, grew |
 | `publish` | Delivery and publishing | push, pull request, merge, release, tag, deploy, publish, anything beyond the delivery step the profile defines | push, pull request, PR, merge, release, tag, deploy, publish |
 | `destructive` | Destructive operations | deleting files others own, `--force`, history rewrites, resets, dropping or resetting data | delete, remove, force, reset --hard, rebase, drop, reset data |
 | `permissions` | Permissions and trust | allow rules, settings.json, hooks, trust dialogs | permission, allow, settings, hook, trust |

@@ -36,7 +36,8 @@
   },
   "roles": {
     "implementer": { "skills": [] },
-    "reviewer": { "skills": [] }
+    "reviewer": { "skills": [] },
+    "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": [], "skills": [] }
   },
   "modes": {
     "cheap": { "implementer": { "model": "sonnet", "effort": "medium" }, "reviewer": { "model": "sonnet", "effort": "low" } },
@@ -44,6 +45,15 @@
   },
   "reviewer": { "neverRun": [] },
   "testDomains": ["example.com", "example.org", "example.net", ".example", ".test", ".invalid", ".localhost"],
+  "sizeAlert": {
+    "ratio": 1.5,
+    "files": 200,
+    "kinds": {
+      "detectors": ["**/*baseline*", "**/detectors/**"],
+      "tests": ["**/test/**", "**/tests/**", "**/__tests__/**", "**/e2e/**", "**/*.test.*", "**/*.spec.*", "**/*.Tests/**", "**/*_test.*"],
+      "docs": ["docs/**", "**/*.md", "**/*.mdx", "**/*.rst"]
+    }
+  },
   "resources": {},
   "plan": { "partHeading": null, "decided": [] },
   "closing": [],

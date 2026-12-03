@@ -10,7 +10,7 @@ Your role and the rules of every part are in `{{workerRunDir}}/implementer.md`: 
 {{repos}}
 - Run folder for your results and the reviews: `{{workerRunDir}}` (excluded from git).
 - The plan, as launched: `{{planCopy}}`.
-- baton's scripts (`<baton's scripts>` in `implementer.md`): `{{scripts}}`. `batches.mjs` checks a review's inventory and deals an audit into batches ("The review loop", steps 3 and 8).
+- baton's scripts (`<baton's scripts>` in `implementer.md`): `{{scripts}}`. `batches.mjs` checks a review's inventory and deals an audit into batches ("The review loop", steps 3 and 8, and "The final review").
 - Iteration {{iteration}} of this plan{{iterationNote}}.
 
 ## Before the first part
@@ -59,8 +59,16 @@ Save each answer verbatim as `{{workerRunDir}}/review-<part>-r<n>.md`: by copy o
 
 Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL with findings, all of them P3, is a PASS with notes (70): fix the notes and run one more review round, which checks them, without the Critic again. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{reviewRounds}} Critic rounds, and the review rounds it adds count toward the part's {{reviewRounds}}. A FAIL that comes after the part's last review round gets the reserved round (43): one more review round ("Round <n> of {{reviewRounds}}, the reserved one") and one more Critic round, with no replan, as step 5 of "The review loop" in `implementer.md` says. Review rounds and Critic rounds are counted apart.
 
+## For the final review
+
+{{finalReview}}
+
+Prompt for each auditor of the final review ("The final review" in `implementer.md`; fill the repo, its base, the round, the batch, the axes and that repo's skills):
+
+> You audit batch <k> of round <n> of the final review of the pull request of repo <repo> (`<path>`, from `<baseSha>` to `HEAD`), for the plan `{{planCopy}}`, before it is published. Your batch: the files of batch <k> in `{{workerRunDir}}/batches-final-<repo>-r<n>.json`. Axes to check: <the axes, or "none declared: the plan's goal">. Skills of this repo to load first: <that repo's skills, or "none">. Run folder: `{{workerRunDir}}`; settled answers: `{{workerRunDir}}/settled.md`; earlier rounds of the final review: <their files, or "none">. Test domains for the personal-data pass: {{testDomains}}. Follow "As the final review" in your instructions. Answer with the review text only, first line `Verdict: OK|NO`, second line `Model: <your model id>`.
+
 ## How you end
 
-Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says. A turn after the part's `done` (an `entrega`, a `close:` or an `after merge:` message) saves `result-<part>-deliver.md`, `result-<part>-close.md` or `result-<part>-after-merge.md` instead, and never overwrites `result-<part>.md`.
+Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says. A turn after the part's `done` (a `final review`, an `entrega`, a `close:` or an `after merge:` message) saves `result-<part>-final.md`, `result-<part>-deliver.md`, `result-<part>-close.md` or `result-<part>-after-merge.md` instead, and never overwrites `result-<part>.md`.
 
 {{extra}}

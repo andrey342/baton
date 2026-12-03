@@ -4,6 +4,7 @@
 - **Branch:** `<branch>` from `<base>` (<base sha>) · worktree `<path>` (removed | kept: <why>) | checkout (no worktree)
 - **Repos** (several only): `root` from `<base>` (<sha>) · `backend` from `<base>` (<sha>) · …
 - **Delivery:** <branch left as is | pull request <url> (created | updated) | merged locally into <base> | none>, per repo when there are several
+- **Merge** (only when a correction of the run removed an e-mail address that stays in the commits): with squash: `<sha>` added `<address>` in `<file>`, removed later; a merge that keeps the commits keeps it in `<base>`'s history
 - **Delivery order** (several repos only): backend → frontend → root, snapshot `<sha>` before root · partial at the pause before <part>: <repos>
 - **Back to the base** (checkout only, when the repos stay on the plan's branch, once you have merged): `git -C <path> switch <base>` in each repo
 - **Started / finished:** <date time> → <date time>
@@ -52,9 +53,36 @@ The rows themselves: [decisions.md](<runDir>/decisions.md)
 
 ## Notes
 
-<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed in a later review round of the part, with that round, or left open. "None." when there are none.>
+<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed in a later review round of the part, with that round, by the final review as its 🟡 (with its round), or left open. "None." when there are none.>
 
 - Part B · critic r1 · `src/api.ts:40` · <the note> · fixed in `<sha>`, checked in review r3
+
+## Final review
+
+<The final review of each repo's pull request before it was published (D-78), from `state.delivery.finalReview` and `result-<last part>-final.md`: per delivery and repo, its rounds with their batches, the 🟠 and 🟡 found and fixed (with the commits), the 🟡 left as notes, and any 🟠 published open with the person's answer. "None: <why>" when the delivery published nothing or the plan turned it off.>
+
+| Delivery | Repo | Round | Model | Batches | 🟠 | 🟡 | Open |
+|---|---|---|---|---|---|---|---|
+| final | backend | 1 | Fable high | 4 | 2 | 5 | 0 |
+| final | backend | 2 | Opus high | 1 | 0 | 0 | 0 |
+
+## Size
+
+<One table per delivery, from `state.delivery.size` (`node PLUGIN/scripts/delivery.mjs size`, never counted by hand): a row per repo with its files and lines, the same per kind, and the growth against the delivery before or the plan's `scope=`, with the alert and the person's answer when there was one. The kinds come from the profile's `sizeAlert.kinds`.>
+
+**Partial, <date> (pause before <part>)**
+
+| Repo | Files | +/− | Code | Tests | Detectors and baseline | Docs | Against |
+|---|---|---|---|---|---|---|---|
+| backend | 310 | +26 076 / −179 | 120 | 150 | 0 | 40 | — (first delivery) |
+
+**Final, <date>**
+
+| Repo | Files | +/− | Code | Tests | Detectors and baseline | Docs | Against |
+|---|---|---|---|---|---|---|---|
+| backend | 1 732 | +67 623 / −10 058 | 610 | 420 | 640 | 62 | ×5.6 the partial: alert, «Publish it» |
+
+E-mail addresses outside the test domains: <none | the hits that stopped a delivery and how they were settled | only in the history: merge with squash, above>.
 
 ## Repeated findings
 
