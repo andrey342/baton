@@ -2,7 +2,7 @@
 
 **Run a written plan part by part from one chat in the Claude desktop app. You approve a model for each part. Each part gets its own nested session, a fresh read-only reviewer checks it until OK, and the chat checks the work itself. It answers what the plan settles and asks you the rest, then delivers across one or several repos the way they ask.**
 
-baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, two small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state, and `scripts/findings.mjs`, that logs the reviews' findings. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
+baton is a Claude Code plugin: five skills, one agent, three prompts, some templates and, from 0.3.1, small Node scripts with no dependencies: `scripts/state.mjs`, that writes and checks the run's state, `scripts/findings.mjs`, that logs the reviews' findings, and, from 0.4, `scripts/batches.mjs`, that checks a review's inventory and deals an audit into batches that add up to the diff. It drives the app's own nested sessions, so there is no watcher, no background process and nothing to keep running.
 
 ```text
 you ──/baton:run docs/plans/x.md──▶ this chat (coordinator)
@@ -131,7 +131,8 @@ Every decision is a row in `decisions.md` with one sentence of reason, and one l
 |---|---|---|
 | `workspace` | `worktree` | `worktree`: the plan works in its own worktree (one repo). `checkout`: in the folder you use, needed with several repos; one open run per checkout. |
 | `sessions` | `per-part` | `per-plan` keeps 0.2's single session for the whole plan. |
-| `repos` | `root` at `.` | `name`, `path`, `base`, `rules` and `reviewSkills` per repo. |
+| `repos` | `root` at `.` | `name`, `path`, `base`, `rules` and `reviewSkills` per repo. A repo's `reviewSkills` are in the reviewer and Critic rows of every part that touches it, shown in the table, and loaded in every round. |
+| `testDomains` | `example.com`, `example.org`, `example.net`, `.example`, `.test`, `.invalid`, `.localhost` | The e-mail domains the reviewer's personal-data pass takes as test data; a leading `.` covers every name under it. |
 | `base`, `branchPrefix`, `branch` | the checkout's branch, `baton/` | The plan's branch (the same name in every repo); `branch.createdBy`: `baton`, `hook`, `part:<id>` or `part:first` (each plan's first part). A plan's `baton: branchCreatedBy=…` overrides it for that plan. |
 | `delivery`, `deliveryOrder`, `merge` | `branch`, the repos' order, `never` | `branch`, `pr`, `merge` or `none`, repo by repo in that order. |
 | `humanBeforePublish` | `false` | `true` asks before each publication, `"ask-once"` once for the run. |
@@ -225,7 +226,8 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 - **In your checkout,** `.baton/runs/<run>/` (the profile's `runsDir`; a session that the app starts may not write under `.claude/`, so runs left `.claude/runs/` in 0.3.1, where earlier runs stay and are still read): `state.json`, `decisions.md`, `report.md`, and at the end a copy of the sessions' files.
   - `.baton/runs/findings.jsonl` collects review and Critic findings across plans, one line each with its round's time, written by `node scripts/findings.mjs log`; `findings.mjs repeated` finds the categories in two or more plans, and each becomes a proposed rule in the report.
   - `.baton/runs/_maps/` holds `--adapt`'s maps.
-- **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md` (the part's `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (later turns of that session, each in its own file), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and `pause-<part>.md`.
+- **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md` (the part's `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (later turns of that session, each in its own file), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md`, `pause-<part>.md` and, for a part that audits by batches, `batches-<part>.json` (written by `node scripts/batches.mjs split`).
+- **Every review opens with an inventory** (from 0.4, D-77): one row per file of the part's diff, with a fact quoted from that file at HEAD. The chat runs `node scripts/batches.mjs inventory` on the last round before it takes a part as done: it counts the rows itself, looks for the reviewer row's skills, and reads two rows at random.
 - `/.claude/worktrees/` and `/.baton/runs/` (the `runsDir`) are added to `.git/info/exclude`. The profile is the repo's to commit or not.
 - **`state.json`** is written only by `node scripts/state.mjs apply <state.json> <event>`: the chat says what happened (a part done, a session started, a word of yours) and the script writes it, with the time from the clock and a check of the whole state before each write (D-73). `node scripts/state.mjs validate <state.json>` checks a state by hand.
 - **Windows:** the script reads the event and writes the state as UTF-8. The chat passes the event through a Bash heredoc, PowerShell 7's pipe (UTF-8) or a file written with Write; Windows PowerShell 5.1's pipe is not UTF-8. baton's other files are written with Write and Edit only, which keep them UTF-8: a shell redirection can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.

@@ -50,6 +50,12 @@ The rows themselves: [decisions.md](<runDir>/decisions.md)
 | A | 1 | NO | 2 | `.baton/runs/<run>/review-A-r1.md` |
 | A | 2 | OK | 0 | `.baton/runs/<run>/review-A-r2.md` |
 
+## Notes
+
+<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed after the part's last round, with the commit, or left open. "None." when there are none.>
+
+- Part B · critic r1 · `src/api.ts:40` · <the note> · fixed in `<sha>`, checked in review r3
+
 ## Repeated findings
 
 <Computed, never counted by hand: `node PLUGIN/scripts/findings.mjs repeated <runsDir>/findings.jsonl .claude/runs/findings.jsonl` (the second for runs of 0.3.0 and before) lists each finding category found in two or more plans of this repo, review and Critic findings alike. For each, propose here one rule for CLAUDE.md, in the repo's language, so the implementer stops failing on it. An empty list: "None yet.">

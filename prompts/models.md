@@ -20,7 +20,8 @@ For each axis, find the evidence in the plan itself and cite the section (`§3`,
 - Mechanical or documentation work: implementer Sonnet medium.
 - Haiku only for parts that are pure copying or formatting with a gate that proves them.
 - The reviewer one step above the implementer on risky parts (Sonnet → Opus, or the same model with more effort); on the rest, Sonnet medium.
-- A Critic (Opus high) only where the part has a contract or an acceptance that must be judged apart from the implementer's own review; else `—`.
+- **A Critic (Opus high) by default on a backend part with a public contract** (29): a part that changes an API, a schema, a migration, or an event or file format that another repo, a client or another team reads. Its reason cites the plan section that shows the contract, and the person can take it out when they approve ("sin Critic en B"). In MSG's `fase4a-fix`, the Critic of F4 and F5 found findings after two `OK` reviews, one of them P2 (`docs/analysis/fase4a.es.md`, proposal 29). Elsewhere, a Critic only where the part has a contract or an acceptance that must be judged apart from the implementer's own review; else `—`.
+- The reviewer's skills: always the `reviewSkills` of each repo of the part, as "The reviewer's skills" in `/baton:run` says; the Critic's too.
 - Effort: `medium` by default; `high` when the part is long or its acceptance is subtle; `low` only for the trivial; `xhigh` and `max` only when the plan asks for them.
 
 Models: Opus 5.5 (`opus`), Sonnet 5.5 (`sonnet`), Haiku 5.5 (`haiku`). Efforts: `low`, `medium`, `high`, `xhigh`, `max`. A role's skills are the profile's `roles.<role>.skills`, plus a repo skill the part's text names.

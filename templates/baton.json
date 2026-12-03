@@ -43,6 +43,7 @@
     "thorough": { "implementer": { "model": "opus", "effort": "high" }, "reviewer": { "model": "opus", "effort": "high" } }
   },
   "reviewer": { "neverRun": [] },
+  "testDomains": ["example.com", "example.org", "example.net", ".example", ".test", ".invalid", ".localhost"],
   "resources": {},
   "plan": { "partHeading": null, "decided": [] },
   "closing": [],
