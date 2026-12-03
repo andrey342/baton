@@ -17,7 +17,10 @@ import { fileURLToPath } from 'node:url';
 // FIX-<n> parts for what the person saw in a pull request, or an addendum's parts.
 export const RUN_STATUSES = ['proposed', 'running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered', 'stopped', 'dry-run'];
 export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
-export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource'];
+// `machine`: a part held before its start because the machine check is below the person's threshold (52, 59, D-82).
+export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource', 'machine'];
+// Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
+export const PAUSE_REASONS = ['person', 'usage-limit'];
 export const CLOSING_PHASES = ['review', 'deliver', 'close'];
 export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
 export const REOPEN_KINDS = ['fix', 'addendum'];
@@ -329,10 +332,21 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   checkReopens(state, ids, errors);
   if (state.status === 'waiting') {
     if (!isObj(state.waiting) || !WAITING_KINDS.includes(state.waiting.kind)) errors.push(`waiting.kind: a run "waiting" needs one of ${WAITING_KINDS.join(', ')}`);
+    else if (state.waiting.kind === 'machine' && !ids.has(state.waiting.part)) errors.push('waiting.part: a run waiting on the machine check names the part it holds');
+  }
+  // The parts the profile's machine check runs before, as the proposal read them against the plan (D-82).
+  if (state.machineParts !== undefined && state.machineParts !== null) {
+    if (!Array.isArray(state.machineParts)) errors.push('machineParts: a list of part ids, or null without a machine check');
+    else for (const id of state.machineParts) if (!ids.has(id)) errors.push(`machineParts: "${id}" is not a part`);
   }
   if (state.status === 'paused') {
     const p = state.paused;
     if (!isObj(p) || typeof p.at !== 'string' || typeof p.from !== 'string' || !Array.isArray(p.parts)) errors.push('paused: a run "paused" needs { at, from, parts }');
+    else if (p.reason !== undefined && p.reason !== null) {
+      if (!PAUSE_REASONS.includes(p.reason)) errors.push(`paused.reason: "${p.reason}" is not one of ${PAUSE_REASONS.join(', ')}`);
+      // The usage limit's reset, when the app said it; null when it did not.
+      else if (p.reason === 'usage-limit' && p.resumeAt !== null && (typeof p.resumeAt !== 'string' || !TIME_RE.test(p.resumeAt))) errors.push('paused.resumeAt: a pause for the usage limit holds the reset\'s time, or null when the app gave none');
+    }
   }
   if (state.status === 'closing') {
     // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).

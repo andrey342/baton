@@ -165,6 +165,46 @@ test('validate asks each status for its fields', () => {
   assert.ok(errors.some((e) => e.startsWith('parts.P1.doneAt')));
 });
 
+test('a part held by the machine check, and a run paused for the usage limit with its reset (D-82)', () => {
+  const m = readTemplate();
+  m.status = 'waiting';
+  m.waiting = { kind: 'machine', part: 'P2', file: 'machine-P2.md' };
+  assert.deepEqual(validateState(m), []);
+  m.waiting.part = 'P9';
+  assert.ok(validateState(m).some((e) => e.startsWith('waiting.part')));
+  // The parts it runs before are the run's own ids.
+  const k = readTemplate();
+  k.machineParts = ['P2', 'P3'];
+  assert.deepEqual(validateState(k), []);
+  k.machineParts = ['P2', 'docker'];
+  assert.ok(validateState(k).some((e) => e === 'machineParts: "docker" is not a part'));
+  k.machineParts = 'P2';
+  assert.ok(validateState(k).some((e) => e.startsWith('machineParts:')));
+  const base = () => {
+    const t = readTemplate();
+    t.status = 'paused';
+    t.parts[0].status = 'paused';
+    t.paused = { at: '2026-12-03T11:00:00Z', from: 'running', parts: ['P1'], next: null, held: [], waiting: null };
+    return t;
+  };
+  // A pause of the person's, as before, with or without its reason.
+  assert.deepEqual(validateState(base()), []);
+  const u = base();
+  u.paused.reason = 'usage-limit';
+  u.paused.resumeAt = '2999-01-01T03:00:00Z';
+  assert.deepEqual(validateState(u), []);
+  // The app may give no reset time: null, said, never left out.
+  u.paused.resumeAt = null;
+  assert.deepEqual(validateState(u), []);
+  delete u.paused.resumeAt;
+  assert.ok(validateState(u).some((e) => e.startsWith('paused.resumeAt')));
+  u.paused.resumeAt = 'at 3am';
+  assert.ok(validateState(u).some((e) => e.startsWith('paused.resumeAt')));
+  const o = base();
+  o.paused.reason = 'tired';
+  assert.ok(validateState(o).some((e) => e.startsWith('paused.reason')));
+});
+
 test('the final review is a closing phase, and the delivery keeps one size entry per delivery (D-78)', () => {
   const c = readTemplate();
   c.status = 'closing';
