@@ -673,3 +673,105 @@ The person decided to let baton carry code («Sí, las cinco», 2026-12-03), wit
   - The cost script's two runs, before and after, both exit 0.
   - A test of `events.jsonl` (the apply test also finds the file next to the state, and no line for a refused event), and four of `usage.mjs` (72 in all).
 - **Not seen live.** No coordinator has run these skills: this plan is run by baton 0.3.0. Not seen: an event's `trace` written by a coordinator, a report's cost table, the explorer called by an implementer of a real run (P14-1 asked for it outright), a Fable Critic r1 chosen in a table, and a closing part split in two.
+
+**D-85 · The 0.4 round, two faults it found, `deliver.md`'s long lines, the documentation and the release (part 15).**
+
+**Where the round ran.** In the multi-repo lab under the run folder (`probes/round15`), never in `C:\MSG`. The person delegated the pause before part 15 («y la ronda en vivo de la 15 va al laboratorio», `settled.md`). This session may not start sessions, so the app was replaced as in D-70 (`probes-15.md` in the run folder has every turn):
+- **The coordinator** was one `claude -p` conversation, Sonnet 5.5 high, resumed for every turn.
+- **The app's session tools** were a stub. It is part 11's, which now keeps each session running or idle as the harness sets it, refuses one start on demand with the app's words for an automated turn, holds cards until the harness «clicks» one, and answers `get_usage` with plan limits only.
+- **GitHub** was a stand-in `gh`.
+- **Each part's session** was a real `claude -p` session, started with the model, effort and prompt of the stub's start or card, and resumed with each message the coordinator wrote. Its reviewers and Critics were `baton:reviewer` subagents.
+- **The wakes** were each session's final message, cut to 400 characters and brought as `/baton:event`.
+
+**The plan.** Four parts in three repos (root, backend, frontend, each with a local bare remote), `delivery: pr` and `scope=backend:1,frontend:2,root:1`:
+- A, `count()`, on Haiku;
+- B, `remove(id)`, on Sonnet;
+- C, the total line, on Haiku with a Sonnet high Critic, after the person lowered A and C and added the Critic;
+- D, the root README, on Sonnet.
+
+Reviewers were Sonnet medium, and the final review Sonnet high, set by the lab's profile to keep it cheap. The profile has no `archiveVerifiedSessions` key, so the default ran.
+
+**Results:**
+- **Presses:** 7 that a run in the app would need. They were the command, the change, the yes, «¿cómo va?», «Publish it», «He visto esto en la PR…» and the README answer. The person typed 10: `/baton:run` three more times (c04 to c06), while the lab refused the coordinator's writes (below). The trace's `presses` counts 8, the relaunch that worked among them.
+- **Wakes per part,** from `events.jsonl`: A 1, B 2, C 2, D 2, FIX-1 3.
+- **Starts:** 4 by `start_session` (A and FIX-1 in the person's turns, B and D in event turns), 1 refused (C), and 1 card proposed and clicked. `dismiss_task` was not needed.
+- **Messages to sessions:** 6.
+- **Archived:** A, B, C and D, each once the next part's session was at work.
+- **The trace:** `events.jsonl` has 38 lines, and the final `state.json` validates.
+- **Cost by role,** from `scripts/usage.mjs` over the round's transcripts, at the official prices. The total is 9.78 USD:
+  - **Coordinator:** 7.62 USD over 20 turns, 78 %;
+  - **Implementers:** 1.29 USD, 13 %;
+  - **Reviewers and the final review's auditors:** 0.78 USD, 8 %;
+  - **Critics:** 0.10 USD, 1 %.
+
+  By part: A 0.09, B 0.55, C 0.15, D 0.98 (its final review across three repos), FIX-1 0.29.
+
+  The coordinator's turn cost 0.13 for a status question, 0.31 to 0.49 for most events, 0.69 for the refused start and its card, 0.97 for the first delivery and 0.80 for the redelivery. The three launches the lab refused cost 0.57.
+
+  `get_usage` gave only the plan's limits, as the app's tool does, and the report quotes them. The report's own cost table said «not measured»: CLI sessions have no title, so `usage.mjs`'s search by title found nothing, as its rule says when it cannot find a transcript. The figures above come from the same script with each transcript named by `--transcript`.
+
+**The eight items of the plan:**
+- **Sessions opened ahead, or the fallback chain:** the chain, since proposal 40 is in 0.5 (D-81). C's `start_session` was refused in B's event turn. The card «Card for part C, approved to run on claude-haiku-5-5 at effort medium…», with its `.write-check` step, left the run `waiting`. Once clicked, the card's session was adopted at its first event. Not reached: the step to a live session and the person's question.
+- **A review with its inventory, and one rejected without it:** seen.
+  - Every part's last round passed `batches.mjs inventory`.
+  - B's `done` came back with «`review-B-r1.md` has no inventory baton can take: no `### Inventory` section». That one was injected: the harness took the section out of a review that had it, the original kept in the log.
+  - Two rejections were real: C r1 cited `test/page.test.js:21` in a 13-line file, and C r1 and FIX-1 r2 quoted a line with backticks of its own, cut at the first one.
+  - D's and B's sessions caught their own failing inventories (r1 and r2) before handing back.
+- **A Critic with only a P3:** seen. C's Critic r1 was PASS with one P3, and FIX-1's PASS with two, each a note and no Critic round more. The final review took the open one as its 🟡 and refuted it.
+- **The final review of the pull request:** seen.
+  - At D's `done`: «baton · final review: backend 5482587… · frontend cd6d177… · root 1a658de…». D's session ran one batch and one auditor per repo, with the CI gate at HEAD, and found 0 🟠 and 0 🟡. The coordinator checked it and went on to step 1.
+  - At FIX-1's `done`, the redelivery's final review ran «frontend from e64be80…», only what the reopening changed.
+- **The size alert:** seen. backend delivered 2 files against `scope=backend:1`. The coordinator asked «Publish it» / «Leave the branch» although the profile publishes without asking, as the `scope` row says. No e-mail hits.
+- **`FIX-1` after «he visto esto en la PR»:** seen.
+  - «He visto esto en la PR del frontend: con una sola nota la página dice "Hay 1 notas"…» reopened the run, with C's approved rows and the same branch and pull request.
+  - FIX-1's review r1 was NO, with a P2 (an old test read `backend/data.json`). The fix came, then r2 OK: a NO fixed inside the part, with real sessions. `docs/DESIGN.es.md` still listed it as probed only without them.
+  - Its question about the root README was escalated as `scope`. The answer was forwarded, then came the redelivery: a push to pull request #2 with the new report as a comment, and `delivered` with the reopening's `deliveredAt`.
+- **The watchdog with a session stopped by hand:** seen. D's process was killed mid-turn, after its commit and review r1 and before its result. At the person's next word, «¿cómo va?», the coordinator found D `working` with its session idle and no result after the last send, and sent «continue part D from your brief…» once. Not reached: the second stop that escalates.
+- **Archiving by default:** seen. A, B, C and D were archived as they became due, from the profile's default, and never the session at work.
+
+**Two faults, fixed here:**
+- **A reopening's final review wrote over the first one's files.** Both were round 1 of `frontend`, so `batches-final-frontend-r1.json` and `final-frontend-r1-b1.md` were written again, 14 minutes after the first. The coordinator saw it and said so. The report keeps the first round's verdict only through `result-D-final.md`.
+  - Now `prompts/implementer.md` ("The final review") and `deliver.md` (the redelivery's step 0) say: when the session's part was added after the delivery, its final review's files carry the part after the repo (`batches-final-<repo>-<part>-r<n>.json`, `final-<repo>-<part>-r<n>-b<k>.md`, `final-only-<repo>-<part>-r<n>.txt`).
+  - The coordinator's glob `final-*-r*-b*.md` matches both kinds, and `batches.mjs check` runs on the files the result names.
+- **A fact on a line that holds backticks.** A reviewer quoted it between single backticks, which close at the line's own, so the row could not hold (C r1, FIX-1 r2). `batches.mjs` already reads a span opened by a longer run of backticks (``` `` x `y` `` ```, tested in `firstCodeSpan`). `agents/reviewer.md` now says to quote such a line that way, or by a fragment with no backtick.
+
+**Seen, and left as they are:**
+- **An implementer's prose before its block** (C's second turn). The rules already forbid it. The 400 characters then held no block, and the coordinator read `result-C.md`.
+- **A Critic P3 left open under a PASS.** No review round followed, as D-77 allows, and the final review refuted it.
+
+**Lab only, not baton:**
+- **The plugin's own folder.** With `--plugin-dir` on the worktree, which holds the lab, the CLI refused every Write into the lab, even with an allow rule. In `dontAsk` mode, `Edit(./**)` passed without the flag and failed with it. The coordinator held the launch three times, half-made nothing, and never wrote through the shell. The round then loaded an export of the same commit.
+- **The stand-in `gh`.** Called with `-R`, it answered the root's head for every pull request. The coordinator caught it with `git ls-remote` and logged an `obs` row.
+
+**`deliver.md`'s long lines** (`settled.md`, part 10's follow-up). Its lines of up to 1,984 characters are split at sentence ends into lines under 700, with the list items' indent. The word diff of that commit is the line breaks and the one sentence of the fix above.
+
+**The documentation:**
+- **README:**
+  - a section «What 0.4 adds», with the round's results;
+  - the «Not seen live» list, now on what the lab showed and what only the app can;
+  - the 0.4 cost line;
+  - the final review's file names after a reopening.
+- **`docs/DESIGN.es.md`:**
+  - a section «La 0.3.1» with the state written by the script (D-73) and the results and findings (D-74), D-75 and D-76 under it;
+  - a section «La 0.4» that ties its changes to the script and the trace, with D-77 to D-84 under it;
+  - the round, and the limitations brought up to date: the NO path is now seen, and what the app still has to show.
+
+**The release.** `version` is `0.4.0` in `.claude-plugin/plugin.json` and `marketplace.json`, with no tag, as before. The coordinator merges into `main` and pushes; this session does not.
+
+**Not seen live, in the app** (the round's app was a stub):
+- the app's own refusal texts, and a card's `model` and `effort` kept (D-60);
+- a card's session waking the chat by itself (the harness brought that event);
+- the 8 and 9 limits;
+- `stop_session` on a running turn: the watchdog's case was a killed process;
+- a real `gh` and `bind_pr`;
+- what archiving frees.
+
+Not in this round's plan:
+- Remote Control and `create_session`;
+- the live-session step of the chain, and the subagent's yes;
+- the machine check, and the usage-limit pause;
+- a `(prep)` pause, open questions answered with the yes, and `--addendum`;
+- a `ci` gate object and its conditional tests;
+- the explorer: no part looked anything up.
+
+D-59, D-60 and D-62 stay open.

@@ -25,7 +25,7 @@ you ──«Sí, lanza cada parte…»───────▶ │ 2. launch: br
 - **Node 18 or later** on the `PATH`: the chat writes the run's state through `scripts/state.mjs` (D-73). Without it, `/baton:run` shows its proposal but does not launch.
 - For pull requests: an `origin` remote and `gh` signed in, in each repo.
 
-Tested on Windows 10, in the Claude desktop app for 0.2 and with the Claude Code CLI 2.1.296 for 0.3 (see "Results of the 0.3 round").
+Tested on Windows 10: in the Claude desktop app for 0.2, and with the Claude Code CLI for 0.3 (2.1.296) and 0.4 (2.1.334). See "Results of the 0.4 round" and "Results of the 0.3 round".
 
 ## Install
 
@@ -163,6 +163,7 @@ How to choose:
 - **Run the chat you launch from in Sonnet** unless a part needs an Opus implementer: the app never starts a session on a model above the chat's, and the proposal marks such rows.
 - **Cheap parts on Haiku.** The proposal puts each part where its risk is, and you can lower a row ("C en Haiku") without weakening its reviewer. Above 100K tokens of prompt Haiku 5.5 costs five times more, so its weight counts it at 0.25 in parts sized M or L.
 - **From 0.4** (D-84): implementers start at `medium` effort; a closing part that fixes code goes on Opus, or is split into «evidence» and «fixes»; Critics and audits start on Opus high, with Fable 5.2 (`fable`, 8/40 USD per million tokens) only as an option for round 1 of the Critic of the most concurrent part; and a raise goes in order: a check that proves the failing criterion, one level more of effort, then the next model with less effort. Implementers look things up with `baton:explorer` on Haiku, never `Explore` on their own model.
+- **0.4 round** (four parts and a `FIX-1`, CLI, Sonnet coordinator): 9.78 USD, from `scripts/usage.mjs`. Coordinator 7.62 USD (78 %), implementers 1.29 (13 %), reviewers and the final review's auditors 0.78 (8 %), Critics 0.10 (1 %). The coordinator's turn cost 0.31 to 0.49 USD for most events, 0.97 for the first delivery of three pull requests and 0.80 for the redelivery.
 - **What a run cost** (from 0.4, D-84): the report gives the cost per role (coordinator, implementers, their work subagents and the explorer apart, reviewers, Critics), from `node scripts/usage.mjs` over the sessions' transcripts, and the run's trace, `events.jsonl`, has one line per event (what opened it, the part, the decision, the counters, the start or card). The app's `get_usage` gives only the account's plan limits, which the report adds.
 
 ## 0.3.1
@@ -182,16 +183,76 @@ A release of fixes for what broke in real use of 0.3 (the MSG runs analysed in `
   - the shell rule forbids writing files through the shell and lets reads be chained;
   - each hook says the shell it runs from (`shell`: `pwsh` or `bash`).
 
-**Not yet seen live.** 0.3.1 was built by a plan that baton 0.3.0 ran, so no coordinator has run 0.3.1's skills in the app yet. Its scripts are covered by `node --test scripts/`, and the rest only by reading. Not yet seen:
+**Not yet seen live.** 0.3.1 was built by a plan that baton 0.3.0 ran, so no coordinator ran 0.3.1's skills until the 0.4 round, from the CLI with the app's tools stubbed (below). That round saw:
+- starts in event turns with `cwd` left out;
+- the reconciling with `list_sessions` at every event;
+- the watchdog's single «continue».
+
+Still not seen:
 - the write check refused, and a file taken from the app's notes folder;
-- a start with `cwd` left out in an automatic turn;
-- a quiet wake, the reconciling with `list_sessions`, and the watchdog's «continue»;
+- a quiet wake;
 - a late Critic FAIL under the new rule;
 - `bind_pr` refused with the delivery going on, and `archive_session` retried;
 - the close's pull and gitlink check;
 - a hook run from `pwsh`.
 
 The app probes S3 to S6 were not run (D-71), so the effort warning stays and no backup wake is scheduled.
+
+## What 0.4 adds
+
+Quality of what is delivered, and the app's limits seen in real use (`docs/analysis/fase4a.es.md`, 75 proposals). Each change has its entry in [`docs/DECISIONS.md`](docs/DECISIONS.md), D-77 to D-85.
+
+- **Reviews that apply the repo's rules and show it** (D-77):
+  - every review and Critic round opens with an inventory, one row per file of the part's diff with a fact quoted at HEAD, which the chat counts with `scripts/batches.mjs` before it takes a part as done;
+  - the reviewer loads the repos' review skills, checks a rule over its whole glob, makes a personal-data pass and declares its commands;
+  - a Critic FAIL needs a P1 or P2, and with P3s alone it is a PASS with notes.
+- **The final review of each pull request, and the delivery's size** (D-78):
+  - before anything is published, the last part's session reviews each repo's whole pull request in batches, and a 🟠 blocks;
+  - `scripts/delivery.mjs` asks you when the delivery grew past `sizeAlert` or the plan's `scope=`, and stops on an e-mail address outside `testDomains`.
+- **Honest gates** (D-79): tests skipped on a variable or a category count as not run, never green; a gate may say what it needs (`requiresEnv`) and which one is your CI (`ci`), which runs before every delivery that publishes; a red the run caused is never a deviation.
+- **Corrections after the delivery** (D-80): «he visto esto en la PR: …» reopens the run as a `FIX-<n>` part, and `/baton:run --addendum` adds a sheet's parts, both on the same branch and pull requests.
+- **Starts** (D-81): when the app will not start a session, a card, then a live session of the run, then you. Sessions opened ahead wait for 0.5.
+- **The machine and the usage limit** (D-82): a machine check before Docker and E2E parts, the usage limit as a pause with its reset time, and sessions archived by default.
+- **The sheet before the launch** (D-83): what you must have, what you will do, assumptions with their evidence and open questions answered with the yes, before you approve; `(prep)` pauses that ask one step at a time.
+- **Models, the explorer and the trace** (D-84): Fable and Haiku's tier in the weights, closing parts and Critics on Opus, implementers at `medium` with `baton:explorer` on Haiku for lookups, `events.jsonl` with a line per event, and the cost per role in the report.
+
+### Results of the 0.4 round
+
+The round used the same lab as 0.3: three repos with local bare remotes, a stand-in `gh`, a `claude -p` coordinator with the app's session tools stubbed, and real `claude -p` sessions for the parts (D-85, `probes-15.md` in the plan's run folder). The plan had four parts and delivered by `pr` with `scope=backend:1,frontend:2,root:1`.
+
+| Part | Model | What it exercised |
+|---|---|---|
+| A · `count()` | Haiku medium | an inventory that held; its session archived once B's started |
+| B · `remove(id)` | Sonnet medium | a review without its inventory (taken out by the lab) sent back, then a round that held |
+| C · the total line | Haiku medium, Critic Sonnet high | the start refused in an event turn, its card clicked; an inventory with wrong lines sent back; a Critic PASS with one P3 |
+| D · the README | Sonnet medium | killed mid-turn, then «continue» once at your next word; the final review of three pull requests; the size alert |
+| FIX-1 · «Hay 1 nota» | Haiku medium, Critic Sonnet high | «he visto esto en la PR…»: a review NO, its fix and an OK; a question escalated; the redelivery to the same pull request |
+
+- **Your presses:** 7 a run in the app needs: the command, the change, the yes, «¿cómo va?», «Publish it», the PR remark and one answer. The lab's own write refusal cost three more relaunches.
+- **Wakes per part:** A 1, B 2, C 2, D 2, FIX-1 3.
+- **Starts:** 4 started, 1 refused, 1 card clicked. Messages to sessions: 6.
+- **Cost:** 9.78 USD (see "Cost, and which model where").
+- **Two faults found and fixed** (D-85):
+  - a redelivery's final review wrote over the first one's files;
+  - a reviewer quoted a line with backticks of its own in a way the check could not read.
+
+**Not seen live.** The app was a stub, so none of this has been seen in the app:
+- its refusal texts, and a card keeping its model and effort;
+- a card's session waking the chat by itself;
+- the 8 and 9 limits;
+- `stop_session` on a running turn;
+- a real `gh` and `bind_pr`;
+- what archiving frees.
+
+The round's plan did not reach these:
+- the chain past the card (a live session, your question, the subagent's yes) and Remote Control's `create_session`;
+- the watchdog's escalation after a second stop;
+- the machine check and the usage-limit pause;
+- a `(prep)` pause, open questions, `--addendum`;
+- a `ci` gate with conditional tests;
+- the explorer.
+
+The CLI probes of each part (D-77 to D-84) cover most of them with stubs.
 
 ## Results of the 0.3 round
 
@@ -214,7 +275,7 @@ One plan of four parts in a three-repo lab (root, backend and frontend as repos 
 - whether a card keeps the model and effort it was proposed with (baton checks them at its first event);
 - whether a compaction or the tenth wake-up breaks the chain of automated turns.
 
-**Not seen live** (in the app):
+**Not seen live** (in the app), as of 0.3; the current list is the 0.4 round's, above:
 - a start inside a chain of events, a refused start and its card clicked, and an effort raised by an event;
 - the message and wake limits reached;
 - a session stopped mid-turn with `stop_session`, a session gone at «continúa», and a session archived;
@@ -239,7 +300,7 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
   - `.baton/runs/_maps/` holds `--adapt`'s maps.
 - **The sessions' folder** is the plan's worktree with `workspace: worktree`, and the run folder itself with `checkout`. It holds `brief.md` (one for the whole plan), `settled.md`, `result-<part>.md` (the part's `done`), `result-<part>-deliver.md`, `-close.md` and `-after-merge.md` (later turns of that session, each in its own file), `review-<part>-r<n>.md`, `critic-<part>-r<n>.md`, `pause-<part>.md` and, for a part that audits by batches, `batches-<part>.json` (written by `node scripts/batches.mjs split`). A reopened run (0.4, D-80) appends its `FIX-<n>` and addendum parts to `brief.md`, under "Parts added after the delivery", and keeps each addendum's sheet as `addendum-<k>.md`; their files carry their ids (`result-FIX-1.md`).
 - **Every review opens with an inventory** (from 0.4, D-77): one row per file of the part's diff, with a fact quoted from that file at HEAD. The chat runs `node scripts/batches.mjs inventory` on the last round before it takes a part as done: it counts the rows itself, looks for the reviewer row's skills, and reads two rows at random.
-- **The final review of the pull request** (from 0.4, D-78): before a delivery that publishes (`pr`, `merge` or a `deliver` hook), the last part's session reviews each repo's whole pull request in batches, one fresh auditor per batch with the repo's review skills, and fixes what they find: a P1 or P2 (🟠) blocks and opens a second round on those files alone; a P3 (🟡) is fixed once and opens nothing; 🟠 still open after two rounds come to you. Its files are `batches-final-<repo>-r<n>.json`, `final-<repo>-r<n>-b<k>.md` and `result-<part>-final.md`.
+- **The final review of the pull request** (from 0.4, D-78): before a delivery that publishes (`pr`, `merge` or a `deliver` hook), the last part's session reviews each repo's whole pull request in batches, one fresh auditor per batch with the repo's review skills, and fixes what they find: a P1 or P2 (🟠) blocks and opens a second round on those files alone; a P3 (🟡) is fixed once and opens nothing; 🟠 still open after two rounds come to you. Its files are `batches-final-<repo>-r<n>.json`, `final-<repo>-r<n>-b<k>.md` and `result-<part>-final.md`; the final review of a redelivery, run by a part added after the delivery, puts that part after the repo (`final-<repo>-FIX-1-r1-b1.md`), so the first one's files stay (D-85).
 - **Before publishing** (from 0.4, D-78), `node scripts/delivery.mjs` measures each repo's delivery (files and lines, split into code, tests, detectors and baseline, docs) and asks you, with a push, when it grew past `sizeAlert`; and it stops the delivery on an e-mail address outside `testDomains` in what the delivery adds. An address that a later commit removed stays in the history: the report then recommends a squash merge, and baton does not merge those commits itself.
 - `/.claude/worktrees/` and `/.baton/runs/` (the `runsDir`) are added to `.git/info/exclude`. The profile is the repo's to commit or not.
 - **`state.json`** is written only by `node scripts/state.mjs apply <state.json> <event>`: the chat says what happened (a part done, a session started, a word of yours) and the script writes it, with the time from the clock and a check of the whole state before each write (D-73). `node scripts/state.mjs validate <state.json>` checks a state by hand.
