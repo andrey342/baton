@@ -20,6 +20,19 @@
 ### Part B — <title>
 …
 
+### Part FIX-1 — <title> (seen in the pull request, <date>)
+- **Result:** done · review r1 OK
+- **Commits:** `<sha>` <subject>
+- **Gates:** `npm test` → 0 (ran 48 · skipped 0 · conditional 0)
+- **Summary:** <the implementer's one or two lines>
+
+## Added after the delivery
+
+<One entry per reopening of the delivered run (`state.reopens`, D-80), in order: a FIX for what you saw in the pull request, with your words verbatim, or an addendum with its sheet and your yes; its parts, their review rounds and findings, and when and how it was delivered again. "None." when the run was never reopened.>
+
+- **<date>, a fix:** «He visto esto en la PR: <your words>» → FIX-1 (review r1 OK, 0 findings), delivered again <date> to the same pull request (comment `<url>`)
+- **<date>, addendum 1** (`<sheet>`, «<your yes>»): parts D, E → delivered again <date>
+
 ## Settled while the plan ran
 
 <The lines of `settled.md`: each answer, its part, and whether it came from the plan or from you. "None." when empty.>
