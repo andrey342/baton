@@ -76,7 +76,7 @@ The rows themselves: [decisions.md](<runDir>/decisions.md)
 
 | Delivery | Repo | Round | Model | Batches | 🟠 | 🟡 | Open |
 |---|---|---|---|---|---|---|---|
-| final | backend | 1 | Fable high | 4 | 2 | 5 | 0 |
+| final | backend | 1 | Opus high | 4 | 2 | 5 | 0 |
 | final | backend | 2 | Opus high | 1 | 0 | 0 | 0 |
 
 ## Size

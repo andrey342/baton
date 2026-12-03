@@ -15,7 +15,7 @@ Options on the `baton:` line, all optional, space-separated `key=value`:
   partHeading=<regex>   headings that are parts, with a named group id, for a plan numbered its own way (e.g. ^(?:\d+(?:\.\d+)*\s+)?(?<id>P\d+|CA)\b)
   decided=§5,§13   numbered sections that count as "Already decided"
   finalReview=opus/high|off   the final review of the pull request before it is published (the profile's roles.finalReview otherwise)
-  finalReviewFirst=fable/high  the model of that review's first round alone
+  finalReviewFirst=opus/xhigh  the model of that review's first round alone (only when the plan sets it; baton never proposes one)
   scope=40 | scope=backend:300,frontend:30   the files you expect to deliver, per repo: a first delivery that grows past it asks before publishing
 A plan in another format can stay as it is: /baton:plan --adapt <plan> writes a map baton uses instead.
 -->
