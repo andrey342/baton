@@ -13,13 +13,18 @@ Análisis del primer uso real de baton 0.3. Lo escribe el chat de baton el 2026-
   - `[dec:N]` es la línea N de `decisions.md`;
   - `[retro §N]` es la sección N de la retro del 31-oct;
   - `[state]` es `state.json`.
-- **Coste:** sale de los scripts `scripts/fase4a-cost.py` y `scripts/fase4a-coordinator.py`, ejecutados sobre el archivo con `python -I`. Usan la misma fórmula que la retro:
-  - Opus 4/20 USD y Sonnet 2/10 USD por millón de tokens de entrada/salida;
+- **Coste:** el coste sale de `scripts/fase4a-cost.py`, ejecutado sobre el archivo con `python -I`, y las cuentas de turnos salen de `scripts/fase4a-coordinator.py`. El coste usa la fórmula de la retro con los precios oficiales:
+  - Opus 5.5 a 4/20 USD, Sonnet 5.5 a 2/10 USD, Haiku 5.5 a 0,10/0,50 USD (0,50/2,50 cuando la petición pasa de 100K tokens), Fable 5.2 a 8/40 USD y Fable 5.1 a 10/50 USD por millón de tokens de entrada/salida, según el id del modelo de cada mensaje;
   - escritura de caché a 1,25× y lectura a 0,1×;
-  - Fable valorado como Opus;
   - cada mensaje cuenta una sola vez, deduplicado por `message.id` entre todos los transcripts.
-  
-  **Corrección del 2026-11-11:** la retro de `fase4a-fix` comprobó contra los `cost-state` de la app que la lectura de caché cuesta 0,05×, no 0,1×. Con 0,05× el run cuesta **2.002 USD**, en lugar de 3.062. El reparto apenas cambia: la fase A es el 20,6 % y lo de después de la primera entrega, el 79,4 %. Las tablas de abajo siguen con la fórmula antigua (0,1×). Para recalcularlas, cambia el factor en la línea 22 de `scripts/fase4a-cost.py`.
+
+  **Corrección del 2026-11-11:** la retro de `fase4a-fix` comprobó contra los `cost-state` de la app que la lectura de caché cuesta 0,05×, no 0,1×. Con 0,05× el run cuesta **2.025 USD**, en lugar de 3.107. El reparto apenas cambia: la fase A es el 21,0 % y lo de después de la primera entrega, el 79,0 %. Las tablas de abajo siguen con la fórmula antigua (0,1×). Para recalcularlas con otro factor, pásalo como tercer argumento: `python -I scripts/fase4a-cost.py <archivo> <salida.json> 0.05`.
+
+  **Corrección del 2026-12-03 (parte 14 del plan de 0.4, propuesta 17):** hasta esta fecha el script valoraba Fable como Opus (4/20) y Haiku como Haiku 4.5 (1/5). Ahora usa los precios de arriba. Ejecutado otra vez sobre el archivo, el total pasa de 3.062,39 a **3.107,03 USD**. La diferencia, 44,64 USD, tiene dos causas:
+  - **El precio de Fable: +29,00 USD.** Los 123 mensajes de Fable del run son de `claude-fable-5-1`, no de la 5.2, así que cuestan 2,5 veces lo que el script les daba: 89 son de reviews del coordinador (fase A, de 5,70 a 14,24 USD, y fase B, de 12,48 a 22,81) y 34 de la Critic de P7 (fase A, de 42,11 a 49,13, y fase B, de 2,06 a 5,16). Ningún mensaje del run es de Haiku, así que su precio y su tramo no cambian nada aquí.
+  - **El archivo creció: +15,64 USD.** La tabla 2.2 se calculó con el archivo tal como estaba hacia las 22:00Z del 2026-11-07. Después se copiaron al archivo los últimos mensajes de dos sesiones (los dos transcripts principales tienen fecha 2026-11-08 00:44): 30 del coordinador (+6,02 USD) y 45 del implementador de P7-calidad (+9,62 USD), los dos en la fase C. Con un corte en 2026-11-07T22:00Z, el script antiguo da exactamente esa diferencia.
+
+  La tabla 2.2 y las cifras que la citan se han puesto al día. El reparto y las conclusiones no cambian.
   La persona trabaja con suscripción (el implementador se paró por el límite semanal [dec:97]), así que los USD son **equivalente a precio de API**, no lo que se pagó. Con esta fórmula, la retro reproducía el coste que registró la app con un error del 1 %.
 - **Tamaño de las PR:** `git diff --shortstat <baseSha> <head>` en cada repo, solo lectura.
 - **Fases del run** usadas en las tablas:
@@ -30,7 +35,7 @@ Análisis del primer uso real de baton 0.3. Lo escribe el chat de baton el 2026-
 ## 1. Resumen
 
 - **El plan se entregó en 81 h y se mergeó a los 11 días.** Las 9 partes (P0–P7 y CA) se entregaron a las 80 h 58 min, con 3 PR y el snapshot verificado [state]. El dueño revisó las PR y encontró 9 defectos de diseño y estructura que ninguna de las 50 reviews había marcado [dec:77]. De ahí salió un correctivo de 7 días y 18 h, con un implementador nuevo, y el merge llegó el 2026-11-07 a las 21:19 [dec:144].
-- **El 79 % del coste fue después de la primera entrega.** Del total de ~3.062 USD, 648 USD corresponden a la fase A, 71 USD a la B y 2.344 USD a la C (tabla 2.2). Con la tarifa de caché real de la app el total es ~2.002 USD, con el mismo reparto. Mientras baton daba el plan por terminado, el trabajo de calidad apenas había empezado.
+- **El 79 % del coste fue después de la primera entrega.** Del total de ~3.107 USD, 663 USD corresponden a la fase A, 84 USD a la B y 2.360 USD a la C (tabla 2.2). Con la tarifa de caché real de la app el total es ~2.025 USD, con el mismo reparto. Mientras baton daba el plan por terminado, el trabajo de calidad apenas había empezado.
 - **Lo que funcionó de 0.3:**
   - la sesión por parte;
   - la verificación del coordinador en los tres repos;
@@ -60,20 +65,20 @@ Análisis del primer uso real de baton 0.3. Lo escribe el chat de baton el 2026-
 
 | Papel | A | B | C | Total | % |
 |---|---|---|---|---|---|
-| Coordinador (chat) | 41,08 | 4,78 | 91,81 | 137,67 | 4,5 % |
-| Subagentes del coordinador: reviews y auditorías | 5,70 | 12,48 | 837,60 | 855,78 | 27,9 % |
-| Subagentes del coordinador: implementador en proceso y Q5 | — | — | 75,11 | 75,11 | 2,5 % |
+| Coordinador (chat) | 41,08 | 4,78 | 97,83 | 143,69 | 4,6 % |
+| Subagentes del coordinador: reviews y auditorías | 14,24 | 22,81 | 837,60 | 874,66 | 28,2 % |
+| Subagentes del coordinador: implementador en proceso y Q5 | — | — | 75,11 | 75,11 | 2,4 % |
 | Subagentes del coordinador: retro y otros | — | 4,80 | 11,43 | 16,23 | 0,5 % |
-| Sesiones de implementador (10) | 435,85 | 40,60 | 386,75 | 863,21 | 28,2 % |
-| Subagentes de trabajo de los implementadores | 27,75 | — | 941,50 | 969,24 | 31,6 % |
-| Reviewers dentro de las partes | 95,18 | 5,79 | — | 100,95 | 3,3 % |
-| Critic dentro de las partes | 42,11 | 2,06 | — | 44,18 | 1,4 % |
-| **Total** | **647,67** | **70,51** | **2.344,21** | **3.062,39** | |
+| Sesiones de implementador (10) | 435,85 | 40,60 | 396,37 | 872,82 | 28,1 % |
+| Subagentes de trabajo de los implementadores | 27,75 | — | 941,50 | 969,24 | 31,2 % |
+| Reviewers dentro de las partes | 95,18 | 5,79 | — | 100,95 | 3,2 % |
+| Critic dentro de las partes | 49,13 | 5,16 | — | 54,29 | 1,7 % |
+| **Total** | **663,23** | **83,95** | **2.359,86** | **3.107,03** | |
 
-Fuente: `scripts/fase4a-cost.py`. Cada mensaje cae en la fase de su hora. La review extra con Fable de P7 (A) está en la fila de reviews del coordinador.
+Fuente: `scripts/fase4a-cost.py`, ejecutado otra vez el 2026-12-03 con los precios oficiales (Fable 5.1 a 10/50 USD; la diferencia con la tabla del 2026-11-07, 3.062,39 USD, está en «Fuentes y método»). Cada mensaje cae en la fase de su hora; el script da una fila de fases por papel, y las sumas por fila pueden diferir en un céntimo por el redondeo. La review extra con Fable de P7 (A) está en la fila de reviews del coordinador.
 
-- **La revisión en todas sus formas costó 1.001 USD, el 32,7 %.** Suma los reviewers y las Critic de las partes y las reviews y auditorías del coordinador. En la ronda de laboratorio de 0.3 fue un 4,5 %, y en la fase A de este run, un 21 % [retro §3].
-- **El coordinador costó el 4,5 %.** En el laboratorio fue el 82 % (README de 0.3). Releer su chat sale barato frente al trabajo real de las partes.
+- **La revisión en todas sus formas costó 1.030 USD, el 33,1 %.** Suma los reviewers y las Critic de las partes y las reviews y auditorías del coordinador. En la ronda de laboratorio de 0.3 fue un 4,5 %, y en la fase A de este run, un 21 % [retro §3].
+- **El coordinador costó el 4,6 %.** En el laboratorio fue el 82 % (README de 0.3). Releer su chat sale barato frente al trabajo real de las partes.
 - **El correctivo (C) costó 3,6 veces la fase A.** Su implementador repartió el trabajo en 49 subagentes Opus (941,50 USD), y el coordinador lanzó 93 subagentes de review o auditoría.
 
 ### 2.3 Eventos y límites de la app
@@ -144,7 +149,7 @@ El dueño preguntó el 05-11 a las 10:14 por qué había 1.600 archivos (transcr
    - los borrados irreversibles se escalaron [dec:125, 132];
    - el merge siempre fue de la persona.
 5. **Las compactaciones no rompieron nada.** El coordinador se compactó 12 veces y siguió desde `state.json` y `decisions.md`.
-6. **El coste del coordinador** se quedó bajo, un 4,5 % del total, frente al temor del laboratorio, donde era el 82 %.
+6. **El coste del coordinador** se quedó bajo, un 4,6 % del total, frente al temor del laboratorio, donde era el 82 %.
 
 ## 4. Qué falló, con evidencia
 
@@ -205,7 +210,7 @@ En lo esencial, baton ya sigue la guía, así que estas propuestas no cambian el
 
 | # | Propuesta | Cambia | Evidencia | Cómo probarla |
 |---|---|---|---|---|
-| 14 | **Modelo de los subagentes del implementador:** <ul><li>baton trae un agente nuevo, `baton:explorer`: solo lectura (Read, Grep, Glob y shell de lectura), `model: haiku`, para buscar en el repo, leer logs y resumir la salida de los tests;</li><li>`implementer.md` manda usarlo en lugar del `Explore` integrado, que corre en el modelo de la sesión y no en Haiku [guía];</li><li>los subagentes que editan código o deciden siguen en el modelo de la parte. Usar `sonnet` en bloques de edición en paralelo (el patrón líder y trabajadores de la [guía]) es una opción que la tabla puede proponer y la persona aprueba. Nunca es un defecto, y antes hay que medirla en una sonda;</li><li>el informe da aparte el coste de los subagentes del implementador (con la propuesta 12).</li></ul> | `agents/explorer.md` (nuevo), `prompts/implementer.md`, `templates/brief.md`, `prompts/models.md` | La fila «Subagentes de trabajo de los implementadores» es la más cara del run: 969,24 USD, el 31,6 % (tabla 2.2). Según los `.meta.json` del archivo, sin contar reviews ni Critic, hubo 48 subagentes `general-purpose`, 16 `Explore` y 1 fork en `claude-opus-5-5`, frente a 1 `general-purpose` y 5 `Explore` en Sonnet. La [guía] reserva los modelos pequeños para tareas en las que un error se ve barato, y deja las ediciones en el modelo principal | Sonda: una parte en Opus que obliga a buscar en el repo. El transcript del subagente de búsqueda debe estar en `claude-haiku-5-5`, y el de edición, en el modelo de la parte |
+| 14 | **Modelo de los subagentes del implementador:** <ul><li>baton trae un agente nuevo, `baton:explorer`: solo lectura (Read, Grep, Glob y shell de lectura), `model: haiku`, para buscar en el repo, leer logs y resumir la salida de los tests;</li><li>`implementer.md` manda usarlo en lugar del `Explore` integrado, que corre en el modelo de la sesión y no en Haiku [guía];</li><li>los subagentes que editan código o deciden siguen en el modelo de la parte. Usar `sonnet` en bloques de edición en paralelo (el patrón líder y trabajadores de la [guía]) es una opción que la tabla puede proponer y la persona aprueba. Nunca es un defecto, y antes hay que medirla en una sonda;</li><li>el informe da aparte el coste de los subagentes del implementador (con la propuesta 12).</li></ul> | `agents/explorer.md` (nuevo), `prompts/implementer.md`, `templates/brief.md`, `prompts/models.md` | La fila «Subagentes de trabajo de los implementadores» es la más cara del run: 969,24 USD, el 31,2 % (tabla 2.2). Según los `.meta.json` del archivo, sin contar reviews ni Critic, hubo 48 subagentes `general-purpose`, 16 `Explore` y 1 fork en `claude-opus-5-5`, frente a 1 `general-purpose` y 5 `Explore` en Sonnet. La [guía] reserva los modelos pequeños para tareas en las que un error se ve barato, y deja las ediciones en el modelo principal | Sonda: una parte en Opus que obliga a buscar en el repo. El transcript del subagente de búsqueda debe estar en `claude-haiku-5-5`, y el de edición, en el modelo de la parte |
 | 15 | **Fable y el orden de escalado en `models.md`:** <ul><li>Fable 5.2 (`fable`) entra en la lista de modelos con su precio: 8/40 USD por millón de tokens, con la lectura de caché a 0,20 USD, como Opus [guía]. El id exacto se confirma en una sonda;</li><li>punto de partida: una parte de riesgo alto, diseño abierto y tamaño L (un refactor grande, una migración). Y, en vez de proponer Opus en `xhigh` o `max`, la tabla ofrece Fable en `high`;</li><li>el techo de D-45 sigue: un implementador en Fable necesita un coordinador en Fable, y la tabla lo marca. El reviewer y la Critic no tienen techo (D-61), así que la Critic es el primer sitio donde probarlo;</li><li>«While the plan runs» pasa a tener orden. Cuando una parte sale más difícil que su fila: 1) autoverificación, un gate o test que pruebe el criterio que falla; 2) un nivel más de esfuerzo; 3) el modelo siguiente, con menos esfuerzo que el que tenía. Cada subida sigue siendo Spending.</li></ul> | `prompts/models.md`, D-63 | F9: P7 en Sonnet llegó a 4 FAIL seguidos de la Critic antes de subir. Según la [guía], en FrontierCode 2.0 Fable 5.2 en `high` puntuó como Opus 5.5 en `max` con un coste por tarea de la mitad, más o menos. Completa la propuesta 9 | Sonda de propuesta sobre un plan con una migración grande: la tabla ofrece Fable en `high`, con la marca del techo si el chat no es Fable |
 | 16 | **Esfuerzo de partida coherente:** `models.start.implementer.effort` de la plantilla del perfil pasa de `high` a `medium`, como ya dice `models.md`; `modes.thorough` sigue en `high`. La propuesta sube a `high` cuando la parte es larga o su aceptación es sutil, como ya hace | `templates/baton.json` | La plantilla dice `high` y `models.md`, «`medium` by default». Según la [guía], en SWE-bench Pro Opus 5.5 en `medium` sacó unos 2,5 puntos menos que en `high` con un ~70 % del coste | Sonda: perfil nuevo; las partes sin evidencia de dificultad salen en `medium` |
 | 17 | **Precios al día:** <ul><li>el peso de `models.md` tiene en cuenta el tramo de Haiku 5.5: por encima de 100K tokens cuesta 0,50/2,50 USD, cinco veces más. Factor 0,05 para partes S y 0,25 para M y L, que pasan de 100K. Y Fable entra con factor 4;</li><li>`scripts/fase4a-cost.py` usa Haiku a 0,10/0,50 USD (y su tramo) y Fable a 8/40 USD, en vez de Haiku 4.5 a 1/5 y Fable como Opus. Se vuelve a ejecutar y se corrigen la tabla 2.2 y «Fuentes y método» si cambian.</li></ul> | `prompts/models.md`, D-63, `docs/analysis/scripts/fase4a-cost.py` | Línea 8 del script; [guía], tabla de precios. La review extra con Fable de P7 está infravalorada a la mitad | Ejecutar el script otra vez; la diferencia queda escrita en «Fuentes y método» |
@@ -557,7 +562,7 @@ Es el run más largo con 0.3 que salió limpio:
 
 **Lo que confirma:**
 - **Los 8 arranques fueron en turnos automáticos y sin `cwd`, y ninguno se rechazó.** Apunta a que el `cwd` era la causa de los rechazos de `fase4b` y `mcp-seguridad` (la 48), aunque no está probado [4c §4].
-- **El coordinador pesa poco en un run real:** el 5,3 % de las UEP, frente al 57 % de los implementadores, el 15,8 % de los revisores, el 5 % de los Critic y el 17 % de los subagentes de trabajo. Es lo mismo que midió fase4a (4,5 %), y no el 82 % del README. Lo que más pesó del coordinador fue la pausa de G8 (27 %) y los despertares (43 %): el coste de cada despertar crece con el contexto, y se reescribe la caché entera tras cada espera larga [4c §3].
+- **El coordinador pesa poco en un run real:** el 5,3 % de las UEP, frente al 57 % de los implementadores, el 15,8 % de los revisores, el 5 % de los Critic y el 17 % de los subagentes de trabajo. Es lo mismo que midió fase4a (4,6 %), y no el 82 % del README. Lo que más pesó del coordinador fue la pausa de G8 (27 %) y los despertares (43 %): el coste de cada despertar crece con el contexto, y se reescribe la caché entera tras cada espera larga [4c §3].
 - **Para calcularlo hubo que leer 9 transcripts a mano.** Es la 12, la traza por evento. Los subagentes de trabajo (un `fork`, auditorías, arreglos y el informe) fueron el 17 % y no los declara ningún resultado: la traza tiene que contarlos aparte [4c §3, §8 filas 8–10].
 - **El registro de hallazgos sigue incompleto, por cuarta retro.** `findings.jsonl` tiene 18 filas, todas de reviews en NO. Faltan los 3 FAIL del Critic y los 10 🟠 de la auditoría de G7, y `state.logged` cuenta rondas y no hallazgos. Esta vez «Repeated findings» sí propuso una regla (la 53) [4c §8 fila 17].
 - **El turno de `onClose` sobrescribió `result-G8.md`,** con sus gates, reviews, `reviewer_usage` y la desviación (la 49). `state.presses` anota 5 de los 10 mensajes de la persona. `lastSentAt`, los contadores y `branchSha` no se movieron tras la entrega ni tras el cierre. Hubo 80 ediciones de `state.json`, unas 7 por despertar (la 20) [4c §5, §6, §8 filas 16, 18].
