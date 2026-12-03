@@ -29,6 +29,8 @@ test('each model is priced from prompts/models.md: Fable 5.2 and 5.1 apart, Haik
   close(messageCost({ input_tokens: 50_000, output_tokens: 1e6 }, 'claude-haiku-5-5'), 0.005 + 0.5);
   // A cache write is 1.25 times the input; a cache read, the model's own price.
   close(messageCost({ cache_creation_input_tokens: 1e6, cache_read_input_tokens: 1e6 }, 'claude-opus-5-5'), 5 + 0.2);
+  // A one-hour write costs twice the input; the app writes them, and splits them in cache_creation.
+  close(messageCost({ cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_1h_input_tokens: 750_000, ephemeral_5m_input_tokens: 250_000 } }, 'claude-opus-5-5'), 0.75 * 8 + 0.25 * 5);
   assert.equal(messageCost(M, '<synthetic>'), 0);
 });
 

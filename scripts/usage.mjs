@@ -26,7 +26,8 @@ import { fileURLToPath } from 'node:url';
 export class UsageError extends Error {}
 
 // USD per million tokens: input, output and cache read (official, cached 2026-11-03; prompts/models.md).
-// Matched on the model id, most specific first. A cache write costs 1.25 times the input. The cache
+// Matched on the model id, most specific first. A cache write costs 1.25 times the input (two times
+// for a one-hour write, which the usage splits out). The cache
 // read of a model without an official one is 0.05 times its input, what the app's cost-state showed
 // in fase4a-fix. Haiku 5.5 costs five times more when the request's prompt passes 100K tokens.
 export const PRICES = [
@@ -42,6 +43,7 @@ export const PRICES = [
 const HAIKU_LONG = { in: 0.5, out: 2.5, read: 0.025 };
 const HAIKU_TIER = 100_000;
 const CACHE_WRITE = 1.25;
+const CACHE_WRITE_HOUR = 2;
 
 export const ROLES = ['coordinator', 'coordinatorSubagents', 'implementer', 'work', 'explorer', 'reviewer', 'critic'];
 const HEAD_LINES = 200;
@@ -54,7 +56,12 @@ export function messageCost(usage, model) {
   const n = (k) => (Number.isFinite(usage[k]) ? usage[k] : 0);
   let p = hit[1];
   if (hit[0] === 'haiku' && n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens') > HAIKU_TIER) p = HAIKU_LONG;
-  return (n('input_tokens') * p.in + CACHE_WRITE * n('cache_creation_input_tokens') * p.in + n('cache_read_input_tokens') * p.read + n('output_tokens') * p.out) / 1e6;
+  // A one-hour cache write costs twice the input, a five-minute one 1.25 times: the usage splits them
+  // in `cache_creation` (the app writes one-hour caches); without the split, all are five-minute.
+  const split = usage.cache_creation && typeof usage.cache_creation === 'object' ? usage.cache_creation : null;
+  const hour = split && Number.isFinite(split.ephemeral_1h_input_tokens) ? Math.min(split.ephemeral_1h_input_tokens, n('cache_creation_input_tokens')) : 0;
+  const write = CACHE_WRITE * (n('cache_creation_input_tokens') - hour) + CACHE_WRITE_HOUR * hour;
+  return (n('input_tokens') * p.in + write * p.in + n('cache_read_input_tokens') * p.read + n('output_tokens') * p.out) / 1e6;
 }
 
 /** A subagent's kind, from its .meta.json: critic, reviewer, explorer (baton:explorer) or work. */
