@@ -912,6 +912,25 @@ test('startedAt is the moment a part\'s start goes out: session, card, message o
   pp = applyEvent(pp, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: NOW });
   assert.equal(pp.parts[1].startedAt, NOW);
   assert.deepEqual(validateState(pp, { now: new Date(NOW) }), []);
+  // The plan's session gone: the next part starts in a new session (a card here). A next that names
+  // that start sets nothing, before or after the replacement's session with id null; the card's
+  // adoption sets startedAt to its creation time (critic-1-r1, F-01).
+  let lost = applyEvent(proposedState(), { event: 'update', set: { sessions: 'per-plan' } }, { now: '2026-12-03T10:00:10Z' });
+  lost = applyEvent(lost, { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
+  lost = applyEvent(lost, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
+  lost = applyEvent(lost, { event: 'session', part: 'A', session: { id: 'local_one', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
+  lost = applyEvent(lost, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: '2026-12-03T11:00:00Z' });
+  const replacement = { event: 'session', part: 'B', session: { id: null, name: 'baton-demo-b' } };
+  const nextByCard = { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'card' } };
+  for (const order of [[nextByCard, replacement], [replacement, nextByCard]]) {
+    let r = lost;
+    for (const ev of order) r = applyEvent(r, ev, { now: '2026-12-03T11:00:00Z' });
+    assert.equal(r.parts[1].startedAt, null, `${order.map((e) => e.event).join(' then ')}: no start went out yet`);
+    r = applyEvent(r, { event: 'session', part: 'B', session: { id: 'local_card_b', name: 'baton-demo-b' }, createdAt: '2026-12-03T14:30:00Z', trace: { start: 'card' } }, { now: '2026-12-03T15:00:00Z' });
+    assert.equal(r.parts[1].startedAt, '2026-12-03T14:30:00Z');
+  }
+  // A next with no start named, on a part holding its session, is a start by message, as before.
+  assert.equal(applyEvent(lost, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: '2026-12-03T11:00:00Z' }).parts[1].startedAt, '2026-12-03T11:00:00Z');
   // A part done without a start is not valid.
   const bad = structuredClone(done);
   bad.parts[0].startedAt = null;

@@ -860,8 +860,11 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     // A start by message goes out with this event when the part already has its session (a shared
     // one, `per-plan`, or one opened earlier), and so does the subagent's (D-81), which has none.
     // A part whose session starts after this event gets its `startedAt` from the `session` event (D-86).
-    const start = isObj(ev.trace) ? ev.trace.start : null;
-    if (!part.startedAt && (sessionIdOf(part) !== null || start === 'subagent')) part.startedAt = now;
+    // A `next` that names another start (`start_session`, `card`, `create_session`: a replacement of a
+    // session that is gone) sets nothing, though the part still holds the old id (critic-1-r1, F-01).
+    const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
+    const byMessage = start === 'message' || (start === null && sessionIdOf(part) !== null);
+    if (!part.startedAt && (byMessage || start === 'subagent')) part.startedAt = now;
     s.current = part.id;
   }
 
