@@ -29,14 +29,14 @@ Estados:
 
 ### fase5 (B1–B15)
 
-En resumen: 9 arreglados, 6 parciales y ninguno abierto.
+En resumen: 7 arreglados, 8 parciales y ninguno abierto.
 
 | Id | Estado | Lo que falta |
 |---|---|---|
 | B1 rondas de review contradictorias | Parcial | Una ronda abierta por un FAIL de la Critic sigue contando para el límite (`implementer.md:43`) |
 | B2 copia a mano de los archivos de las sesiones | Arreglado | `runsDir` `.baton/runs`; falta medir que se pueda escribir cuando el run trabaja en el checkout |
 | B3 archivado de la última sesión | Arreglado | — |
-| B4, B5 horas y `state.json` | Arreglado | `state.mjs` |
+| B4, B5 horas y `state.json` | Parcial | Horas estimadas, `startedAt` y `presses` sin todos los mensajes de la persona (fila 6) |
 | B6 tarjeta y 6 h de espera nocturna | Parcial | Depende de la propuesta 40 (sesiones abiertas por adelantado) |
 | B7 límite de uso | Arreglado | — |
 | B8 reintento de `archive_session` | Arreglado | — |
@@ -50,12 +50,12 @@ En resumen: 9 arreglados, 6 parciales y ninguno abierto.
 
 ### proyecciones-version (N1–N14)
 
-En resumen: 6 arreglados, 6 parciales, 3 abiertos y 2 que no son de baton.
+En resumen: 3 arreglados, 6 parciales, 3 abiertos y 2 que no son de baton.
 
 | Id | Estado | Lo que falta |
 |---|---|---|
 | N1 horas de `decisions.md` | Parcial | Las filas llevan una hora libre que nadie ordena |
-| N2 `state.json` | Arreglado | — |
+| N2 `state.json` | Parcial | `presses` sin todos los mensajes de la persona (fila 6) |
 | N3 trabajo de pausa en segundo plano | Parcial | No hay agente `baton:worker` con modelo, esfuerzo y primer plano |
 | N4 `stop_terminal_tab` | Abierto | baton no conoce las pestañas de terminal |
 | N5 un cambio necesario apuntado como «fuera de alcance» | Abierto | No hay regla que lo convierta en `question` |
@@ -70,7 +70,7 @@ En resumen: 6 arreglados, 6 parciales, 3 abiertos y 2 que no son de baton.
 
 ### fase6 (N1–N17)
 
-En resumen: 5 arreglados, 8 parciales, 2 abiertos y 1 que no es de baton.
+En resumen: 5 arreglados, 9 parciales, 2 abiertos y 1 que no es de baton.
 
 | Id | Estado | Lo que falta |
 |---|---|---|
@@ -79,7 +79,8 @@ En resumen: 5 arreglados, 8 parciales, 2 abiertos y 1 que no es de baton.
 | N3 el clasificador deniega a la sesión lo que el coordinador sí puede hacer | Parcial | No existe `needs: coordinator` |
 | N4 el stack de Docker caído | Parcial | La comprobación de máquina mira Docker pero no los contenedores del run |
 | N5 un test fuera del mapa | No es de baton | — |
-| N6, N7 copia y comando | Arreglado | — |
+| N6 copia de archivos | Arreglado | — |
+| N7 «un comando por llamada» (esperas con `Start-Sleep` y cadenas) | Parcial | Igual que proyecciones N6 |
 | N8 memoria | Arreglado | El umbral lo calibra MSG |
 | N9 `archive_session` rechazado 5 veces | Parcial | No se apunta el motivo del rechazo |
 | N10 un turno acaba con la review en marcha | Arreglado | — |
@@ -93,7 +94,7 @@ En resumen: 5 arreglados, 8 parciales, 2 abiertos y 1 que no es de baton.
 
 ### post-fase6 (N1–N10)
 
-En resumen: 2 arreglados, 6 parciales, 1 abierto y 2 que no son de baton. Este run ya usaba `state.mjs` de 0.3.1.
+En resumen: 1 arreglado, 6 parciales, 1 abierto y 2 que no son de baton.
 
 | Id | Estado | Lo que falta |
 |---|---|---|
@@ -109,12 +110,12 @@ En resumen: 2 arreglados, 6 parciales, 1 abierto y 2 que no son de baton. Este r
 
 ## 2. Lista para 0.5
 
-### Ya decidido para 0.5 (`docs/PLAN-0.4.es.md`, §1)
+### Ya decidido para 0.5 (§1 del plan de 0.4; la 40, por D-81)
 
 - **11**: las versiones `@latest` en hooks y gates se marcan como riesgo.
 - **24, 32 y 38**: `claude -p` con el modelo exacto. Con eso llega también la opción 1 de la propuesta 41, el reviewer con turno propio.
 - **40**: las sesiones abiertas por adelantado, pendientes de la sonda S4. Cerrarían también B6.
-- **Gates por repo y CI local** (D13).
+- **Gates por repo** (la mejora 7 de 0.3) **y CI local** (D13 de 0.3).
 - **El cierre con QA** (D12).
 - **Recursos exclusivos** (D11 de 0.3).
 
@@ -124,22 +125,22 @@ Las prioridades van de 1 (más alta) a 3. «Veces» cuenta en cuántas retros sa
 
 | # | Cambio | Retros | Veces | Prioridad |
 |---|---|---|---|---|
-| 1 | **`archive_session` con `{ "session": "<id>" }` escrito tal cual** en «Archiving sessions» y en el cierre, y el motivo de cada rechazo en `decisions.md` | proy N9 · fase6 N9 · post N5 · fase5 B8 | 4 | 1 |
+| 1 | **`archive_session` con `{ "session": "<id>" }` escrito tal cual** en «Archiving sessions» y en el cierre, y el motivo de cada rechazo en `decisions.md` | proy N9 · fase6 N9 · post N5 (fase5 B8 pedía el reintento, ya arreglado) | 3 | 1 |
 | 2 | **`findings.mjs log` lee también la review final, las tandas de auditoría y las preguntas escaladas.** Un exit 1 escala a la persona en vez de dejar solo una fila. Un test de `log` contra un registro roto | fase6 N16 · post N1 | 2 | 1 |
 | 3 | **Un cambio necesario fuera de alcance, o un defecto apuntado como límite o deuda, es `status: question`**, salvo que el plan o `settled.md` ya lo respondan. Se repite en el mensaje de arranque | proy N5 · fase5 B15 | 2 | 1 |
 | 4 | **Las pausas que siguen solas:** una pausa del plan sin paso humano no pregunta «sigue»; la propuesta ofrece delegar `plan-pause`; las delegaciones permanentes van en el perfil (`standingDelegations: [{row, scope, words, at}]`) y se copian a `settled.md` | fase6 N1 · post N10 | 2 | 1 |
-| 5 | **Formas de shell permitidas:** `<cmd>; echo exit=$?` (o `$LASTEXITCODE`) y un bucle de espera, cada uno en una sola llamada | proy N6 (y el «un comando» de cada retro) | 4 | 1 |
-| 6 | **Filas de `decisions.md` escritas por script**, con la hora del reloj y en orden. `presses` sin eventos del coordinador. `state.mjs` rechaza un evento de un turno de la persona que no lleve `person`. `startedAt` sale del evento `session` | proy N1 · fase6 N15 · post N9 | 3 | 2 |
+| 5 | **Formas de shell permitidas:** `<cmd>; echo exit=$?` (o `$LASTEXITCODE`) y un bucle de espera, cada uno en una sola llamada | proy N6 · fase6 N7 (relacionado: post-fase6 §6, una redirección `>` y lecturas encadenadas, que no son estas formas) | 2 | 1 |
+| 6 | **Filas de `decisions.md` escritas por script**, con la hora del reloj y en orden. `presses` sin eventos del coordinador. `state.mjs` rechaza un evento de un turno de la persona que no lleve `person`. `startedAt` sale del evento `session` | fase5 B4, B5 · proy N1, N2 · fase6 N15 · post N9 | 4 | 2 |
 | 7 | **Preguntas mixtas:** lo que el plan ya decide se contesta al momento y solo se escala lo que es de la persona | post N7 | 1 | 2 |
 | 8 | **Un naranja que se repite** se pregunta una vez, como «hasta rN mientras siga» (el botón «y los siguientes» también para `spending`) | post N6 | 1 | 2 |
 | 9 | **Tras una espera larga o un reinicio de la app**, revisar lo que el coordinador dejó abierto (puertos, pestañas, Playwright, logins). La propuesta da la hora estimada de cada pausa | post N2 | 1 | 2 |
 | 10 | **Un agente `baton:worker`** para el trabajo delegado de una pausa, en primer plano y con modelo y esfuerzo propios. Quien abre una pestaña de terminal la cierra | proy N3, N4 · fase5 B12 | 2 | 2 |
 | 11 | **Gates en serie** (nunca dos en el mismo mensaje) y una carpeta de resultados por gate en el perfil | proy N10 | 1 | 2 |
-| 12 | **`needs: coordinator`:** una acción que el clasificador niega a la sesión la hace el coordinador, bajo la misma fila | fase6 N3 | 1 | 2 |
+| 12 | **`needs: coordinator`:** una acción que el clasificador niega a la sesión la hace el coordinador, bajo la misma fila | fase6 N3 · post §6 (la línea de `.git/info/exclude`) | 2 | 2 |
 | 13 | **Las rondas abiertas por un FAIL de la Critic no cuentan para el límite de review** | fase5 B1 | 1 | 2 |
-| 14 | **Cuerpos de PR:** comprobar `baseRefName` contra la base y añadir marcadores para las PR hermanas, el orden de merge y el SHA del snapshot | fase6 N12 | 1 | 2 |
-| 15 | **`reviewRounds=`, `criticRounds=` y `snapshot=<repos>` en la línea `baton:` del plan** | proy N11 · fase6 N17 | 2 | 3 |
-| 16 | **Las preguntas sin respuesta por defecto y las delegaciones, como botones antes del sí** | fase6 N11 | 1 | 3 |
+| 14 | **Cuerpos de PR:** comprobar `baseRefName` contra la base y añadir marcadores para las PR hermanas, el orden de merge y el SHA del snapshot (MSG lo resolvió en su hoja en post-fase6 §6; baton no) | fase6 N12 | 1 | 2 |
+| 15 | **`reviewRounds=` y `snapshot=<repos>` en la línea `baton:` del plan**, más `criticRounds=`, que añade baton por su cuenta a raíz de la fila 13 | proy N11 · fase6 N17 | 2 | 3 |
+| 16 | **Las preguntas sin respuesta por defecto y las delegaciones, como botones antes del sí** | fase5 §5 #2 · proy §5 #2 · fase6 N11 | 3 | 2 |
 | 17 | **`start_session`:** decir que `background` necesita 80 caracteres o más, y reintentar una vez con lo que pida el error | fase5 B9 | 1 | 3 |
 | 18 | **`reviewer_usage`:** campos fijos y comprobados, o quitar el campo, porque el coste ya sale de `usage.mjs` | fase5 B11 | 1 | 3 |
 | 19 | **La comprobación de máquina con `stack`:** los contenedores del run tienen que estar en marcha | fase6 N4 | 1 | 3 |
