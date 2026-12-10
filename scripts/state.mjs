@@ -862,8 +862,11 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     // A part whose session starts after this event gets its `startedAt` from the `session` event (D-86).
     // A `next` that names another start (`start_session`, `card`, `create_session`: a replacement of a
     // session that is gone) sets nothing, though the part still holds the old id (critic-1-r1, F-01).
+    // A start by message goes out only when this event counts its message (`sent` ≥ 1): a start held
+    // for the quota counts none, and its `startedAt` waits for «Continuar» (review-1-r5, F-01).
     const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
-    const byMessage = start === 'message' || (start === null && sessionIdOf(part) !== null);
+    const counted = Number.isInteger(ev.sent) && ev.sent > 0;
+    const byMessage = counted && (start === 'message' || (start === null && sessionIdOf(part) !== null));
     if (!part.startedAt && (byMessage || start === 'subagent')) part.startedAt = now;
     s.current = part.id;
   }
@@ -935,6 +938,12 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   if (ev.wake === true) s.wakesSinceUser = (s.wakesSinceUser ?? 0) + 1;
   if (ev.sent !== undefined) {
     if (!Number.isInteger(ev.sent)) throw new StateError('"sent" is a whole number of messages or starts');
+    // A part's start by message that the app refused (`sent` < 0 with `trace.start: "refused"`) never
+    // went out: the `startedAt` its `next` set with that send is taken back (review-1-r5, F-01).
+    if (ev.sent < 0 && isObj(ev.trace) && ev.trace.start === 'refused') {
+      const part = findPart(s, ev.part, 'a refused start');
+      if (part.status === 'working' && part.startedAt && part.startedAt === s.lastSentAt) part.startedAt = null;
+    }
     s.messagesSinceUser = Math.max(0, (s.messagesSinceUser ?? 0) + ev.sent);
     if (ev.sent > 0) s.lastSentAt = now;
   }

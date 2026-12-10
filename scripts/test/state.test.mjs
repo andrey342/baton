@@ -929,8 +929,30 @@ test('startedAt is the moment a part\'s start goes out: session, card, message o
     r = applyEvent(r, { event: 'session', part: 'B', session: { id: 'local_card_b', name: 'baton-demo-b' }, createdAt: '2026-12-03T14:30:00Z', trace: { start: 'card' } }, { now: '2026-12-03T15:00:00Z' });
     assert.equal(r.parts[1].startedAt, '2026-12-03T14:30:00Z');
   }
-  // A next with no start named, on a part holding its session, is a start by message, as before.
-  assert.equal(applyEvent(lost, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: '2026-12-03T11:00:00Z' }).parts[1].startedAt, '2026-12-03T11:00:00Z');
+  // A next with no start named, on a part holding its session, is a start by message, as before,
+  // when it counts its message: with no `sent`, nothing went out (review-1-r5, F-01).
+  assert.equal(applyEvent(lost, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1 }, { now: '2026-12-03T11:00:00Z' }).parts[1].startedAt, '2026-12-03T11:00:00Z');
+  assert.equal(applyEvent(lost, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: '2026-12-03T11:00:00Z' }).parts[1].startedAt, null);
+  // A start held for the quota (at 9): its next counts no message and sets nothing; «Continuar»
+  // sends it to the plan's session, and that session event sets it (review-1-r5, F-01).
+  let held = applyEvent(lost, { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'message' } }, { now: '2026-12-03T11:00:00Z' });
+  held = applyEvent(held, { event: 'update', set: { status: 'waiting', waiting: { kind: 'quota', part: 'B', held: 'the start of B' } } }, { now: '2026-12-03T11:00:00Z' });
+  assert.equal(held.parts[1].startedAt, null, 'a start held for the quota has not gone out');
+  assert.deepEqual(validateState(held, { now: new Date('2026-12-03T11:00:00Z') }), []);
+  held = applyEvent(held, { event: 'update', person: 'Continuar', set: { status: 'running', waiting: null } }, { now: '2026-12-03T14:00:00Z' });
+  held = applyEvent(held, { event: 'session', part: 'B', session: { id: 'local_one', name: 'baton-demo-a' }, sent: 1, trace: { start: 'message' } }, { now: '2026-12-03T14:00:00Z' });
+  assert.equal(held.parts[1].startedAt, '2026-12-03T14:00:00Z');
+  assert.deepEqual(validateState(held, { now: new Date('2026-12-03T14:00:00Z') }), []);
+  // A start the app refused: the update that takes the message back (`sent: -1`, `trace.start:
+  // "refused"`) takes back the startedAt its next set; a later message refused leaves a real start.
+  let refused = applyEvent(lost, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: '2026-12-03T11:00:00Z' });
+  assert.equal(refused.parts[1].startedAt, '2026-12-03T11:00:00Z');
+  refused = applyEvent(refused, { event: 'update', part: 'B', sent: -1, set: { current: 'A', status: 'waiting', waiting: { kind: 'quota', part: 'B', held: 'the start of B' } }, trace: { start: 'refused' } }, { now: '2026-12-03T11:00:05Z' });
+  assert.equal(refused.parts[1].startedAt, null, 'a start the app refused never went out');
+  assert.deepEqual(validateState(refused, { now: new Date('2026-12-03T11:00:05Z') }), []);
+  let later = applyEvent(pp, { event: 'update', sent: 1 }, { now: LATER });
+  later = applyEvent(later, { event: 'update', part: 'B', sent: -1, trace: { start: 'refused' } }, { now: LATER });
+  assert.equal(later.parts[1].startedAt, NOW, 'only the start that send carried is taken back');
   // A part done without a start is not valid.
   const bad = structuredClone(done);
   bad.parts[0].startedAt = null;
