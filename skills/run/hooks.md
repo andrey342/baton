@@ -2,6 +2,8 @@
 
 Read by `/baton:run` at the launch, and by `/baton:event`, `deliver.md` and `/baton:status close` when the run's profile has `hooks` (a hook that is not `null`; a key that starts with `$` is a note, below) or `untrackedPolicy: "exclude-local"`, or the run's `branchCreatedBy` (the state's: the plan's `branchCreatedBy=`, else the profile's `branch.createdBy`; a state of 0.3.0 without the field takes the profile's) is other than `baton` (D6). baton runs a repo's own scripts where the repo asks for them, and never invents one: a hook is only what the profile writes.
 
+Every `decisions.md` row this file names is written with ROW, `PLUGIN/scripts/decisions.mjs add` ("Writing a row" in `/baton:run`, D-86), which takes the time from the clock; never with Write or Edit.
+
 ## Hooks
 
 `hooks.<name>` is either `{ "by": "coordinator" | "session", "run": "<command>" }` or `{ "by": "session", "text": "<instruction>" }`; `beforePart` may also be the machine check, `{ "by": "coordinator", "machine": { … } }` ("The machine check" below). It may also have `repo` (the repo it acts on, `root` by default), `shell` and, for `snapshot`, `after` (the repos it waits for). A key of `hooks` that starts with `$` (the template's `$comment`, which shows the shape) is a note, never a hook: it is not listed, run, sent or copied to the state, and a profile "has hooks" only when one of its hooks is not `null`.

@@ -76,7 +76,7 @@ A result whose `deviations:` replaces a gate is accepted only with equivalent ev
 - An answer never restates baton's standing rules (no push, no pull request, no merge, no branch changes): the implementer has them; a reminder that names them is a sign the question was the person's.
 - At most six supervisor decisions per part, counted in its `supervisorDecisions`; the seventh goes to the person. Decisions under delegation count too. Escalations, observations (`obs` rows), answers the person gave and accepted deviations are not supervisor decisions: they count only in the part's `rows`, which has no limit (54).
 - A replan happens once per part. After it, exhausted rounds go to the person.
-- Every decision, yours or an escalation, is written as a row of `decisions.md` in the run folder (time, part, what stopped, the decision, one sentence of reason) and said in one line in the chat. Retries, replans, `supervisorDecisions` and `rows` are counted per part in `state.json`, through the state script (D-73), so the limits above hold across compactions. The person can overrule any of them by answering in the chat.
+- Every decision, yours or an escalation, is written as a row of `decisions.md` in the run folder (time, part, what stopped, the decision, one sentence of reason) and said in one line in the chat. Each row is written with ROW, `PLUGIN/scripts/decisions.mjs add` ("Writing a row" in `/baton:run`, D-86), which takes the time from the clock and keeps the rows in order; never with Write or Edit. Retries, replans, `supervisorDecisions` and `rows` are counted per part in `state.json`, through the state script (D-73), so the limits above hold across compactions. The person can overrule any of them by answering in the chat.
 
 ## How to escalate
 

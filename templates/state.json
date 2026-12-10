@@ -48,9 +48,10 @@
       "critic": null, "weight": "S", "uses": [], "pauses": [],
       "session": { "id": "local_…", "name": "baton-example-p1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "root": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36" }, "endSha": { "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
-      "startedAt": "2026-11-01T10:05:00Z", "doneAt": "2026-11-01T11:00:00Z",
+      "startedAt": "2026-11-01T10:06:00Z", "doneAt": "2026-11-01T11:00:00Z",
       "rounds": 2, "criticRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
-      "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] }
+      "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] },
+      "reviewerUsage": [{ "round": "r1", "usd": 0.84, "tokens": null }, { "round": "r2", "usd": null, "tokens": null }]
     },
     {
       "id": "P2", "title": "Next piece", "repos": ["backend", "root"], "status": "working",
@@ -114,9 +115,12 @@
   "lastSentAt": "2026-11-01T11:00:00Z",
   "waiting": null,
   "presses": [
-    { "at": "2026-11-01T10:00:00Z", "what": "proposal" },
-    { "at": "2026-11-01T10:05:00Z", "what": "approve" },
-    { "at": "2026-11-01T10:05:00Z", "what": "launch" }
+    { "at": "2026-11-01T10:00:00Z", "what": "/baton:run docs/plans/example.md", "turn": "2026-11-01T09:59:30Z" },
+    { "at": "2026-11-01T10:05:00Z", "what": "approve", "turn": "2026-11-01T10:04:50Z" }
+  ],
+  "coordinatorEvents": [
+    { "at": "2026-11-01T10:00:00Z", "what": "proposal", "turn": "2026-11-01T09:59:30Z" },
+    { "at": "2026-11-01T10:05:00Z", "what": "launch", "turn": "2026-11-01T10:04:50Z" }
   ],
   "startedAt": "2026-11-01T10:00:00Z",
   "updatedAt": "2026-11-01T11:01:00Z"
