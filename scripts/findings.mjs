@@ -2,12 +2,20 @@
 // baton's register of review findings across plans (proposal 53, D-74).
 //
 //   node findings.mjs log <run folder> <part> <findings.jsonl> --plan <run id>
+//        [--final <repo>[,<repo>…]] [--question <result file>]
 //   node findings.mjs repeated <findings.jsonl> [<findings.jsonl> ...] [--min <n>]
 //
-// `log` reads every `review-<part>-r<n>.md` and `critic-<part>-r<n>.md` of a part in the
-// run folder and appends one JSON line per `### F-` heading to findings.jsonl, in one
-// format for reviews and Critic rounds alike, with the round's `at` (its file's time,
-// UTC). A line already in the file is not written again, so `log` can run at every event.
+// `log` reads every `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and
+// `audit-<part>-r<n>-b<k>.md` (an audit's batch answers, D-86) of a part in the run folder and
+// appends one JSON line per `### F-` heading to findings.jsonl, in one format for every kind,
+// with the round's `at` (its file's time, UTC). With `--final`, also the final review's rounds
+// of those repos (D-78, D-86): `final-<repo>-<part>-r<n>-b<k>.md`, and the first delivery's
+// `final-<repo>-r<n>-b<k>.md`, which carry no part and are logged under the part given, the
+// run's last part when deliver.md step 0 runs it. With `--question`, the question of that
+// result file (`status: question`), escalated to the person, as a line of category `question`.
+// A line already in the file is not written again, so `log` can run at every event; a final,
+// audit or question line is known by its file, so a part-less final round is logged once.
+// A register with a line that is not JSON stops `log` with exit 1 before anything is written.
 // `repeated` counts each category once per plan over every file given and prints the
 // categories found in `--min` plans or more (2 by default). A file that does not exist
 // counts as empty. Node 18 or later, no dependencies.
@@ -88,31 +96,75 @@ export function parseHeading(id, rest) {
   return finding;
 }
 
-/** The part's round files in a run folder: reviews, then Critic rounds, each in round order. */
-export function roundFiles(runFolder, part) {
+const KIND_ORDER = ['review', 'critic', 'audit', 'final'];
+
+/**
+ * The part's round files in a run folder: reviews, Critic rounds, audit batches, and with `final`
+ * (a list of repos) the final review's batches of those repos, each kind in round and batch order.
+ */
+export function roundFiles(runFolder, part, { final = [] } = {}) {
   if (!fs.existsSync(runFolder)) throw new FindingsError(`${runFolder} does not exist`);
-  const re = new RegExp(`^(review|critic)-${escapeRe(part)}-r(\\d+)\\.md$`);
-  return fs.readdirSync(runFolder)
-    .map((name) => ({ name, m: re.exec(name) }))
-    .filter((x) => x.m)
-    .map((x) => ({ kind: x.m[1], round: Number(x.m[2]), file: path.join(runFolder, x.name) }))
-    .sort((a, b) => (a.kind === b.kind ? a.round - b.round : a.kind === 'review' ? -1 : 1));
+  const p = escapeRe(part);
+  const patterns = [
+    { kind: null, re: new RegExp(`^(review|critic)-${p}-r(\\d+)\\.md$`), at: (m) => ({ kind: m[1], round: Number(m[2]), batch: null, repo: null }) },
+    { kind: 'audit', re: new RegExp(`^audit-${p}-r(\\d+)-b(\\d+)\\.md$`), at: (m) => ({ kind: 'audit', round: Number(m[1]), batch: Number(m[2]), repo: null }) },
+  ];
+  for (const repo of final) {
+    const r = escapeRe(repo);
+    // A reopening's final review carries its part after the repo; the first delivery's carries none.
+    patterns.push({ kind: 'final', re: new RegExp(`^final-${r}-${p}-r(\\d+)-b(\\d+)\\.md$`), at: (m) => ({ kind: 'final', round: Number(m[1]), batch: Number(m[2]), repo }) });
+    patterns.push({ kind: 'final', re: new RegExp(`^final-${r}-r(\\d+)-b(\\d+)\\.md$`), at: (m) => ({ kind: 'final', round: Number(m[1]), batch: Number(m[2]), repo }) });
+  }
+  const out = [];
+  for (const name of fs.readdirSync(runFolder)) {
+    for (const pat of patterns) {
+      const m = pat.re.exec(name);
+      if (m) { out.push({ ...pat.at(m), name, file: path.join(runFolder, name) }); break; }
+    }
+  }
+  return out.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
+    || String(a.repo ?? '').localeCompare(String(b.repo ?? '')) || a.round - b.round || (a.batch ?? 0) - (b.batch ?? 0));
 }
 
 /** One line per finding of the part, in the register's single format. */
-export function partLines(runFolder, part, plan) {
+export function partLines(runFolder, part, plan, { final = [] } = {}) {
   const out = [];
-  for (const r of roundFiles(runFolder, part)) {
+  for (const r of roundFiles(runFolder, part, { final })) {
     const { verdict, findings } = parseRound(fs.readFileSync(r.file, 'utf8'));
     const at = iso(fs.statSync(r.file).mtime);
     for (const f of findings) {
-      out.push({
+      const line = {
         plan, part, kind: r.kind, round: r.round, verdict, id: f.id,
         priority: f.priority, category: f.category, file: f.file, title: f.title, at,
-      });
+      };
+      // An audit's or a final review's batch says which file it came from (D-86).
+      if (r.kind === 'audit' || r.kind === 'final') Object.assign(line, { batch: r.batch, repo: r.repo, source: r.name });
+      out.push(line);
     }
   }
   return out;
+}
+
+/**
+ * The question of a result file (`status: question`), escalated to the person, as one register
+ * line of category `question` (D-86): its text as the title, the file's time as `at`.
+ */
+export function questionLine(runFolder, part, plan, resultName) {
+  const file = path.join(runFolder, resultName);
+  if (!fs.existsSync(file)) throw new FindingsError(`${file} does not exist`);
+  const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
+  const field = (k) => {
+    const m = new RegExp(`^\\s*${k}\\s*:\\s*(.+?)\\s*$`, 'm').exec(text);
+    return m ? m[1] : null;
+  };
+  if ((field('status') || '').toLowerCase() !== 'question') throw new FindingsError(`${resultName} is not a question: its block has no "status: question"`);
+  const question = field('question');
+  if (!question) throw new FindingsError(`${resultName} has no "question:" line`);
+  return {
+    plan, part, kind: 'question', round: null, verdict: null, id: 'Q',
+    priority: null, category: 'question', file: null, title: question.slice(0, 300),
+    needs: field('needs'), at: iso(fs.statSync(file).mtime), source: resultName,
+  };
 }
 
 // ---------------------------------------------------------------- the register
@@ -132,15 +184,22 @@ export function readRegister(file) {
   return lines;
 }
 
-// A line written by 0.3 has no `kind`: it was a review's.
-const keyOf = (l) => [l.plan, l.part, l.kind || 'review', l.round, l.file, l.title].map((v) => String(v ?? '')).join('\u0000');
+// A line written by 0.3 has no `kind`: it was a review's. A line with a `source` (an audit's or a
+// final review's batch, a question) is known by its file, whatever part logged it (D-86).
+const keyOf = (l) => (l.source
+  ? [l.plan, l.kind, l.source, l.id, l.title]
+  : [l.plan, l.part, l.kind || 'review', l.round, l.file, l.title]).map((v) => String(v ?? '')).join('\u0000');
 
-/** Append the part's findings that the register does not hold yet. Written whole, through a temporary file. */
-export function logPart(runFolder, part, registerFile, plan) {
+/**
+ * Append the part's findings that the register does not hold yet. Written whole, through a
+ * temporary file; a register that cannot be read stops it before anything is written.
+ */
+export function logPart(runFolder, part, registerFile, plan, { final = [], question = null } = {}) {
   if (!plan) throw new FindingsError('log needs --plan <run id>');
   const existing = readRegister(registerFile);
   const seen = new Set(existing.map(keyOf));
-  const lines = partLines(runFolder, part, plan);
+  const lines = partLines(runFolder, part, plan, { final });
+  if (question) lines.push(questionLine(runFolder, part, plan, question));
   const added = [];
   for (const l of lines) {
     const k = keyOf(l);
@@ -156,7 +215,7 @@ export function logPart(runFolder, part, registerFile, plan) {
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, registerFile);
   }
-  return { file: registerFile, part, rounds: roundFiles(runFolder, part).length, found: lines.length, added: added.length };
+  return { file: registerFile, part, rounds: roundFiles(runFolder, part, { final }).length, found: lines.length, added: added.length };
 }
 
 /**
@@ -202,7 +261,7 @@ export function repeated(files, { min = 2 } = {}) {
 // ---------------------------------------------------------------- the command line
 
 const USAGE = `usage:
-  node findings.mjs log <run folder> <part> <findings.jsonl> --plan <run id>
+  node findings.mjs log <run folder> <part> <findings.jsonl> --plan <run id> [--final <repo>[,<repo>…]] [--question <result file>]
   node findings.mjs repeated <findings.jsonl> [<findings.jsonl> ...] [--min <n>]`;
 
 export function main(argv) {
@@ -211,7 +270,7 @@ export function main(argv) {
     const opts = {};
     const args = [];
     for (let n = 0; n < rest.length; n += 1) {
-      if (rest[n] === '--plan' || rest[n] === '--min') {
+      if (['--plan', '--min', '--final', '--question'].includes(rest[n])) {
         if (rest[n + 1] === undefined) throw new FindingsError(`${rest[n]} needs a value\n${USAGE}`);
         opts[rest[n].slice(2)] = rest[n + 1];
         n += 1;
@@ -222,7 +281,8 @@ export function main(argv) {
       }
     }
     if (cmd === 'log' && args.length === 3) {
-      process.stdout.write(`${JSON.stringify(logPart(args[0], args[1], args[2], opts.plan))}\n`);
+      const final = opts.final ? opts.final.split(',').map((r) => r.trim()).filter(Boolean) : [];
+      process.stdout.write(`${JSON.stringify(logPart(args[0], args[1], args[2], opts.plan, { final, question: opts.question ?? null }))}\n`);
       return 0;
     }
     if (cmd === 'repeated' && args.length >= 1) {

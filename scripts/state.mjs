@@ -7,8 +7,17 @@
 //
 // Node 18 or later, no dependencies. The time always comes from this
 // machine's clock, in UTC: an event never carries its own time, and the
-// token "$now" anywhere in an event's values is replaced by it. Each event
-// applied also adds one line to events.jsonl next to the state (the trace, D-84).
+// token "$now" anywhere in an event's values is replaced by it. One exception
+// (D-86): the `session` event that adopts a card's session may carry
+// `createdAt`, the session's creation time as get_session gives it, which
+// becomes the part's `startedAt`; it is never in the future. (The other
+// exception is the rows script's --at, scripts/decisions.mjs.)
+// Each event applied also adds one line to events.jsonl next to the state
+// (the trace, D-84). Since 0.5 the trace is not for the trace alone (D-86):
+// `trace.origin` and `trace.turn` decide whether an event of the person's
+// turn is taken (the first event of each turn of the person carries `person`
+// or the person's `words`), and `trace.start` decides `startedAt`, with the
+// part's session.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,6 +47,12 @@ export const TRACE_ORIGINS = ['person', 'session', 'notification'];
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
 const TRACE_DECISION_MAX = 300;
+// The coordinator's own events, kept apart from the person's `presses` since 0.5 (D-86).
+// `coordinatorEvents` also marks a state that 0.5 started, as `coordinators` marks one of 0.3.1.
+export const COORDINATOR_EVENTS = ['proposal', 'launch'];
+// `reviewer_usage` (D-86): `r<n> <amount>` per review round, `c<n> <amount>` per Critic round,
+// the amount `<number> USD`, `<integer> tokens`, or `?` when the round's result gave none.
+const USAGE_ENTRY_RE = /^([rc])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)$/i;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
 const FUTURE_ALLOWED = new Set(['resumeAt']);
@@ -49,8 +64,8 @@ const SESSION_NAME_MAX = 24;
 // The parts change only through `parts` (by id) and the part events.
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep']);
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -62,6 +77,44 @@ export class StateError extends Error {
 /** The current time, UTC, to the second: 2026-12-03T14:00:00Z. */
 export function nowIso(date = new Date()) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+/** A state that 0.5 started: it has `coordinatorEvents` (D-86), as one of 0.3.1 has `coordinators`. */
+export function isV05(state) {
+  return state !== null && typeof state === 'object' && Array.isArray(state.coordinatorEvents);
+}
+
+/**
+ * A result's `reviewer_usage` (D-86): `r1 0.84 USD; r2 41200 tokens; c1 ?`, one entry per review
+ * round (r1 to r<rounds>) and per Critic round (c1 to c<criticRounds>), each once, separated by `;`.
+ * `?` is a round whose result gave no usage: not measured, never 0. Returns
+ * `[{ round: "r1", usd, tokens }]`, with `usd` and `tokens` null where the entry does not give them.
+ */
+export function parseReviewerUsage(text, { rounds = null, criticRounds = 0 } = {}) {
+  const shape = 'r<n> <number> USD | r<n> <integer> tokens | r<n> ?, one per review round, and c<n> for each Critic round, separated by «;»';
+  if (typeof text !== 'string' || !text.trim()) throw new StateError(`"reviewerUsage" is the result's reviewer_usage line: ${shape}`);
+  const out = [];
+  const seen = new Set();
+  for (const raw of text.split(';').map((x) => x.trim()).filter(Boolean)) {
+    const m = USAGE_ENTRY_RE.exec(raw);
+    if (!m) throw new StateError(`"reviewerUsage": «${raw}» is not ${shape}`);
+    const round = `${m[1].toLowerCase()}${m[2]}`;
+    if (seen.has(round)) throw new StateError(`"reviewerUsage": ${round} is given twice`);
+    seen.add(round);
+    const usd = m[4] !== undefined ? Number(m[4]) : null;
+    const tokens = m[5] !== undefined ? Number(m[5]) : null;
+    if (usd === 0 || tokens === 0) throw new StateError(`"reviewerUsage": «${raw}»: 0 is not a measure; a round whose result gave no usage is «${round} ?»`);
+    out.push({ round, usd, tokens });
+  }
+  if (rounds !== null) {
+    const want = [...Array.from({ length: rounds }, (_, n) => `r${n + 1}`), ...Array.from({ length: criticRounds }, (_, n) => `c${n + 1}`)];
+    const missing = want.filter((r) => !seen.has(r));
+    const extra = [...seen].filter((r) => !want.includes(r));
+    if (missing.length || extra.length) {
+      throw new StateError(`"reviewerUsage" has one entry per round, r1 to r${rounds}${criticRounds ? ` and c1 to c${criticRounds}` : ''}: ${missing.length ? `missing ${missing.join(', ')}` : ''}${missing.length && extra.length ? '; ' : ''}${extra.length ? `no such round ${extra.join(', ')}` : ''}`);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- reading
@@ -372,6 +425,15 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   const v031 = Array.isArray(state.coordinators);
   const legacy = !v031;
   if (state.coordinators !== undefined && !v031) errors.push('coordinators: must be a list');
+  // `coordinatorEvents` marks a state that 0.5 started (D-86): the proposal and the launch, apart from
+  // the person's `presses`. A state of 0.4 or before goes on without it.
+  const v05 = isV05(state);
+  if (state.coordinatorEvents !== undefined && !v05) errors.push('coordinatorEvents: must be a list');
+  if (v05) {
+    state.coordinatorEvents.forEach((e, n) => {
+      if (!isObj(e) || typeof e.at !== 'string' || !COORDINATOR_EVENTS.includes(e.what)) errors.push(`coordinatorEvents[${n}]: must be { at, what: ${COORDINATOR_EVENTS.join(' | ')}, turn }`);
+    });
+  }
 
   const launched = LAUNCHED.includes(state.status);
   if (launched) {
@@ -414,8 +476,12 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     checkPrep(part, label, errors);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
-      if (v031 && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "${part.status}"`);
+      // A part at work has no `startedAt` until its start goes out: its session, a card's session
+      // adopted, a message to its session or the subagent (D-86). A part done had one.
+      if (v031 && part.status === 'done' && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "done"`);
+      if (part.startedAt !== null && part.startedAt !== undefined && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: a time, or null until the part's start goes out`);
     }
+    if (part.status === 'done' && v05 && !Array.isArray(part.reviewerUsage)) errors.push(`${label}.reviewerUsage: missing in a part "done" of a 0.5 state (the result's reviewer_usage, D-86)`);
     if (part.status === 'done' && v031) {
       if (!isObj(part.endSha) || Object.keys(part.endSha).length === 0) errors.push(`${label}.endSha: missing in a part "done"`);
       if (!isObj(part.verified)) errors.push(`${label}.verified: missing in a part "done"`);
@@ -525,16 +591,50 @@ function findPart(state, id, event) {
   return part;
 }
 
-function addPress(state, what, now) {
+/**
+ * A `presses` entry: the person's message or button. In a 0.5 state each holds its turn
+ * (`trace.turn`), and a turn of the person holds one entry, the first event's (D-86).
+ */
+function addPress(state, what, now, turn = null) {
   if (!Array.isArray(state.presses)) state.presses = [];
-  state.presses.push({ at: now, what });
+  if (!isV05(state)) { state.presses.push({ at: now, what }); return; }
+  if (turn !== null && state.presses.some((p) => isObj(p) && p.turn === turn)) return;
+  state.presses.push({ at: now, what, turn });
 }
 
-function personSpoke(state, what, now) {
+function personSpoke(state, what, now, turn = null) {
   state.messagesSinceUser = 0;
   state.wakesSinceUser = 0;
   state.warnedAt8 = null;
-  addPress(state, what, now);
+  addPress(state, what, now, turn);
+}
+
+/**
+ * The `presses` entry an event writes, or null: `person`, or the person's yes in `words`
+ * (`approve`, `propose` with `words`, `addendum` with `words`). A `reopen`'s `words` are the
+ * person's report, written after the `update` with `person` that opens its turn: no entry.
+ */
+function pressOf(ev) {
+  if (typeof ev.person === 'string' && ev.person) return ev.person;
+  if (typeof ev.words !== 'string' || !ev.words) return null;
+  if (ev.event === 'approve' || ev.event === 'propose') return 'approve';
+  if (ev.event === 'addendum') return 'approve addendum';
+  return null;
+}
+
+/**
+ * A turn of the person (D-86), in a 0.5 state: an event with `trace.origin: "person"` names its
+ * `trace.turn`, and is taken only when that turn already has its `presses` entry or the event
+ * writes it (`person`, or the yes in `words`). A second event of the turn passes, adding nothing.
+ */
+function checkTurn(s, ev) {
+  if (!isV05(s)) return;
+  const t = isObj(ev.trace) ? ev.trace : {};
+  if (t.origin !== 'person') return;
+  if (typeof t.turn !== 'string' || !t.turn) throw new StateError('an event of the person\'s turn ("trace.origin": "person") names its turn: "trace.turn"');
+  if (pressOf(ev) !== null) return;
+  const has = (Array.isArray(s.presses) ? s.presses : []).some((p) => isObj(p) && p.turn === t.turn);
+  if (!has) throw new StateError(`turn ${t.turn} of the person has no presses entry yet: its first event carries "person" (or the person's yes in "words"), D-86`);
 }
 
 function newPartFields(part) {
@@ -575,12 +675,18 @@ function switchCoordinator(state, coordinator, now) {
   state.coordinator = { sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null };
 }
 
-// `trace` is only for events.jsonl: it never enters the state.
-function checkTrace(trace) {
+// `trace` goes to events.jsonl, and since 0.5 also decides (D-86): `origin` and `turn` whether an
+// event of the person's turn is taken (its `turn` goes into the presses entry), `start` the part's
+// `startedAt` at a `next`. It never enters the state otherwise.
+function checkTrace(trace, now) {
   if (trace === undefined) return;
-  if (!isObj(trace)) throw new StateError('"trace" is { origin, decision, start }, each optional');
+  if (!isObj(trace)) throw new StateError('"trace" is { origin, turn, decision, start }, each optional');
   for (const k of Object.keys(trace)) {
-    if (!['origin', 'decision', 'start'].includes(k)) throw new StateError(`"trace" has no field "${k}": only origin, decision and start`);
+    if (!['origin', 'turn', 'decision', 'start'].includes(k)) throw new StateError(`"trace" has no field "${k}": only origin, turn, decision and start`);
+  }
+  if (trace.turn !== undefined && trace.turn !== null) {
+    if (typeof trace.turn !== 'string' || !TIME_RE.test(trace.turn) || Number.isNaN(Date.parse(trace.turn))) throw new StateError(`"trace.turn" is the turn's id: the UTC time the turn's first message of reads printed (date -u +%Y-%m-%dT%H:%M:%SZ); got "${trace.turn}"`);
+    if (Date.parse(trace.turn) > Date.parse(now)) throw new StateError(`"trace.turn" ${trace.turn} is in the future (now ${now})`);
   }
   if (trace.origin !== undefined && trace.origin !== null && !TRACE_ORIGINS.includes(trace.origin)) throw new StateError(`"trace.origin" must be one of ${TRACE_ORIGINS.join(', ')}; got "${trace.origin}"`);
   if (trace.start !== undefined && trace.start !== null && !TRACE_STARTS.includes(trace.start)) throw new StateError(`"trace.start" must be one of ${TRACE_STARTS.join(', ')}; got "${trace.start}"`);
@@ -591,18 +697,20 @@ function checkTrace(trace) {
 
 /**
  * The line an applied event adds to events.jsonl (12, D-84): when, what opened the turn, the part,
- * the decision, the counters as the event left them, and how a session was reached. Without a
- * `trace.origin`, an event with `person` came from the person and one with `wake` from a session.
+ * the decision, the counters as the event left them, and how a session was reached; since 0.5 also
+ * the person's `turn` (D-86). Without a `trace.origin`, an event with `person` or the person's yes in
+ * `words` came from the person, and one with `wake` from a session.
  */
 export function traceLine(state, ev, now) {
   const t = isObj(ev.trace) ? ev.trace : {};
   const partId = typeof ev.part === 'string' ? ev.part : (state.current ?? null);
   const part = (state.parts || []).find((p) => isObj(p) && p.id === partId) || null;
-  const origin = t.origin ?? (ev.person !== undefined ? 'person' : ev.wake === true ? 'session' : null);
+  const origin = t.origin ?? (pressOf(ev) !== null || ev.person !== undefined ? 'person' : ev.wake === true ? 'session' : null);
   return {
     at: now,
     event: ev.event,
     origin,
+    turn: t.turn ?? null,
     part: partId,
     decision: t.decision ?? null,
     start: t.start ?? null,
@@ -625,7 +733,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   if (!isObj(rawEvent)) throw new StateError('the event must be a JSON object');
   const ev = replaceNow(rawEvent, now);
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
-  checkTrace(ev.trace);
+  checkTrace(ev.trace, now);
+  const turn = isObj(ev.trace) && typeof ev.trace.turn === 'string' ? ev.trace.turn : null;
   let s = state === null ? null : structuredClone(state);
 
   if (ev.event === 'propose') {
@@ -661,8 +770,15 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.wakesSinceUser = 0;
     s.warnedAt8 = null;
     s.lastSentAt = null;
-    s.presses = before ? before.presses || [] : [];
-    addPress(s, 'proposal', now);
+    // `presses` holds the person's messages alone; the proposal and the launch are the coordinator's
+    // (D-86). A proposal of 0.4 proposed again moves its own into `coordinatorEvents`, which marks the state 0.5.
+    const kept = before ? before.presses || [] : [];
+    s.presses = kept.filter((p) => !(isObj(p) && COORDINATOR_EVENTS.includes(p.what) && p.turn === undefined));
+    s.coordinatorEvents = [
+      ...(Array.isArray(before?.coordinatorEvents) ? before.coordinatorEvents : []),
+      ...kept.filter((p) => isObj(p) && COORDINATOR_EVENTS.includes(p.what) && p.turn === undefined).map((p) => ({ at: p.at, what: p.what, turn: null })),
+      { at: now, what: 'proposal', turn },
+    ];
     s.coordinators = before?.coordinators || [];
     if (isObj(s.coordinator) && s.coordinator.sessionId) switchCoordinator(s, s.coordinator, now);
     s.startedAt = before?.startedAt || now;
@@ -670,11 +786,12 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       // A yes to a dry run's table: the proposal is written already approved, as its first write.
       s.proposal.approvedAt = now;
       s.proposal.words = ev.words;
-      addPress(s, 'approve', now);
+      addPress(s, 'approve', now, turn);
     }
   } else {
     if (!isObj(s)) throw new StateError(`event "${ev.event}" needs an existing state`);
   }
+  checkTurn(s, ev);
   if (ev.answers !== undefined && ev.event !== 'approve') applyAnswers(s, ev.answers, now);
 
   if (ev.event === 'approve') {
@@ -686,7 +803,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     }
     s.proposal.approvedAt = now;
     s.proposal.words = ev.words;
-    personSpoke(s, 'approve', now);
+    personSpoke(s, 'approve', now, turn);
   }
 
   if (ev.event === 'revise') {
@@ -707,8 +824,9 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.current = part.id;
     part.status = 'working';
     part.startSha = ev.startSha;
-    part.startedAt = now;
-    addPress(s, 'launch', now);
+    // `startedAt` waits for the start to go out: the `session` event after start_session (D-86).
+    // The launch is the coordinator's event, not the person's: a state of 0.4 keeps no entry for it.
+    if (isV05(s)) s.coordinatorEvents.push({ at: now, what: 'launch', turn });
   }
 
   if (ev.event === 'next') {
@@ -718,7 +836,11 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     newPartFields(part);
     part.status = 'working';
     part.startSha = ev.startSha;
-    if (!part.startedAt) part.startedAt = now;
+    // A start by message goes out with this event when the part already has its session (a shared
+    // one, `per-plan`, or one opened earlier), and so does the subagent's (D-81), which has none.
+    // A part whose session starts after this event gets its `startedAt` from the `session` event (D-86).
+    const start = isObj(ev.trace) ? ev.trace.start : null;
+    if (!part.startedAt && (sessionIdOf(part) !== null || start === 'subagent')) part.startedAt = now;
     s.current = part.id;
   }
 
@@ -726,6 +848,15 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     const part = findPart(s, ev.part, 'session');
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
+    // A card's session is adopted at its first event, after it started: `createdAt` is its creation
+    // time as get_session gives it, the moment the part's start went out (D-86).
+    if (ev.createdAt !== undefined) {
+      if (typeof ev.createdAt !== 'string' || !TIME_RE.test(ev.createdAt) || Number.isNaN(Date.parse(ev.createdAt))) throw new StateError(`"createdAt" is the session's creation time as get_session gives it, in UTC; got "${ev.createdAt}"`);
+      if (Date.parse(ev.createdAt) > Date.parse(now)) throw new StateError(`"createdAt" ${ev.createdAt} is in the future (now ${now})`);
+      const approved = s.proposal?.approvedAt;
+      if (typeof approved === 'string' && Date.parse(ev.createdAt) < Date.parse(approved)) throw new StateError(`"createdAt" ${ev.createdAt} is before the table's approval (${approved}): not this run's session`);
+    }
+    if (part.status === 'working' && !part.startedAt && given.id) part.startedAt = ev.createdAt ?? now;
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
       const before = sessionIdOf(p);
@@ -749,7 +880,12 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (Array.isArray(s.coordinators) && isObj(part.critic) && (!isCount(ev.criticRounds) || ev.criticRounds === 0)) {
       throw new StateError(`part ${part.id} has a Critic: "done" needs "criticRounds", the number of Critic rounds`);
     }
+    // The result's reviewer_usage, in its fixed shape, one entry per round (D-86); required in a 0.5 state.
+    let usage = null;
+    if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
+    else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
     newPartFields(part);
+    if (usage !== null) part.reviewerUsage = usage;
     part.status = 'done';
     part.endSha = ev.endSha;
     part.rounds = ev.rounds;
@@ -770,7 +906,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   if (ev.coordinator !== undefined && ev.event !== 'propose') switchCoordinator(s, ev.coordinator, now);
   if (ev.person !== undefined) {
     if (typeof ev.person !== 'string' || !ev.person) throw new StateError('"person" is what the person said or pressed, as a short text');
-    personSpoke(s, ev.person, now);
+    personSpoke(s, ev.person, now, turn);
   }
   if (ev.wake === true) s.wakesSinceUser = (s.wakesSinceUser ?? 0) + 1;
   if (ev.sent !== undefined) {
@@ -914,7 +1050,7 @@ function applyAddendum(s, ev, now) {
     if (!ev.words) throw new StateError('"words" is the person\'s yes, verbatim');
     s.addendum.approvedAt = now;
     s.addendum.words = ev.words;
-    personSpoke(s, 'approve addendum', now);
+    personSpoke(s, 'approve addendum', now, isObj(ev.trace) && typeof ev.trace.turn === 'string' ? ev.trace.turn : null);
     return;
   }
   if (typeof ev.sheet !== 'string' || !ev.sheet) throw new StateError('"addendum" needs "sheet" (the sheet\'s path) and "addParts", or "words" for the yes');
@@ -976,7 +1112,7 @@ function applyReopen(s, ev, now) {
     const first = parts[0];
     first.status = 'working';
     first.startSha = Object.fromEntries(first.repos.map((r) => [r, ev.startSha[r] ?? null]));
-    first.startedAt = now;
+    // Its `startedAt` waits for its start to go out, as a launch's first part does (D-86).
     if (Object.values(first.startSha).some((sha) => !sha)) throw new StateError(`"startSha" must give a commit for each repo of ${first.id} (${first.repos.join(', ')})`);
     s.current = first.id;
     s.status = 'reopened';

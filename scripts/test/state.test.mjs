@@ -31,13 +31,21 @@ function proposedState() {
   }, { now: '2026-12-03T10:00:00Z' });
 }
 
-function runningState() {
+// A result's reviewer_usage for n review rounds and c Critic rounds (D-86).
+const USAGE = (n, c = 0) => [...Array.from({ length: n }, (_, k) => `r${k + 1} 0.5 USD`), ...Array.from({ length: c }, (_, k) => `c${k + 1} ?`)].join('; ');
+
+function launchedState() {
   let s = proposedState();
   s = applyEvent(s, { event: 'approve', words: 'sí, lanza' }, { now: '2026-12-03T10:01:00Z' });
   return applyEvent(s, {
     event: 'launch', part: 'A', startSha: { root: SHA('a') },
     set: { workerRunDir: 'C:/repo/.baton/worktrees/w/.baton/runs/demo', 'repos.root.baseSha': SHA('a') },
   }, { now: '2026-12-03T10:02:00Z' });
+}
+
+// Launched, with the first part's session started (its `startedAt`, D-86).
+function runningState() {
+  return applyEvent(launchedState(), { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
 }
 
 test('the template is valid', () => {
@@ -54,7 +62,7 @@ test('applying a done fills endSha, rounds, verified, doneAt, branchSha and the 
   const s = runningState();
   const done = applyEvent(s, {
     event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, verdict: 'OK', reviewerModel: 'claude-opus-5-5',
-    wake: true, rows: 2, supervisorDecisions: 1,
+    reviewerUsage: USAGE(2), wake: true, rows: 2, supervisorDecisions: 1,
   }, { now: NOW });
   const a = done.parts.find((p) => p.id === 'A');
   assert.equal(a.status, 'done');
@@ -77,18 +85,18 @@ test('applying a done fills endSha, rounds, verified, doneAt, branchSha and the 
 
 test('a done needs endSha and rounds, and only a part at work is done', () => {
   const s = runningState();
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', rounds: 1 }, { now: NOW }), StateError);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') } }, { now: NOW }), StateError);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW }), /only a part at work/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW }), StateError);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, reviewerUsage: USAGE(1) }, { now: NOW }), StateError);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW }), /only a part at work/);
 });
 
 test('a part with a Critic counts its Critic rounds apart from its review rounds (43)', () => {
   let s = runningState();
   s = applyEvent(s, { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
   // The reserved round after a late Critic FAIL: four review rounds over a limit of 3, and two Critic rounds.
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4 }, { now: NOW }), /criticRounds/);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1 }, { now: NOW }), /criticRounds/);
-  const done = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2 }, { now: NOW });
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
+  const done = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2, reviewerUsage: USAGE(4, 2) }, { now: NOW });
   const a = done.parts.find((p) => p.id === 'A');
   assert.equal(a.rounds, 4);
   assert.equal(a.criticRounds, 2);
@@ -99,7 +107,7 @@ test('a part with a Critic counts its Critic rounds apart from its review rounds
   assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.includes('criticRounds')));
   // A part without a Critic needs none, and a proposed part starts at 0.
   assert.equal(proposedState().parts[1].criticRounds, 0);
-  const plain = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW });
+  const plain = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   assert.deepEqual(validateState(plain, { now: new Date(NOW) }), []);
 });
 
@@ -330,7 +338,8 @@ test('the approval is written alone, first, and no launch goes without it (47)',
   assert.equal(a.proposal.approvedAt, NOW);
   assert.equal(a.proposal.words, 'sí, lanza');
   assert.equal(a.status, 'proposed');
-  assert.deepEqual(a.presses.map((p) => p.what), ['proposal', 'approve']);
+  assert.deepEqual(a.presses.map((p) => p.what), ['approve']);
+  assert.deepEqual(a.coordinatorEvents.map((p) => p.what), ['proposal']);
   assert.throws(() => applyEvent(a, { event: 'approve', words: 'sí' }, { now: NOW }), /already approved/);
   // A launched run without its worker folder or base is not valid.
   const bad = applyEvent(a, { event: 'launch', part: 'A', startSha: { root: SHA('a') } }, { now: NOW });
@@ -353,7 +362,8 @@ test('a proposal proposed again counts its revision and keeps its delegations', 
 test('a dry run\'s yes writes the proposal already approved', () => {
   const s = applyEvent(null, { event: 'propose', words: 'sí', state: { ...proposedState(), proposal: undefined } }, { now: NOW });
   assert.equal(s.proposal.approvedAt, NOW);
-  assert.deepEqual(s.presses.map((p) => p.what), ['proposal', 'approve']);
+  assert.deepEqual(s.presses.map((p) => p.what), ['approve']);
+  assert.deepEqual(s.coordinatorEvents.map((p) => p.what), ['proposal']);
 });
 
 test('a word of the person resets the counts and leaves a press', () => {
@@ -365,7 +375,7 @@ test('a word of the person resets the counts and leaves a press', () => {
   assert.equal(s.wakesSinceUser, 0);
   assert.equal(s.messagesSinceUser, 0);
   assert.equal(s.warnedAt8, null);
-  assert.deepEqual(s.presses.at(-1), { at: NOW, what: 'Continue' });
+  assert.deepEqual(s.presses.at(-1), { at: NOW, what: 'Continue', turn: null });
   // A refused message is undone.
   s = applyEvent(s, { event: 'update', sent: 1 }, { now: NOW });
   s = applyEvent(s, { event: 'update', sent: -1 }, { now: NOW });
@@ -390,7 +400,7 @@ test('a session keeps its id, transcript, the actual model and the coordinators'
 });
 
 test('a session the part lost is kept in replacedSessions, before and after its replacement starts (D-81)', () => {
-  let s = runningState();
+  let s = launchedState();
   s = applyEvent(s, { event: 'session', part: 'A', sent: 1, session: { id: 'local_s1', name: 'baton-demo-a' } }, { now: NOW });
   // The watchdog's «Start a new session for A»: the first write message clears the id, with the start.
   s = applyEvent(s, { event: 'update', parts: { A: { session: { name: 'baton-demo-a', id: null } } } }, { now: NOW });
@@ -513,12 +523,12 @@ test('applying an event adds its line to events.jsonl: when, origin, part, decis
   const file = path.join(dir, 'state.json');
   const trace = path.join(dir, 'events.jsonl');
   fs.writeFileSync(file, JSON.stringify(runningState()));
-  applyFile(file, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, wake: true, rows: 1, trace: { decision: 'review OK, next part' } }, { now: new Date(NOW) });
+  applyFile(file, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, reviewerUsage: USAGE(2), wake: true, rows: 1, trace: { decision: 'review OK, next part' } }, { now: new Date(NOW) });
   let lines = fs.readFileSync(trace, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines.length, 1);
   assert.deepEqual(lines[0], {
-    at: NOW, event: 'done', origin: 'session', part: 'A', decision: 'review OK, next part', start: null, status: 'running',
-    counters: { messagesSinceUser: 0, wakesSinceUser: 1, presses: 3, part: { rows: 1, supervisorDecisions: 0, rounds: 2, criticRounds: 0, retries: 0 } },
+    at: NOW, event: 'done', origin: 'session', turn: null, part: 'A', decision: 'review OK, next part', start: null, status: 'running',
+    counters: { messagesSinceUser: 0, wakesSinceUser: 1, presses: 1, part: { rows: 1, supervisorDecisions: 0, rounds: 2, criticRounds: 0, retries: 0 } },
     coordinator: 'local_coord1',
   });
   // A list of events adds one line each, in order, with the counters each one left; the state is written first.
@@ -551,12 +561,12 @@ test('a list of events is applied in order and written once, or not at all', () 
   fs.writeFileSync(file, JSON.stringify(runningState()));
   const before = fs.readFileSync(file, 'utf8');
   assert.throws(() => applyFile(file, [
-    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, wake: true },
+    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true },
     { event: 'next', part: 'B' },
   ]), /event 2 of 2: .*startSha.*nothing was written/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   const out = applyFile(file, [
-    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, wake: true, rows: 1 },
+    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true, rows: 1 },
     { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1 },
   ]);
   assert.equal(out.current, 'B');
@@ -630,9 +640,10 @@ const fixPart = (n, extra = {}) => ({
 
 function deliveredState() {
   let s = runningState();
-  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1 }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   s = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
-  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1 }, { now: NOW });
+  s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' } }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   return applyEvent(s, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } }, { now: NOW });
 }
 
@@ -655,7 +666,7 @@ test('"he visto esto en la PR" reopens a delivered run with FIX-1 at work, and t
   const fix = r.parts.find((p) => p.id === 'FIX-1');
   assert.equal(fix.status, 'working');
   assert.deepEqual(fix.startSha, { root: SHA('c') });
-  assert.equal(fix.startedAt, LATER);
+  assert.equal(fix.startedAt, null, 'its start goes out after the reopen (D-86)');
   assert.deepEqual(fix.added, { kind: 'fix', at: LATER });
   assert.equal(fix.rows, 0);
   assert.deepEqual(r.reopens, [{ at: LATER, kind: 'fix', words, from: 'delivered', parts: ['FIX-1'], startSha: { root: SHA('c') }, deliveredAt: null }]);
@@ -671,9 +682,12 @@ test('"he visto esto en la PR" reopens a delivered run with FIX-1 at work, and t
   assert.equal(two.parts.find((p) => p.id === 'FIX-2').status, 'pending');
   assert.equal(two.reopens[1].from, 'reopened');
   // FIX-1 and FIX-2 done, then the redelivery: the reopenings get their deliveredAt.
-  let s = applyEvent(two, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1 }, { now: LATER });
+  let s = applyEvent(two, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LATER });
+  assert.equal(s.parts.find((p) => p.id === 'FIX-1').startedAt, LATER);
+  s = applyEvent(s, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
   s = applyEvent(s, { event: 'next', part: 'FIX-2', startSha: { root: SHA('d') } }, { now: LATER });
-  s = applyEvent(s, { event: 'done', part: 'FIX-2', endSha: { root: SHA('e') }, rounds: 2 }, { now: LATER });
+  s = applyEvent(s, { event: 'session', part: 'FIX-2', session: { id: 'local_f2', name: 'baton-demo-f2' } }, { now: LATER });
+  s = applyEvent(s, { event: 'done', part: 'FIX-2', endSha: { root: SHA('e') }, rounds: 2, reviewerUsage: USAGE(2) }, { now: LATER });
   assert.deepEqual(validateState(s, { now: new Date(LATER) }), []);
   s = applyEvent(s, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER });
   s = applyEvent(s, { event: 'update', set: { status: 'delivered', 'closing.phase': null } }, { now: LATER });
@@ -778,7 +792,8 @@ test('an addendum left pending does not block a FIX: it waits for the redelivery
     assert.deepEqual(validateState(r, { now: new Date(LAST) }), []);
     // While the FIX works, the addendum may be neither proposed again nor approved.
     assert.throws(() => applyEvent(r, { event: 'addendum', words: 'sí' }, { now: LAST }), /delivered/);
-    let s = applyEvent(r, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1 }, { now: LAST });
+    let s = applyEvent(r, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LAST });
+    s = applyEvent(s, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LAST });
     s = applyEvent(s, { event: 'update', set: { status: 'delivered' } }, { now: LAST });
     if (!s.addendum.approvedAt) s = applyEvent(s, { event: 'addendum', words: 'sí, ahora' }, { now: LAST });
     const launched = applyEvent(s, { event: 'reopen', kind: 'addendum', words: 'sí', startSha: { root: SHA('d') } }, { now: LAST });
@@ -789,4 +804,148 @@ test('an addendum left pending does not block a FIX: it waits for the redelivery
   const late = applyEvent(proposed, fixEv, { now: LATER });
   late.addendum.proposedAt = LAST;
   assert.ok(validateState(late, { now: new Date(LAST) }).some((e) => e.startsWith('addendum: proposed or approved while')));
+});
+
+// ---------------------------------------------------------------- 0.5: presses, turns, startedAt, reviewer_usage (D-86)
+
+const T0 = '2026-12-03T09:59:00Z';
+const T1 = '2026-12-03T10:00:30Z';
+const T2 = '2026-12-03T10:04:00Z';
+
+test('the proposal and the launch go to coordinatorEvents, never to presses, and mark a 0.5 state (D-86)', () => {
+  let s = applyEvent(null, { event: 'propose', person: '/baton:run docs/plans/demo.md', trace: { origin: 'person', turn: T0 }, state: proposedState() }, { now: '2026-12-03T10:00:00Z' });
+  assert.deepEqual(s.coordinatorEvents, [{ at: '2026-12-03T10:00:00Z', what: 'proposal', turn: T0 }]);
+  assert.deepEqual(s.presses, [{ at: '2026-12-03T10:00:00Z', what: '/baton:run docs/plans/demo.md', turn: T0 }]);
+  s = applyEvent(s, { event: 'approve', words: 'sí, lanza', trace: { origin: 'person', turn: T1 } }, { now: '2026-12-03T10:01:00Z' });
+  s = applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') }, trace: { origin: 'person', turn: T1 } }, { now: '2026-12-03T10:02:00Z' });
+  assert.deepEqual(s.presses.map((p) => [p.what, p.turn]), [['/baton:run docs/plans/demo.md', T0], ['approve', T1]]);
+  assert.deepEqual(s.coordinatorEvents.map((e) => [e.what, e.turn]), [['proposal', T0], ['launch', T1]]);
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  // `set`, `push` and `update` may not write them.
+  for (const k of ['coordinatorEvents', 'presses']) assert.throws(() => applyEvent(s, { event: 'update', set: { [k]: [] } }, { now: NOW }), /may not set/);
+  // A proposal of 0.4 proposed again moves its own entries out of presses.
+  const old = structuredClone(s);
+  delete old.coordinatorEvents;
+  old.status = 'proposed';
+  old.proposal.approvedAt = null;
+  old.presses = [{ at: '2026-12-03T09:00:00Z', what: 'proposal' }, { at: '2026-12-03T09:30:00Z', what: 'change: B a opus' }];
+  const again = applyEvent(old, { event: 'propose', person: 'change', state: proposedState() }, { now: NOW });
+  assert.deepEqual(again.presses.map((p) => p.what), ['change: B a opus', 'change']);
+  assert.deepEqual(again.coordinatorEvents.map((e) => e.what), ['proposal', 'proposal']);
+});
+
+test('a turn of the person leaves exactly one presses entry: its first event carries person or words (D-86)', () => {
+  let s = runningState();
+  // A first event of the person's turn without person or words is refused; without its turn, too.
+  assert.throws(() => applyEvent(s, { event: 'update', set: { archiveSessions: false }, trace: { origin: 'person', turn: T2 } }, { now: NOW }), /no presses entry yet/);
+  assert.throws(() => applyEvent(s, { event: 'update', person: 'sigue', trace: { origin: 'person' } }, { now: NOW }), /trace\.turn/);
+  assert.throws(() => applyEvent(s, { event: 'update', person: 'sigue', trace: { origin: 'person', turn: '2099-01-01T00:00:00Z' } }, { now: NOW }), /future/);
+  assert.throws(() => applyEvent(s, { event: 'update', person: 'sigue', trace: { origin: 'person', turn: 'turn-1' } }, { now: NOW }), /turn's id/);
+  const before = s.presses.length;
+  s = applyEvent(s, { event: 'update', person: 'no archives', set: { archiveSessions: false }, trace: { origin: 'person', turn: T2 } }, { now: NOW });
+  assert.equal(s.presses.length, before + 1);
+  // A second event of the same turn without person passes and adds nothing; with person, it adds no second entry.
+  s = applyEvent(s, { event: 'update', sent: 1, trace: { origin: 'person', turn: T2 } }, { now: NOW });
+  s = applyEvent(s, { event: 'update', person: 'no archives', trace: { origin: 'person', turn: T2 } }, { now: NOW });
+  assert.equal(s.presses.length, before + 1);
+  assert.deepEqual(s.presses.at(-1), { at: NOW, what: 'no archives', turn: T2 });
+  // Another session's turn end is no turn of the person.
+  s = applyEvent(s, { event: 'update', wake: true, trace: { origin: 'session' } }, { now: NOW });
+  assert.equal(s.presses.length, before + 1);
+  // An approve with words is the first event of its turn, and writes the entry itself.
+  let p = proposedState();
+  p = applyEvent(p, { event: 'approve', words: 'sí, lanza', trace: { origin: 'person', turn: T1 } }, { now: '2026-12-03T10:01:00Z' });
+  assert.deepEqual(p.presses.at(-1), { at: '2026-12-03T10:01:00Z', what: 'approve', turn: T1 });
+  // A reopen's words are the report, not a press: its turn opens with the update that carries person.
+  const d = deliveredState();
+  const fix = { event: 'reopen', kind: 'fix', words: 'He visto esto en la PR', startSha: { root: SHA('c') }, addParts: [fixPart(1)], trace: { origin: 'person', turn: T2 } };
+  assert.throws(() => applyEvent(d, fix, { now: LATER }), /no presses entry yet/);
+  const opened = applyEvent(d, { event: 'update', person: 'he visto esto en la PR', trace: { origin: 'person', turn: T2 } }, { now: LATER });
+  assert.equal(applyEvent(opened, fix, { now: LATER }).presses.length, opened.presses.length);
+  // A state of 0.4 (no coordinatorEvents) keeps its rules: no turn asked.
+  const old = structuredClone(runningState());
+  delete old.coordinatorEvents;
+  assert.doesNotThrow(() => applyEvent(old, { event: 'update', sent: 1, trace: { origin: 'person' } }, { now: NOW }));
+  // The trace line names the turn.
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify(runningState()));
+  applyFile(file, [{ event: 'update', person: 'sigue', trace: { origin: 'person', turn: T2 } }, { event: 'update', sent: 1, trace: { origin: 'person', turn: T2 } }], { now: new Date(NOW) });
+  const lines = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => [l.origin, l.turn, l.counters.presses]), [['person', T2, 2], ['person', T2, 2]]);
+});
+
+test('startedAt is the moment a part\'s start goes out: session, card, message or subagent (D-86)', () => {
+  // The launch and a reopen write no startedAt, and the state is valid without it.
+  const launched = launchedState();
+  assert.equal(launched.parts[0].startedAt, null);
+  assert.deepEqual(validateState(launched, { now: new Date(NOW) }), []);
+  const reopened = applyEvent(deliveredState(), { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER });
+  assert.equal(reopened.parts.find((p) => p.id === 'FIX-1').startedAt, null);
+  assert.deepEqual(validateState(reopened, { now: new Date(LATER) }), []);
+  // The session event after start_session sets it; a later session (a replacement) keeps it.
+  let s = applyEvent(launched, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
+  assert.equal(s.parts[0].startedAt, '2026-12-03T10:03:00Z');
+  s = applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' } }, { now: NOW });
+  assert.equal(s.parts[0].startedAt, '2026-12-03T10:03:00Z');
+  // A session on a part not at work (a session opened ahead) leaves it null.
+  assert.equal(applyEvent(launched, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' } }, { now: NOW }).parts[1].startedAt, null);
+  // A card: its session is adopted at its first event, with get_session's creation time.
+  const card = applyEvent(launched, { event: 'session', part: 'A', session: { id: null, name: 'baton-demo-a' }, trace: { start: 'card' } }, { now: '2026-12-03T10:03:00Z' });
+  assert.equal(card.parts[0].startedAt, null, 'a card not started yet has no start');
+  const adopted = applyEvent(card, { event: 'session', part: 'A', session: { id: 'local_card', name: 'baton-demo-a' }, createdAt: '2026-12-03T10:40:00Z' }, { now: NOW });
+  assert.equal(adopted.parts[0].startedAt, '2026-12-03T10:40:00Z');
+  assert.throws(() => applyEvent(card, { event: 'session', part: 'A', session: { id: 'local_card' }, createdAt: '2099-01-01T00:00:00Z' }, { now: NOW }), /future/);
+  assert.throws(() => applyEvent(card, { event: 'session', part: 'A', session: { id: 'local_card' }, createdAt: '2026-12-03T09:00:00Z' }, { now: NOW }), /before the table's approval/);
+  assert.throws(() => applyEvent(card, { event: 'session', part: 'A', session: { id: 'local_card' }, createdAt: 'ayer' }, { now: NOW }), /creation time/);
+  // next: a part without a session waits for its session event; a subagent's start sets it.
+  const done = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  assert.equal(applyEvent(done, { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'start_session' } }, { now: NOW }).parts[1].startedAt, null);
+  assert.equal(applyEvent(done, { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'subagent' } }, { now: NOW }).parts[1].startedAt, NOW);
+  // A per-plan run: the next part goes to the same session by message, and starts with the next.
+  let pp = applyEvent(proposedState(), { event: 'update', set: { sessions: 'per-plan' } }, { now: '2026-12-03T10:00:10Z' });
+  pp = applyEvent(pp, { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
+  pp = applyEvent(pp, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
+  pp = applyEvent(pp, { event: 'session', part: 'A', session: { id: 'local_one', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
+  assert.equal(pp.parts[1].startedAt, null, 'B shares the session, but has not started');
+  pp = applyEvent(pp, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  pp = applyEvent(pp, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: NOW });
+  assert.equal(pp.parts[1].startedAt, NOW);
+  assert.deepEqual(validateState(pp, { now: new Date(NOW) }), []);
+  // A part done without a start is not valid.
+  const bad = structuredClone(done);
+  bad.parts[0].startedAt = null;
+  assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.startedAt')));
+});
+
+test('reviewer_usage: a fixed shape, one entry per round, checked by done and kept in reviewerUsage (D-86)', () => {
+  const s = applyEvent(runningState(), { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
+  const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: usage, ...extra }, { now: NOW });
+  const ok = done('r1 1.84 USD; r2 41200 tokens; c1 ?');
+  assert.deepEqual(ok.parts[0].reviewerUsage, [
+    { round: 'r1', usd: 1.84, tokens: null }, { round: 'r2', usd: null, tokens: 41200 }, { round: 'c1', usd: null, tokens: null },
+  ]);
+  assert.deepEqual(validateState(ok, { now: new Date(NOW) }), []);
+  assert.doesNotThrow(() => done('r1 ?; r2 ?; c1 ?'));
+  // Malformed, 0, missing or extra rounds, a round twice: refused, and nothing is written.
+  for (const [bad, why] of [
+    ['r1 lots; r2 ?; c1 ?', /is not r<n>/],
+    ['r1 1.84; r2 ?; c1 ?', /is not r<n>/],
+    ['r1 0 USD; r2 ?; c1 ?', /0 is not a measure/],
+    ['r1 ?; c1 ?', /missing r2/],
+    ['r1 ?; r2 ?; r3 ?; c1 ?', /no such round r3/],
+    ['r1 ?; r2 ?', /missing c1/],
+    ['r1 ?; r1 ?; r2 ?; c1 ?', /twice/],
+    ['', /reviewer_usage/],
+  ]) assert.throws(() => done(bad), why, bad);
+  // In a 0.5 state a done without it is refused; a state of 0.4 goes on without it.
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1 }, { now: NOW }), /needs "reviewerUsage"/);
+  const old = structuredClone(s);
+  delete old.coordinatorEvents;
+  assert.doesNotThrow(() => applyEvent(old, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1 }, { now: NOW }));
+  // Only the done writes it.
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { reviewerUsage: [] } } }, { now: NOW }), /may not set/);
+  const missing = structuredClone(ok);
+  delete missing.parts[0].reviewerUsage;
+  assert.ok(validateState(missing, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.reviewerUsage')));
 });
