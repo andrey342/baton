@@ -918,6 +918,62 @@ test('startedAt is the moment a part\'s start goes out: session, card, message o
   assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.startedAt')));
 });
 
+test('a per-plan run\'s parts added after the delivery take the plan\'s session, and their starts by message set startedAt (D-86, review-1-r1 F-01)', () => {
+  const T = (m) => `2026-12-04T09:${String(m).padStart(2, '0')}:00Z`;
+  // A per-plan run, delivered: one session for every part.
+  let d = applyEvent(proposedState(), { event: 'update', set: { sessions: 'per-plan' } }, { now: '2026-12-03T10:00:10Z' });
+  d = applyEvent(d, { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
+  d = applyEvent(d, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
+  d = applyEvent(d, { event: 'session', part: 'A', session: { id: 'local_plan', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
+  d = applyEvent(d, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  d = applyEvent(d, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: NOW });
+  d = applyEvent(d, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  d = applyEvent(d, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } }, { now: NOW });
+
+  // A FIX: reopen leaves no startedAt; the message to the plan's session, with its session event, sets it.
+  let s = applyEvent(d, { event: 'reopen', kind: 'fix', words: 'He visto esto en la PR', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: T(0) });
+  const fix1 = () => s.parts.find((p) => p.id === 'FIX-1');
+  assert.equal(fix1().session.id, 'local_plan', 'the added part holds the plan\'s session');
+  assert.equal(fix1().startedAt, null);
+  assert.deepEqual(validateState(s, { now: new Date(T(0)) }), []);
+  s = applyEvent(s, { event: 'session', part: 'FIX-1', session: { id: 'local_plan', name: 'baton-demo-a' }, sent: 1, trace: { start: 'message' } }, { now: T(1) });
+  assert.equal(fix1().startedAt, T(1));
+  // A second FIX added while the first works waits with the same session; its next sets startedAt.
+  s = applyEvent(s, { event: 'reopen', kind: 'fix', words: 'y otra cosa', addParts: [fixPart(2)] }, { now: T(2) });
+  s = applyEvent(s, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(3) });
+  assert.deepEqual(validateState(s, { now: new Date(T(3)) }), []);
+  s = applyEvent(s, { event: 'next', part: 'FIX-2', startSha: { root: SHA('d') }, sent: 1, trace: { start: 'message' } }, { now: T(4) });
+  assert.equal(s.parts.find((p) => p.id === 'FIX-2').startedAt, T(4));
+  s = applyEvent(s, { event: 'done', part: 'FIX-2', endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(5) });
+  assert.deepEqual(validateState(s, { now: new Date(T(5)) }), []);
+
+  // An addendum of two parts in the same per-plan run: the first by its session event, the second by next.
+  const sheet = [
+    { id: 'C', title: 'Three', repos: ['root'], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+    { id: 'D', title: 'Four', repos: ['root'], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+  ];
+  let a = applyEvent(d, { event: 'addendum', sheet: 'docs/plans/demo-addendum.md', addParts: sheet }, { now: T(10) });
+  a = applyEvent(a, { event: 'addendum', words: 'Sí, añade estas partes' }, { now: T(11) });
+  a = applyEvent(a, { event: 'reopen', kind: 'addendum', words: 'Sí, añade estas partes', startSha: { root: SHA('c') } }, { now: T(12) });
+  assert.equal(a.parts.find((p) => p.id === 'C').startedAt, null);
+  a = applyEvent(a, { event: 'session', part: 'C', session: { id: 'local_plan', name: 'baton-demo-a' }, sent: 1, trace: { start: 'message' } }, { now: T(13) });
+  a = applyEvent(a, { event: 'done', part: 'C', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(14) });
+  a = applyEvent(a, { event: 'next', part: 'D', startSha: { root: SHA('d') }, sent: 1, trace: { start: 'message' } }, { now: T(15) });
+  a = applyEvent(a, { event: 'done', part: 'D', endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(16) });
+  assert.deepEqual(a.parts.filter((p) => p.added).map((p) => [p.id, p.startedAt]), [['C', T(13)], ['D', T(15)]]);
+  assert.deepEqual(validateState(a, { now: new Date(T(16)) }), []);
+
+  // The plan's session archived: the added part takes none, and its new session's event sets startedAt.
+  const archived = structuredClone(d);
+  for (const p of archived.parts) p.session.archived = true;
+  let n = applyEvent(archived, { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: T(20) });
+  assert.equal(n.parts.find((p) => p.id === 'FIX-1').session, null);
+  n = applyEvent(n, { event: 'session', part: 'FIX-1', session: { id: 'local_new', name: 'baton-demo-f1' }, trace: { start: 'start_session' } }, { now: T(21) });
+  assert.equal(n.parts.find((p) => p.id === 'FIX-1').startedAt, T(21));
+  // A per-part run's added part takes no session.
+  assert.equal(applyEvent(deliveredState(), { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER }).parts.find((p) => p.id === 'FIX-1').session, null);
+});
+
 test('reviewer_usage: a fixed shape, one entry per round, checked by done and kept in reviewerUsage (D-86)', () => {
   const s = applyEvent(runningState(), { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
   const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: usage, ...extra }, { now: NOW });

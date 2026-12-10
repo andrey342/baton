@@ -1024,13 +1024,30 @@ function refuseExtras(ev, what) {
   }
 }
 
-/** A part added after the delivery: the fields a proposed part gets, and who added it. */
-function addedPart(p, kind, now) {
+/**
+ * The session a `per-plan` run's parts share, while it is not archived: the one its latest part
+ * holds. Null in a `per-part` run, or when the plan's session is archived (a new one starts).
+ */
+function planSessionOf(s) {
+  if (s.sessions !== 'per-plan') return null;
+  const holder = [...s.parts].reverse().find((p) => sessionIdOf(p) !== null);
+  if (!holder || holder.session.archived === true) return null;
+  return holder.session;
+}
+
+/**
+ * A part added after the delivery: the fields a proposed part gets, and who added it. In a
+ * `per-plan` run it takes the plan's live session, as the launch gave it to every part then, so
+ * its start by message sets its `startedAt` (`next`, or the `session` event of the first one, D-86).
+ */
+function addedPart(s, p, kind, now) {
   if (!isObj(p) || typeof p.id !== 'string' || !p.id) throw new StateError('each part added needs its "id"');
   if (!Array.isArray(p.repos) || p.repos.length === 0) throw new StateError(`part ${p.id} needs "repos": the repos it works in`);
   const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
   part.status = 'pending';
   part.added = { kind, at: now };
+  const shared = planSessionOf(s);
+  if (shared && sessionIdOf(part) === null) part.session = structuredClone(shared);
   newPartFields(part);
   return part;
 }
@@ -1090,7 +1107,7 @@ function applyReopen(s, ev, now) {
   if (ev.kind === 'addendum') {
     if (ev.addParts !== undefined) throw new StateError('an addendum\'s parts come from the approved addendum, not from the event');
     if (!isObj(s.addendum) || !s.addendum.approvedAt) throw new StateError('no approved addendum: its table needs the person\'s yes first ("addendum" with "words")');
-    parts = s.addendum.parts.map((p) => addedPart(p, 'addendum', now));
+    parts = s.addendum.parts.map((p) => addedPart(s, p, 'addendum', now));
     Object.assign(entry, { sheet: s.addendum.sheet, hash: s.addendum.hash ?? null, approvedAt: s.addendum.approvedAt, revisions: s.addendum.revisions });
     s.addendum = null;
   } else {
@@ -1099,7 +1116,7 @@ function applyReopen(s, ev, now) {
     parts = ev.addParts.map((p) => {
       n += 1;
       if (!isObj(p) || p.id !== `FIX-${n}`) throw new StateError(`the next correction is FIX-${n}; got "${isObj(p) ? p.id : p}"`);
-      return addedPart(p, 'fix', now);
+      return addedPart(s, p, 'fix', now);
     });
   }
   for (const p of parts) {
@@ -1112,7 +1129,9 @@ function applyReopen(s, ev, now) {
     const first = parts[0];
     first.status = 'working';
     first.startSha = Object.fromEntries(first.repos.map((r) => [r, ev.startSha[r] ?? null]));
-    // Its `startedAt` waits for its start to go out, as a launch's first part does (D-86).
+    // Its `startedAt` waits for its start to go out, as a launch's first part does (D-86): the
+    // `session` event of its new session, or, sent to a `per-plan` run's live session by message,
+    // the `session` event with that session's id and `trace.start: "message"`.
     if (Object.values(first.startSha).some((sha) => !sha)) throw new StateError(`"startSha" must give a commit for each repo of ${first.id} (${first.repos.join(', ')})`);
     s.current = first.id;
     s.status = 'reopened';
