@@ -1094,6 +1094,7 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   assert.throws(() => done(4, 3, 2, one), /past criticRoundLimit 1/);
   // Each Critic round opens one at most, never more than the review rounds; a part with a Critic says how many (0 too).
   assert.throws(() => done(4, 1, 2), /each Critic round opens at most one/);
+  assert.throws(() => done(1, 3, 2), /more than the part's 1 review rounds/);
   assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: USAGE(2, 1) }, { now: NOW }), /needs "criticReviewRounds"/);
   assert.throws(() => applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(2) }, { now: NOW }), /has no Critic/);
   // Only the done writes the count, and validate checks the limit too.
@@ -1103,6 +1104,12 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   over.parts[0].criticRounds = 5;
   over.parts[0].rounds = 7;
   assert.ok(validateState(over, { now: new Date(NOW) }).some((e) => e.includes('critic rounds exhausted')));
+  const perCritic = structuredClone(atLimit);
+  perCritic.parts[0].criticRounds = 2;
+  assert.ok(validateState(perCritic, { now: new Date(NOW) }).some((e) => e.includes('each opens at most one')));
+  const fewRounds = structuredClone(atLimit);
+  fewRounds.parts[0].rounds = 2;
+  assert.ok(validateState(fewRounds, { now: new Date(NOW) }).some((e) => e.includes("more than the part's 2 review rounds")));
   const noLimit = structuredClone(atLimit);
   delete noLimit.criticRoundLimit;
   assert.ok(validateState(noLimit, { now: new Date(NOW) }).some((e) => e.startsWith('criticRoundLimit')));
