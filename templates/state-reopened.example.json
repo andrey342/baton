@@ -26,6 +26,7 @@
   "gates": ["npm run lint", { "run": "npm test", "ci": true }],
   "install": "npm ci",
   "reviewRounds": 3,
+  "criticRoundLimit": 3,
   "delivery": {
     "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"],
     "repos": { "backend": { "outcome": "pr", "url": "https://github.com/example/backend/pull/12" }, "root": { "outcome": "pr", "url": "https://github.com/example/root/pull/40" } },
@@ -63,7 +64,7 @@
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
       "endSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc", "root": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": "2026-11-01T12:58:00Z",
-      "rounds": 2, "criticRounds": 1, "reservedRound": null, "verdict": "OK", "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T12:57:30Z", "stalled": null,
+      "rounds": 2, "criticRounds": 1, "criticReviewRounds": 0, "verdict": "OK", "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T12:57:30Z", "stalled": null,
       "verified": { "at": "2026-11-01T12:58:00Z", "clean": true, "reviewerModel": "claude-opus-5-5", "deviations": [] },
       "reviewerUsage": [{ "round": "r1", "usd": 3.12, "tokens": null }, { "round": "r2", "usd": 1.40, "tokens": null }, { "round": "c1", "usd": null, "tokens": null }]
     },
@@ -76,7 +77,7 @@
       "session": { "id": "local_…", "name": "baton-example-f1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc" }, "endSha": null,
       "startedAt": "2026-11-02T09:01:00Z", "doneAt": null,
-      "rounds": 0, "criticRounds": 0, "reservedRound": null, "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null
+      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null
     }
   ],
   "current": "FIX-1",

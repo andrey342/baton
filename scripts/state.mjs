@@ -67,7 +67,7 @@ const SESSION_NAME_MAX = 24;
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -395,6 +395,25 @@ function checkFindingsHold(state, errors) {
 }
 
 /**
+ * The review rounds a Critic round opens (L13, D-88): each Critic round opens at most one (a FAIL's
+ * fixes, or the check of a PASS's P3 notes), they count apart from `reviewRounds`, and
+ * `criticRoundLimit` bounds them per set of rounds (the brief's, then a replan's). The reserved round
+ * of 0.3.1 to 0.4 (43, D-76) is gone: a 0.5 state has no `reservedRound`; an earlier one keeps it.
+ */
+function criticSets(part) {
+  return part.replanned === true ? 2 : 1;
+}
+
+function checkCriticRounds(state, part, label, errors) {
+  if (Object.prototype.hasOwnProperty.call(part, 'reservedRound')) errors.push(`${label}.reservedRound: a 0.5 state has no reserved round; the review rounds a Critic round opens count apart, in criticReviewRounds, up to criticRoundLimit (D-88)`);
+  const opened = part.criticReviewRounds;
+  if (!isCount(opened)) return;
+  if (isCount(part.rounds) && opened > part.rounds) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, more than the part's ${part.rounds} review rounds`);
+  if (isCount(part.criticRounds) && opened > part.criticRounds) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by ${part.criticRounds} Critic rounds; each opens at most one`);
+  if (isCount(state.criticRoundLimit) && opened > state.criticRoundLimit * criticSets(part)) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, past criticRoundLimit ${state.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted`);
+}
+
+/**
  * `tabs` (L10, D-87): the Terminal tabs this chat opened and has not closed yet, each
  * `{ id, title, part, by, openedAt }`. Whoever opens a tab closes it, since the app lets only the
  * session that opened one stop it: a tab of a part leaves the list when that part is done, and every
@@ -475,6 +494,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   // the person's `presses`. A state of 0.4 or before goes on without it.
   const v05 = isV05(state);
   if (state.coordinatorEvents !== undefined && !v05) errors.push('coordinatorEvents: must be a list');
+  // The most Critic rounds a part runs per set of rounds, and so the review rounds they open (L13, D-88).
+  if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the profile\'s, else 3)');
   if (v05) {
     state.coordinatorEvents.forEach((e, n) => {
       if (!isObj(e) || typeof e.at !== 'string' || !COORDINATOR_EVENTS.includes(e.what)) errors.push(`coordinatorEvents[${n}]: must be { at, what: ${COORDINATOR_EVENTS.join(' | ')}, turn }`);
@@ -512,8 +533,10 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!Array.isArray(part.repos)) errors.push(`${label}.repos: must be a list`);
     checkShaMap(part.startSha, `${label}.startSha`, errors, legacy);
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
-    // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43).
-    for (const k of ['rounds', 'criticRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43);
+    // `criticReviewRounds`, the review rounds among `rounds` that a Critic round opened (L13, D-88).
+    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    if (v05) checkCriticRounds(state, part, label, errors);
     if (part.replacedSessions !== undefined) {
       if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
       else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
@@ -809,11 +832,13 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       }
     }
     s.parts = (s.parts || []).map((p) => {
-      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, ...p };
+      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, ...p };
       newPartFields(part);
       return part;
     });
     s.current = null;
+    // The Critic's round limit (L13, D-88): the profile's, which the proposal writes, else 3.
+    if (s.criticRoundLimit === undefined || s.criticRoundLimit === null) s.criticRoundLimit = 3;
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
     if (!Array.isArray(s.tabs)) s.tabs = [];
     s.messagesSinceUser = 0;
@@ -936,6 +961,17 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (Array.isArray(s.coordinators) && isObj(part.critic) && (!isCount(ev.criticRounds) || ev.criticRounds === 0)) {
       throw new StateError(`part ${part.id} has a Critic: "done" needs "criticRounds", the number of Critic rounds`);
     }
+    // The review rounds a Critic round opened, apart from reviewRounds and up to criticRoundLimit (L13, D-88).
+    if (ev.criticReviewRounds !== undefined && !isCount(ev.criticReviewRounds)) throw new StateError('"criticReviewRounds" is the number of review rounds a Critic round opened, a count');
+    if (isV05(s)) {
+      if (isObj(part.critic) && ev.criticReviewRounds === undefined) throw new StateError(`part ${part.id} has a Critic: "done" needs "criticReviewRounds", the review rounds its Critic rounds opened (0 when none did; D-88)`);
+      const opened = ev.criticReviewRounds ?? 0;
+      if (!isObj(part.critic) && opened > 0) throw new StateError(`part ${part.id} has no Critic: no review round was opened by one`);
+      if (opened > ev.rounds) throw new StateError(`"criticReviewRounds" ${opened} is more than the part's ${ev.rounds} review rounds`);
+      if (opened > (isCount(ev.criticRounds) ? ev.criticRounds : 0)) throw new StateError(`"criticReviewRounds" ${opened}: each Critic round opens at most one review round, and the part ran ${ev.criticRounds ?? 0}`);
+      const limit = isCount(s.criticRoundLimit) ? s.criticRoundLimit * criticSets(part) : null;
+      if (limit !== null && opened > limit) throw new StateError(`part ${part.id}: ${opened} review rounds opened by the Critic, past criticRoundLimit ${s.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted, not done (D-88)`);
+    }
     // The result's reviewer_usage, in its fixed shape, one entry per round (D-86); required in a 0.5 state.
     let usage = null;
     if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
@@ -948,6 +984,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     part.verdict = ev.verdict ?? 'OK';
     part.verified = { at: now, clean: true, reviewerModel: ev.reviewerModel ?? null, deviations: Array.isArray(ev.deviations) ? ev.deviations : [] };
     if (ev.criticRounds !== undefined) part.criticRounds = ev.criticRounds;
+    if (ev.criticReviewRounds !== undefined) part.criticReviewRounds = ev.criticReviewRounds;
+    else if (isV05(s)) part.criticReviewRounds = 0;
     part.doneAt = now;
     // The branch's head in each repo the part touched is its endSha.
     for (const [repo, sha] of Object.entries(ev.endSha)) {
@@ -1105,7 +1143,7 @@ function planSessionOf(s) {
 function addedPart(s, p, kind, now) {
   if (!isObj(p) || typeof p.id !== 'string' || !p.id) throw new StateError('each part added needs its "id"');
   if (!Array.isArray(p.repos) || p.repos.length === 0) throw new StateError(`part ${p.id} needs "repos": the repos it works in`);
-  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
+  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
   part.status = 'pending';
   part.added = { kind, at: now };
   const shared = planSessionOf(s);

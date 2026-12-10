@@ -93,13 +93,14 @@ test('a done needs endSha and rounds, and only a part at work is done', () => {
 test('a part with a Critic counts its Critic rounds apart from its review rounds (43)', () => {
   let s = runningState();
   s = applyEvent(s, { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
-  // The reserved round after a late Critic FAIL: four review rounds over a limit of 3, and two Critic rounds.
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
-  const done = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2, reviewerUsage: USAGE(4, 2) }, { now: NOW });
+  // A late Critic FAIL: four review rounds, the fourth opened by the Critic and counted apart (D-88), and two Critic rounds.
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticReviewRounds: 1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1, criticReviewRounds: 1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
+  const done = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(4, 2) }, { now: NOW });
   const a = done.parts.find((p) => p.id === 'A');
   assert.equal(a.rounds, 4);
   assert.equal(a.criticRounds, 2);
+  assert.equal(a.criticReviewRounds, 1);
   assert.deepEqual(validateState(done, { now: new Date(NOW) }), []);
   // A done part with a Critic and no Critic round written is refused by validate too.
   const bad = structuredClone(done);
@@ -1042,7 +1043,7 @@ test('waiting.findings: the register\'s exit 1 never replaces another escalation
 
 test('reviewer_usage: a fixed shape, one entry per round, checked by done and kept in reviewerUsage (D-86)', () => {
   const s = applyEvent(runningState(), { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
-  const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: usage, ...extra }, { now: NOW });
+  const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, criticReviewRounds: 0, reviewerUsage: usage, ...extra }, { now: NOW });
   const ok = done('r1 1.84 USD; r2 41200 tokens; c1 ?');
   assert.deepEqual(ok.parts[0].reviewerUsage, [
     { round: 'r1', usd: 1.84, tokens: null }, { round: 'r2', usd: null, tokens: 41200 }, { round: 'c1', usd: null, tokens: null },
@@ -1061,7 +1062,7 @@ test('reviewer_usage: a fixed shape, one entry per round, checked by done and ke
     ['', /reviewer_usage/],
   ]) assert.throws(() => done(bad), why, bad);
   // In a 0.5 state a done without it is refused; a state of 0.4 goes on without it.
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1 }, { now: NOW }), /needs "reviewerUsage"/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, criticReviewRounds: 0 }, { now: NOW }), /needs "reviewerUsage"/);
   const old = structuredClone(s);
   delete old.coordinatorEvents;
   assert.doesNotThrow(() => applyEvent(old, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1 }, { now: NOW }));
@@ -1070,6 +1071,55 @@ test('reviewer_usage: a fixed shape, one entry per round, checked by done and ke
   const missing = structuredClone(ok);
   delete missing.parts[0].reviewerUsage;
   assert.ok(validateState(missing, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.reviewerUsage')));
+});
+
+test('the review rounds a Critic round opens count apart, up to criticRoundLimit, and a 0.5 state has no reservedRound (L13, D-88)', () => {
+  // The proposal writes the limit: the profile's, else 3.
+  assert.equal(proposedState().criticRoundLimit, 3);
+  const s = applyEvent(runningState(), { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
+  const done = (rounds, critic, opened, state = s) => applyEvent(state, {
+    event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds, criticRounds: critic, criticReviewRounds: opened, reviewerUsage: USAGE(rounds, critic),
+  }, { now: NOW });
+  // Three review rounds of the brief's three, then three Critic FAILs each opening one: six review rounds, at the limit.
+  const atLimit = done(6, 4, 3);
+  assert.equal(atLimit.parts[0].criticReviewRounds, 3);
+  assert.deepEqual(validateState(atLimit, { now: new Date(NOW) }), []);
+  // A fourth review round opened by the Critic is past the limit: critic rounds exhausted, not done.
+  assert.throws(() => done(7, 5, 4), /past criticRoundLimit 3.*critic rounds exhausted/);
+  // A replan gives the limit again; the profile's own limit is used.
+  const replanned = applyEvent(s, { event: 'update', parts: { A: { replanned: true } } }, { now: NOW });
+  assert.doesNotThrow(() => done(10, 7, 6, replanned));
+  assert.throws(() => done(10, 8, 7, replanned), /twice \(replanned\)/);
+  const one = applyEvent(s, { event: 'update', set: { criticRoundLimit: 1 } }, { now: NOW });
+  assert.throws(() => done(4, 3, 2, one), /past criticRoundLimit 1/);
+  // Each Critic round opens one at most, never more than the review rounds; a part with a Critic says how many (0 too).
+  assert.throws(() => done(4, 1, 2), /each Critic round opens at most one/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: USAGE(2, 1) }, { now: NOW }), /needs "criticReviewRounds"/);
+  assert.throws(() => applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(2) }, { now: NOW }), /has no Critic/);
+  // Only the done writes the count, and validate checks the limit too.
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { criticReviewRounds: 9 } } }, { now: NOW }), /may not set/);
+  const over = structuredClone(atLimit);
+  over.parts[0].criticReviewRounds = 4;
+  over.parts[0].criticRounds = 5;
+  over.parts[0].rounds = 7;
+  assert.ok(validateState(over, { now: new Date(NOW) }).some((e) => e.includes('critic rounds exhausted')));
+  const noLimit = structuredClone(atLimit);
+  delete noLimit.criticRoundLimit;
+  assert.ok(validateState(noLimit, { now: new Date(NOW) }).some((e) => e.startsWith('criticRoundLimit')));
+  // reservedRound: refused in a 0.5 state, set or null...
+  const reserved = applyEvent(s, { event: 'update', parts: { A: { reservedRound: null } } }, { now: NOW });
+  assert.ok(validateState(reserved, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.reservedRound')));
+  const reservedSet = applyEvent(s, { event: 'update', parts: { A: { reservedRound: NOW } } }, { now: NOW });
+  assert.ok(validateState(reservedSet, { now: new Date(NOW) }).some((e) => e.includes('has no reserved round')));
+  // ...and kept, with no limit asked, in a state from before 0.5 (no coordinatorEvents).
+  const old = structuredClone(s);
+  delete old.coordinatorEvents;
+  delete old.criticRoundLimit;
+  const oldReserved = applyEvent(old, { event: 'update', parts: { A: { reservedRound: NOW } } }, { now: NOW });
+  assert.deepEqual(validateState(oldReserved, { now: new Date(NOW) }), []);
+  const oldDone = applyEvent(oldReserved, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2 }, { now: NOW });
+  assert.equal(oldDone.parts[0].reservedRound, NOW);
+  assert.deepEqual(validateState(oldDone, { now: new Date(NOW) }), []);
 });
 
 test('state.tabs: whoever opens a Terminal tab closes it, at its part\'s done or at the close (L10, D-87)', () => {
