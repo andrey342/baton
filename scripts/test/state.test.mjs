@@ -974,6 +974,30 @@ test('a per-plan run\'s parts added after the delivery take the plan\'s session,
   assert.equal(applyEvent(deliveredState(), { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER }).parts.find((p) => p.id === 'FIX-1').session, null);
 });
 
+test('waiting.findings: the register\'s exit 1 never replaces another escalation, and holds a delivery only after a final review done (D-86, review-1-r3 F-01)', () => {
+  const done = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  const errorsOf = (s, waiting) => validateState(applyEvent(s, { event: 'update', set: { status: 'waiting', waiting } }, { now: NOW }), { now: new Date(NOW) });
+  // The register's own escalation holds the next start, or nothing.
+  assert.deepEqual(errorsOf(done, { kind: 'blocked', part: 'A', findings: 'start' }), []);
+  assert.deepEqual(errorsOf(done, { kind: 'blocked', part: 'A', findings: 'none' }), []);
+  // Inside another escalation of the same event it is "none": a question, a part blocked, a pause keep their kind.
+  for (const kind of ['question', 'pause']) assert.deepEqual(errorsOf(done, { kind, part: 'A', findings: 'none' }), [], kind);
+  for (const held of ['start', 'delivery']) {
+    assert.ok(errorsOf(done, { kind: 'question', part: 'A', findings: held }).some((e) => /register's own escalation/.test(e)), held);
+  }
+  assert.ok(errorsOf(done, { kind: 'blocked', part: 'A', findings: 'later' }).some((e) => /one of start, delivery, none/.test(e)));
+  // "delivery" only after a final review that ended done: its entry in delivery.finalReview.
+  assert.ok(errorsOf(done, { kind: 'blocked', part: 'A', findings: 'delivery' }).some((e) => /delivery\.finalReview has no entry/.test(e)));
+  const reviewed = applyEvent(done, { event: 'update', push: { 'delivery.finalReview': { at: '$now', repos: ['root'], rounds: 1, orange: 0, yellow: 0, open: 0, heads: { root: SHA('b') } } } }, { now: NOW });
+  assert.deepEqual(errorsOf(reviewed, { kind: 'blocked', part: 'A', findings: 'delivery' }), []);
+  // The STATE that would replace a question with the register's hold is refused, and nothing is written.
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify(done));
+  assert.throws(() => applyFile(file, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'A', findings: 'start' } } }, { now: new Date(NOW) }), /invalid; nothing was written/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), done);
+});
+
 test('reviewer_usage: a fixed shape, one entry per round, checked by done and kept in reviewerUsage (D-86)', () => {
   const s = applyEvent(runningState(), { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
   const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: usage, ...extra }, { now: NOW });

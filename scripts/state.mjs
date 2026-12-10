@@ -30,6 +30,8 @@ export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
 // `machine`: a part held before its start because the machine check is below the person's threshold (52, 59, D-82).
 // `prep`: a part held by a prep pause until the person has done its steps (69, D-83).
 export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource', 'machine', 'prep'];
+// What an exit 1 of `findings.mjs log` holds (D-86): the next start, the delivery, or nothing.
+export const FINDINGS_HOLDS = ['start', 'delivery', 'none'];
 // The sheet review's five lists, shown before the yes (10, 31, 37, 39, D-83).
 export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier'];
 const ANSWERED_BY = ['person', 'default'];
@@ -374,6 +376,24 @@ function checkPrep(part, label, errors) {
   });
 }
 
+/**
+ * `waiting.findings` (D-86, review-1-r3 F-01): what an exit 1 of `findings.mjs log` holds. `start` and
+ * `delivery` belong to the register's own escalation (kind `blocked`); inside any other escalation of
+ * the same event (a question, a part blocked or failed, a pause) the register adds `none` and never
+ * replaces it. `delivery` only follows a final review that ended `done`, so `delivery.finalReview`
+ * holds its entry: nothing is published without one (D-78).
+ */
+function checkFindingsHold(state, errors) {
+  const { kind, findings } = state.waiting;
+  if (!FINDINGS_HOLDS.includes(findings)) {
+    errors.push(`waiting.findings: what the findings register's exit 1 holds, one of ${FINDINGS_HOLDS.join(', ')}; got ${JSON.stringify(findings)}`);
+  } else if (findings !== 'none' && kind !== 'blocked') {
+    errors.push(`waiting.findings: "${findings}" is held by the register's own escalation (kind "blocked"); inside a "${kind}" it is "none", and that escalation stays as it is`);
+  } else if (findings === 'delivery' && !(isObj(state.delivery) && Array.isArray(state.delivery.finalReview) && state.delivery.finalReview.length > 0)) {
+    errors.push('waiting.findings: "delivery" holds a delivery whose final review ended done, and delivery.finalReview has no entry: the delivery goes on as its final review\'s result says');
+  }
+}
+
 /** `waiting` (kind prep) or `prepAhead`: the part with a prep pause and the step asked, not done yet. */
 function checkPrepPointer(state, ptr, at, errors) {
   const part = isObj(ptr) && Array.isArray(state.parts) ? state.parts.find((p) => isObj(p) && p.id === ptr.part) : null;
@@ -506,6 +526,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     else if (state.waiting.kind === 'machine' && !ids.has(state.waiting.part)) errors.push('waiting.part: a run waiting on the machine check names the part it holds');
     else if (state.waiting.kind === 'prep') checkPrepPointer(state, state.waiting, 'waiting', errors);
   }
+  if (isObj(state.waiting) && state.waiting.findings !== undefined && state.waiting.findings !== null) checkFindingsHold(state, errors);
   // A prep pause's step asked ahead, while the parts before it run (69, D-83).
   if (state.prepAhead !== undefined && state.prepAhead !== null) checkPrepPointer(state, state.prepAhead, 'prepAhead', errors);
   checkSheet(state, ids, errors);
