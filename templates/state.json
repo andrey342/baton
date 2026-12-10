@@ -89,6 +89,9 @@
     "publishApproved": null
   },
   "locks": { "docker-stack": "local_…" },
+  "tabs": [
+    { "id": "tab_…", "title": "frontend dev server", "part": "P2", "by": "local_…", "openedAt": "2026-11-01T10:58:00Z" }
+  ],
   "excluded": [{ "repo": "root", "path": "docs/plans/example.md", "line": "/docs/plans/example.md" }],
   "hooks": {},
   "branchCreatedBy": "baton",

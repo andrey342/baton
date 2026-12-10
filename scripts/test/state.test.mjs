@@ -459,6 +459,7 @@ test('a 0.3.0 state written by hand goes on to its end (Critic r1, F-01)', () =>
   // As fase4a-limites left it: short commits, a done part without verified and with rounds 0, a critic row of its own shape.
   const t = readTemplate();
   delete t.coordinators;
+  delete t.tabs;
   t.status = 'delivered';
   t.current = null;
   t.repos.root.branchSha = 'c0f338c';
@@ -1069,4 +1070,40 @@ test('reviewer_usage: a fixed shape, one entry per round, checked by done and ke
   const missing = structuredClone(ok);
   delete missing.parts[0].reviewerUsage;
   assert.ok(validateState(missing, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.reviewerUsage')));
+});
+
+test('state.tabs: whoever opens a Terminal tab closes it, at its part\'s done or at the close (L10, D-87)', () => {
+  // The proposal starts with none.
+  assert.deepEqual(proposedState().tabs, []);
+  const tab = (id, part) => ({ id, title: `${id} server`, part, by: 'local_coord1', openedAt: '$now' });
+  const opened = applyEvent(runningState(), { event: 'update', push: { tabs: tab('tab_a', 'A') } }, { now: NOW });
+  const withRun = applyEvent(opened, { event: 'update', push: { tabs: tab('tab_run', null) } }, { now: NOW });
+  assert.deepEqual(withRun.tabs.map((t) => [t.id, t.part, t.openedAt]), [['tab_a', 'A', NOW], ['tab_run', null, NOW]]);
+  assert.deepEqual(validateState(withRun, { now: new Date(NOW) }), []);
+  // A's done with its tab still listed is refused; dropping it in the same STATE passes.
+  const doneEv = { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, verdict: 'OK', reviewerUsage: USAGE(1) };
+  const kept = applyEvent(withRun, doneEv, { now: NOW });
+  assert.ok(validateState(kept, { now: new Date(NOW) }).some((e) => e.includes('part A is done, so its tab tab_a')));
+  const done = applyEvent(withRun, { ...doneEv, set: { tabs: [withRun.tabs[1]] } }, { now: NOW });
+  assert.deepEqual(validateState(done, { now: new Date(NOW) }), []);
+  // The run's tab stays until the close, which may not write closedAt over it.
+  const closedOver = applyEvent(done, { event: 'update', set: { closedAt: '$now' } }, { now: NOW });
+  assert.ok(validateState(closedOver, { now: new Date(NOW) }).some((e) => e.includes('a closed run holds no tab; close tab_run')));
+  const closed = applyEvent(done, { event: 'update', set: { tabs: [], closedAt: '$now' } }, { now: NOW });
+  assert.deepEqual(validateState(closed, { now: new Date(NOW) }), []);
+  // The shape: a list, each tab once, with who opened it, of a part that exists.
+  for (const [tabs, why] of [
+    [{}, /tabs: must be a list/],
+    [[tab('tab_a', 'A'), tab('tab_a', 'A')], /listed twice/],
+    [[{ ...tab('tab_a', 'A'), by: '' }], /tabs\[0\]\.by/],
+    [[tab('tab_z', 'Z')], /"Z" is not a part/],
+    [[{ title: 'no id' }], /needs \{ id/],
+  ]) {
+    const bad = applyEvent(runningState(), { event: 'update', set: { tabs } }, { now: NOW });
+    assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => why.test(e)), String(why));
+  }
+  // A state from before 0.5 has no tabs and needs none.
+  const old = runningState();
+  delete old.tabs;
+  assert.deepEqual(validateState(old, { now: new Date(NOW) }), []);
 });

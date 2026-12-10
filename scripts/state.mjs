@@ -394,6 +394,32 @@ function checkFindingsHold(state, errors) {
   }
 }
 
+/**
+ * `tabs` (L10, D-87): the Terminal tabs this chat opened and has not closed yet, each
+ * `{ id, title, part, by, openedAt }`. Whoever opens a tab closes it, since the app lets only the
+ * session that opened one stop it: a tab of a part leaves the list when that part is done, and every
+ * tab when the run is closed. A state without the field (before 0.5) has none.
+ */
+function checkTabs(state, ids, errors) {
+  if (state.tabs === undefined || state.tabs === null) return;
+  if (!Array.isArray(state.tabs)) { errors.push('tabs: must be a list of the Terminal tabs this chat opened and has not closed'); return; }
+  const seen = new Set();
+  state.tabs.forEach((t, n) => {
+    const at = `tabs[${n}]`;
+    if (!isObj(t) || typeof t.id !== 'string' || !t.id) { errors.push(`${at}: needs { id, title, part, by, openedAt }`); return; }
+    if (seen.has(t.id)) errors.push(`${at}: the tab ${t.id} is listed twice`);
+    seen.add(t.id);
+    if (typeof t.by !== 'string' || !t.by) errors.push(`${at}.by: the session that opened it is missing (only that one can close it)`);
+    if (typeof t.openedAt !== 'string') errors.push(`${at}.openedAt: missing`);
+    if (t.title !== undefined && t.title !== null && typeof t.title !== 'string') errors.push(`${at}.title: must be text`);
+    if (t.part !== null && t.part !== undefined) {
+      if (!ids.has(t.part)) errors.push(`${at}.part: "${t.part}" is not a part`);
+      else if (state.parts.find((p) => isObj(p) && p.id === t.part)?.status === 'done') errors.push(`${at}: part ${t.part} is done, so its tab ${t.id} is closed (stop_terminal_tab) and leaves the list`);
+    }
+  });
+  if (state.tabs.length && typeof state.closedAt === 'string') errors.push(`tabs: a closed run holds no tab; close ${state.tabs.map((t) => (isObj(t) ? t.id : '?')).join(', ')} first`);
+}
+
 /** `waiting` (kind prep) or `prepAhead`: the part with a prep pause and the step asked, not done yet. */
 function checkPrepPointer(state, ptr, at, errors) {
   const part = isObj(ptr) && Array.isArray(state.parts) ? state.parts.find((p) => isObj(p) && p.id === ptr.part) : null;
@@ -527,6 +553,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     else if (state.waiting.kind === 'prep') checkPrepPointer(state, state.waiting, 'waiting', errors);
   }
   if (isObj(state.waiting) && state.waiting.findings !== undefined && state.waiting.findings !== null) checkFindingsHold(state, errors);
+  checkTabs(state, ids, errors);
   // A prep pause's step asked ahead, while the parts before it run (69, D-83).
   if (state.prepAhead !== undefined && state.prepAhead !== null) checkPrepPointer(state, state.prepAhead, 'prepAhead', errors);
   checkSheet(state, ids, errors);
@@ -787,6 +814,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       return part;
     });
     s.current = null;
+    // The Terminal tabs this chat opens (L10, D-87): none before the launch.
+    if (!Array.isArray(s.tabs)) s.tabs = [];
     s.messagesSinceUser = 0;
     s.wakesSinceUser = 0;
     s.warnedAt8 = null;
