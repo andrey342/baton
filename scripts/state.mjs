@@ -414,7 +414,16 @@ const NEVER_DELEGATED = ['credentials', 'credential-stores', 'permissions'];
 
 function checkDelegated(state, errors) {
   const a = state.authority;
-  if (a === undefined || a === null || a.delegated === undefined) return;
+  if (a === undefined || a === null) return;
+  // A standing delegation the person took back for this run (review-4-r1 F-02): { row, scope, at, words }.
+  if (a.revokedStanding !== undefined) {
+    if (!Array.isArray(a.revokedStanding)) errors.push('authority.revokedStanding: must be a list');
+    else a.revokedStanding.forEach((r, n) => {
+      if (!isObj(r) || !['row', 'scope', 'at', 'words'].every((k) => typeof r[k] === 'string' && r[k])) errors.push(`authority.revokedStanding[${n}]: must be { row, scope, at, words }, the standing delegation taken back and the person's words`);
+      else if (Array.isArray(a.delegated) && a.delegated.some((d) => isObj(d) && d.from === 'profile' && d.row === r.row && d.scope === r.scope)) errors.push(`authority.revokedStanding[${n}]: the person took back the standing ${r.row} (${r.scope}) for this run, and authority.delegated still holds it`);
+    });
+  }
+  if (a.delegated === undefined) return;
   if (!Array.isArray(a.delegated)) { errors.push('authority.delegated: must be a list'); return; }
   const never = new Set([...NEVER_DELEGATED, ...(Array.isArray(a.neverDelegate) ? a.neverDelegate : [])]);
   a.delegated.forEach((d, n) => {
@@ -853,13 +862,17 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.status = 'proposed';
     s.proposal = { ...(isObj(s.proposal) ? s.proposal : {}), revisions: before ? (before.proposal?.revisions ?? 0) + 1 : (s.proposal?.revisions ?? 1), approvedAt: null, words: null };
     // The proposal's own delegations (the profile's standingDelegations, `from: "profile"`, D-89) and
-    // those the person gave an earlier proposal, kept; a standing one the profile no longer holds goes.
+    // those the person gave an earlier proposal, kept; a standing one the profile no longer holds goes,
+    // and so does one the person took back for this run (`authority.revokedStanding`, review-4-r1 F-02).
     const given = (before?.authority?.delegated ?? []).filter((d) => isObj(d) && d.from !== 'profile');
-    if (given.length) {
-      const mine = Array.isArray(s.authority?.delegated) ? s.authority.delegated : [];
+    const revoked = Array.isArray(before?.authority?.revokedStanding) ? before.authority.revokedStanding.filter(isObj) : [];
+    if (given.length || revoked.length) {
+      const isRevoked = (d) => isObj(d) && d.from === 'profile' && revoked.some((r) => r.row === d.row && r.scope === d.scope);
+      const mine = (Array.isArray(s.authority?.delegated) ? s.authority.delegated : []).filter((d) => !isRevoked(d));
       const key = (d) => JSON.stringify([d?.row, d?.scope, d?.words]);
       const have = new Set(mine.map(key));
       s.authority = { ...(s.authority || {}), delegated: [...mine, ...given.filter((d) => !have.has(key(d)))] };
+      if (revoked.length) s.authority.revokedStanding = revoked;
     }
     // An answer given to an earlier proposal stays with the same question (or item), same id and text (D-83).
     if (before) {
@@ -1104,6 +1117,13 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   const open = openReopening(s);
   if (open && s.status === 'running') s.status = 'reopened';
   if (s.status === 'delivered') for (const r of s.reopens || []) if (isObj(r) && !r.deliveredAt) r.deliveredAt = now;
+  // When the wait began (L9, D-89, review-4-r1 F-05): stamped the first time the run waits on it and kept
+  // through the wait's own writes (a quiet wake, a waiting rewritten for the same stop), so «more than 1 h»
+  // is measured from the wait's start, never from the last write.
+  if (s.status === 'waiting' && isObj(s.waiting) && typeof s.waiting.since !== 'string') {
+    const old = state && state.status === 'waiting' && isObj(state.waiting) ? state.waiting : null;
+    s.waiting.since = old && typeof old.since === 'string' && old.kind === s.waiting.kind && old.part === s.waiting.part ? old.since : now;
+  }
   s.updatedAt = now;
   return s;
 }

@@ -1202,6 +1202,19 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
   assert.deepEqual(dropped.authority.delegated.map((d) => d.row), ['publish']);
   const twice = applyEvent(given, { event: 'propose', state: { ...proposedState(), authority: { delegated: [standing, given.authority.delegated[1]] } } }, { now: NOW });
   assert.equal(twice.authority.delegated.length, 2);
+  // A standing delegation the person took back while proposed stays out of the next proposal (review-4-r1 F-02).
+  const back = { row: 'plan-pause', scope: standing.scope, at: '$now', words: 'ya no sigas solo en las pausas' };
+  const takenBack = applyEvent(given, { event: 'update', person: 'ya no sigas solo en las pausas', set: { 'authority.delegated': [given.authority.delegated[1]] }, push: { 'authority.revokedStanding': back } }, { now: NOW });
+  assert.deepEqual(v(takenBack), []);
+  const reproposed = applyEvent(takenBack, { event: 'propose', state: { ...proposedState(), authority: { delegated: [standing] } } }, { now: NOW });
+  assert.deepEqual(reproposed.authority.delegated.map((d) => d.row), ['publish']);
+  assert.equal(reproposed.authority.revokedStanding[0].words, 'ya no sigas solo en las pausas');
+  const stillThere = structuredClone(reproposed);
+  stillThere.authority.delegated.push(standing);
+  assert.ok(v(stillThere).some((e) => e.includes('took back the standing plan-pause')));
+  const badBack = structuredClone(reproposed);
+  badBack.authority.revokedStanding = [{ row: 'plan-pause' }];
+  assert.ok(v(badBack).some((e) => e.startsWith('authority.revokedStanding[0]: must be')));
   // Each entry is { row, scope, at, words }, from only "profile", and never a row that is never delegated.
   for (const [entry, why] of [
     [{ ...standing, words: '' }, /delegated\[0\]\.words: missing/],
@@ -1216,7 +1229,22 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
   // The profile's neverDelegate, which the launch copies, is refused too.
   const launched = applyEvent(runningState(), { event: 'update', set: { 'authority.neverDelegate': ['ui-design'], 'authority.delegated': [{ ...standing, row: 'ui-design' }] } }, { now: NOW });
   assert.ok(v(launched).some((e) => /"ui-design" is never delegated/.test(e)));
+  // The proposal writes the profile's neverDelegate with the standing ones, so it is refused there too (review-4-r1 F-03).
+  const atProposal = applyEvent(null, { event: 'propose', state: { ...proposedState(), authority: { neverDelegate: ['ui-design'], delegated: [{ ...standing, row: 'ui-design' }] } } }, { now: NOW });
+  assert.ok(v(atProposal).some((e) => /"ui-design" is never delegated/.test(e)));
   assert.ok(v(applyEvent(runningState(), { event: 'update', set: { 'authority.delegated': {} } }, { now: NOW })).some((e) => e.startsWith('authority.delegated: must be a list')));
+
+  // When the wait began (L9, review-4-r1 F-05): stamped once, kept by a quiet wake and by the same stop's
+  // waiting rewritten, new for another stop.
+  const waits = applyEvent(runningState(), { event: 'update', set: { status: 'waiting', waiting: { kind: 'pause', part: 'A', inside: 'A.2' } } }, { now: '2026-12-03T11:00:00Z' });
+  assert.equal(waits.waiting.since, '2026-12-03T11:00:00Z');
+  const woke = applyEvent(waits, { event: 'update', wake: true }, { now: '2026-12-03T13:50:00Z' });
+  assert.equal(woke.waiting.since, '2026-12-03T11:00:00Z');
+  assert.equal(woke.updatedAt, '2026-12-03T13:50:00Z');
+  const rewritten = applyEvent(woke, { event: 'update', set: { waiting: { kind: 'pause', part: 'A', inside: 'A.2', findings: 'none' } } }, { now: NOW });
+  assert.equal(rewritten.waiting.since, '2026-12-03T11:00:00Z');
+  const other = applyEvent(woke, { event: 'update', set: { waiting: { kind: 'question', part: 'A' } } }, { now: NOW });
+  assert.equal(other.waiting.since, NOW);
 
   // A pause's step of the person: null when its text asks none, else a few words.
   const steps = applyEvent(runningState(), { event: 'update', parts: { B: { pauseBefore: true, pauseStep: null, pauses: [{ before: 'B.2', text: 'stop', step: 'check the login page' }] } } }, { now: NOW });
