@@ -797,10 +797,22 @@ test('the close\'s steps: listed once, then moved one at a time and in order, th
   const two = applyEvent(next, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER });
   assert.deepEqual(stepsOf(two), ['userReview:done', 'shortReport:working']);
   assert.deepEqual(validateState(two, { now: new Date(LATER) }), []);
+  // In a file, the step's end alone is refused, and nothing is written; the end and the next start in one list
+  // are one STATE (close.md, "One STATE for a step and the next"; review-9-r1 F-04).
+  const file = path.join(tmpDir(), 'state.json');
+  fs.writeFileSync(file, JSON.stringify(s));
+  assert.throws(() => applyFile(file, { event: 'update', closeStep: { step: 'userReview', status: 'done' } }, { now: new Date(LATER) }), (e) => e.errors.some((x) => x.startsWith('closing.phase: "steps" needs the step at work')));
+  assert.deepEqual(stepsOf(JSON.parse(fs.readFileSync(file, 'utf8'))), ['userReview:working', 'shortReport:pending']);
+  applyFile(file, [{ event: 'update', closeStep: { step: 'userReview', status: 'done' } }, { event: 'update', closeStep: { step: 'shortReport', status: 'working' }, sent: 1 }], { now: new Date(LATER) });
+  assert.deepEqual(stepsOf(JSON.parse(fs.readFileSync(file, 'utf8'))), ['userReview:done', 'shortReport:working']);
+  assert.deepEqual(validateFile(file), []);
   // The last one done, the run back to delivered.
   const end = applyEvent(two, { event: 'update', set: { status: 'delivered', 'closing.phase': null }, closeStep: { step: 'shortReport', status: 'done' } }, { now: LATER });
   assert.deepEqual(stepsOf(end), ['userReview:done', 'shortReport:done']);
   assert.deepEqual(validateState(end, { now: new Date(LATER) }), []);
+  // The phase left on "steps" at the end (probe P9-a): refused.
+  const left = applyEvent(two, { event: 'update', set: { status: 'delivered' }, closeStep: { step: 'shortReport', status: 'done' } }, { now: LATER });
+  assert.deepEqual(validateState(left, { now: new Date(LATER) }), ['closing.phase: a delivered run is not on the close\'s steps: its end sets it to null with "delivered"']);
   // Out of order, twice, unknown, skipped without why, listed again, or written by `set`: refused.
   assert.throws(() => applyEvent(s, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER }), /userReview comes first/);
   assert.throws(() => applyEvent(s, { event: 'update', closeStep: { step: 'userReview', status: 'working' } }, { now: LATER }), /at work already/);

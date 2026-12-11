@@ -747,6 +747,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       }
     }
   }
+  // The close's end writes `delivered` with the phase back to null (probe P9-a left "steps" there).
+  if (state.status === 'delivered' && isObj(state.closing) && state.closing.phase === 'steps') errors.push('closing.phase: a delivered run is not on the close\'s steps: its end sets it to null with "delivered"');
   checkCloseSteps(state, ids, errors);
   // The CI after publishing (D-93): what `delivery.mjs checks` said per repo, and the replica.
   if (isObj(state.delivery) && state.delivery.localCi !== undefined && state.delivery.localCi !== null) {

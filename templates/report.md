@@ -107,7 +107,7 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Close
 
-<The close's steps (`skills/event/close.md`, D-94), from `state.closing.steps`: each with its outcome, its why when skipped, and the `FIX-<n>` parts its failures went to; links to `qa-matrix.md`, the steps' `result-<part>-<step>.md` and `report-short.md`. "None: the profile has no closing" otherwise.>
+<The close's steps (`skills/event/close.md`, D-94), from `state.closing.steps`: each with its outcome, its why when skipped, and the `FIX-<n>` parts its failures went to; links to `qa-matrix.md`, the steps' `result-<part>-<step>.md` and `report-short.md`. "None: the profile has no closing" otherwise. With `pr`, `branch` or `none` the report is written and published before the close: every step `pending` (the person's answers are not in yet, whatever was said earlier in the chat), and `close.md` fills the outcomes at its end.>
 
 | Step | Outcome | FIX |
 |---|---|---|
