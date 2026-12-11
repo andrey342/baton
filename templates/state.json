@@ -31,6 +31,7 @@
   "install": "npm ci",
   "reviewRounds": 3,
   "criticRoundLimit": 3,
+  "pauseWorker": { "model": "sonnet", "effort": "medium" },
   "delivery": {
     "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null,
     "size": [
@@ -60,14 +61,14 @@
       "reviewer": { "model": "opus", "effort": "high", "skills": [], "reason": "One step above the implementer on a risky part" },
       "critic": { "model": "opus", "effort": "high", "skills": [], "reason": "Independent acceptance of the contract" },
       "weight": "L", "uses": ["docker-stack"],
-      "pauses": [{ "before": "P2.8", "text": "data reset" }],
+      "pauses": [{ "before": "P2.8", "text": "data reset", "step": null }],
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
       "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []
     },
     {
-      "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseDeliver": ["backend"],
+      "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseStep": "check the staging login page by hand", "pauseDeliver": ["backend"],
       "prep": { "steps": [
         { "text": "Add your account to the docker-users group (sudo)", "expires": false, "doneAt": "2026-11-01T11:30:00Z", "words": "hecho" },
         { "text": "Sign in to the staging organization in the browser (the OAuth flow's link expires in 10 minutes)", "expires": true, "doneAt": null }
@@ -85,7 +86,10 @@
     "allow": [],
     "alwaysAsk": ["Recreating containers or resetting data outside the steps the plan marks"],
     "neverDelegate": ["ui-design", "install-software"],
-    "delegated": [{ "row": "destructive", "scope": "the reset of P2.8", "at": "2026-11-01T10:30:00Z", "words": "autorizo el reset de P2.8" }],
+    "delegated": [
+      { "row": "destructive", "scope": "the reset of P2.8", "at": "2026-11-01T10:30:00Z", "words": "autorizo el reset de P2.8" },
+      { "row": "plan-pause", "scope": "the plan's pauses whose text asks no step of the person", "at": "2026-10-20T08:00:00Z", "words": "las pausas sin paso mío, sigue solo", "from": "profile" }
+    ],
     "publishList": [],
     "publishApproved": null
   },

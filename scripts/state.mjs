@@ -404,6 +404,28 @@ function criticSets(part) {
   return part.replanned === true ? 2 : 1;
 }
 
+/**
+ * `authority.delegated` in a 0.5 state (L4, D-89): each entry `{ row, scope, at, words }`, the person's
+ * words verbatim; a standing delegation of the profile (`standingDelegations`) also carries
+ * `from: "profile"`. A row that is never delegated is refused, whoever wrote it: credentials,
+ * credential-stores and permissions always, and the profile's neverDelegate.
+ */
+const NEVER_DELEGATED = ['credentials', 'credential-stores', 'permissions'];
+
+function checkDelegated(state, errors) {
+  const a = state.authority;
+  if (a === undefined || a === null || a.delegated === undefined) return;
+  if (!Array.isArray(a.delegated)) { errors.push('authority.delegated: must be a list'); return; }
+  const never = new Set([...NEVER_DELEGATED, ...(Array.isArray(a.neverDelegate) ? a.neverDelegate : [])]);
+  a.delegated.forEach((d, n) => {
+    const at = `authority.delegated[${n}]`;
+    if (!isObj(d)) { errors.push(`${at}: must be { row, scope, at, words }`); return; }
+    for (const k of ['row', 'scope', 'at', 'words']) if (typeof d[k] !== 'string' || !d[k]) errors.push(`${at}.${k}: missing (a delegation is { row, scope, at, words }, D-89)`);
+    if (d.from !== undefined && d.from !== 'profile') errors.push(`${at}.from: "profile" for a standing delegation of the profile, else left out (D-89)`);
+    if (typeof d.row === 'string' && never.has(d.row)) errors.push(`${at}.row: "${d.row}" is never delegated (supervisor.md; D-89)`);
+  });
+}
+
 function checkCriticRounds(state, part, label, errors) {
   if (Object.prototype.hasOwnProperty.call(part, 'reservedRound')) errors.push(`${label}.reservedRound: a 0.5 state has no reserved round; the review rounds a Critic round opens count apart, in criticReviewRounds, up to criticRoundLimit (D-88)`);
   const opened = part.criticReviewRounds;
@@ -496,6 +518,13 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   // The most Critic rounds a part runs per set of rounds, and so the review rounds they open (L13, D-88).
   if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the profile\'s, else 3)');
   if (v05) {
+    // The pause worker's approved row (L10, D-89). `worker` is the one session of a 0.2 state, never this.
+    const w = state.pauseWorker;
+    if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort } (the profile\'s roles.pauseWorker, else sonnet medium; D-89)');
+    if (state.worker !== undefined) errors.push('worker: the one session of a 0.2 state (version 1); the pause worker\'s row is pauseWorker (D-89)');
+    checkDelegated(state, errors);
+  }
+  if (v05) {
     state.coordinatorEvents.forEach((e, n) => {
       if (!isObj(e) || typeof e.at !== 'string' || !COORDINATOR_EVENTS.includes(e.what)) errors.push(`coordinatorEvents[${n}]: must be { at, what: ${COORDINATOR_EVENTS.join(' | ')}, turn }`);
     });
@@ -536,6 +565,12 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     // `criticReviewRounds`, the review rounds among `rounds` that a Critic round opened (L13, D-88).
     for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (v05) checkCriticRounds(state, part, label, errors);
+    // A pause's step of the person (L4, D-89): null when its text asks none, so a plan-pause delegated
+    // for the pauses with no step of the person covers it; else the step, in a few words.
+    if (part.pauseStep !== undefined && part.pauseStep !== null && (typeof part.pauseStep !== 'string' || !part.pauseStep)) errors.push(`${label}.pauseStep: the person's step at the pause before the part, in a few words, or null when its text asks none (D-89)`);
+    if (Array.isArray(part.pauses)) part.pauses.forEach((p, k) => {
+      if (isObj(p) && p.step !== undefined && p.step !== null && (typeof p.step !== 'string' || !p.step)) errors.push(`${label}.pauses[${k}].step: the person's step at that pause, or null when its text asks none (D-89)`);
+    });
     if (part.replacedSessions !== undefined) {
       if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
       else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
@@ -817,8 +852,14 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.version = 2;
     s.status = 'proposed';
     s.proposal = { ...(isObj(s.proposal) ? s.proposal : {}), revisions: before ? (before.proposal?.revisions ?? 0) + 1 : (s.proposal?.revisions ?? 1), approvedAt: null, words: null };
-    if (before && before.authority?.delegated?.length && !s.authority?.delegated) {
-      s.authority = { ...(s.authority || {}), delegated: before.authority.delegated };
+    // The proposal's own delegations (the profile's standingDelegations, `from: "profile"`, D-89) and
+    // those the person gave an earlier proposal, kept; a standing one the profile no longer holds goes.
+    const given = (before?.authority?.delegated ?? []).filter((d) => isObj(d) && d.from !== 'profile');
+    if (given.length) {
+      const mine = Array.isArray(s.authority?.delegated) ? s.authority.delegated : [];
+      const key = (d) => JSON.stringify([d?.row, d?.scope, d?.words]);
+      const have = new Set(mine.map(key));
+      s.authority = { ...(s.authority || {}), delegated: [...mine, ...given.filter((d) => !have.has(key(d)))] };
     }
     // An answer given to an earlier proposal stays with the same question (or item), same id and text (D-83).
     if (before) {
@@ -838,6 +879,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.current = null;
     // The Critic's round limit (L13, D-88): the profile's, which the proposal writes, else 3.
     if (s.criticRoundLimit === undefined || s.criticRoundLimit === null) s.criticRoundLimit = 3;
+    // The pause worker's row (L10, D-89): the proposal's, from the profile's roles.pauseWorker, else sonnet medium.
+    if (!isObj(s.pauseWorker)) s.pauseWorker = { model: 'sonnet', effort: 'medium' };
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
     if (!Array.isArray(s.tabs)) s.tabs = [];
     s.messagesSinceUser = 0;

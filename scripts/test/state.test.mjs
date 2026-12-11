@@ -1164,3 +1164,65 @@ test('state.tabs: whoever opens a Terminal tab closes it, at its part\'s done or
   delete old.tabs;
   assert.deepEqual(validateState(old, { now: new Date(NOW) }), []);
 });
+
+test('the pause worker\'s row is pauseWorker, never worker, and the standing delegations go to authority.delegated (L4, L10, D-89)', () => {
+  const v = (st) => validateState(st, { now: new Date(NOW) });
+  // The proposal stores the table's row; without one the script sets sonnet medium.
+  assert.deepEqual(proposedState().pauseWorker, { model: 'sonnet', effort: 'medium' });
+  const haiku = applyEvent(null, { event: 'propose', state: { ...proposedState(), pauseWorker: { model: 'haiku', effort: 'low' } } }, { now: NOW });
+  assert.deepEqual(haiku.pauseWorker, { model: 'haiku', effort: 'low' });
+  assert.deepEqual(v(runningState()), []);
+  // A 0.5 state holds it, whole; `worker` is a 0.2 state's one session and is refused here.
+  for (const [pw, why] of [[undefined, /pauseWorker: a 0\.5 state/], [{ model: 'sonnet' }, /pauseWorker: a 0\.5 state/], [{ model: '', effort: 'low' }, /pauseWorker: a 0\.5 state/]]) {
+    const bad = structuredClone(runningState());
+    if (pw === undefined) delete bad.pauseWorker; else bad.pauseWorker = pw;
+    assert.ok(v(bad).some((e) => why.test(e)), JSON.stringify(pw));
+  }
+  const withWorker = structuredClone(runningState());
+  withWorker.worker = { model: 'sonnet', effort: 'medium' };
+  assert.ok(v(withWorker).some((e) => e.startsWith('worker: the one session of a 0.2 state')));
+  // A state from before 0.5 needs no pauseWorker.
+  const old = runningState();
+  delete old.coordinatorEvents;
+  delete old.criticRoundLimit;
+  delete old.pauseWorker;
+  assert.deepEqual(v(old), []);
+
+  // A standing delegation of the profile comes with the proposal, marked from: "profile".
+  const standing = { row: 'plan-pause', scope: 'the plan\'s pauses whose text asks no step of the person', words: 'las pausas sin paso mío, sigue solo', at: '2026-10-20T08:00:00Z', from: 'profile' };
+  const p = applyEvent(null, { event: 'propose', state: { ...proposedState(), authority: { delegated: [standing] } } }, { now: NOW });
+  assert.deepEqual(p.authority.delegated, [standing]);
+  assert.deepEqual(v(p), []);
+  // Proposed again: the person's own delegation is kept beside the new standing ones, a standing one the
+  // profile no longer holds goes, and one already written is not doubled.
+  const given = applyEvent(p, { event: 'update', person: 'autorizo push', push: { 'authority.delegated': { row: 'publish', scope: 'push', at: '$now', words: 'autorizo push' } } }, { now: NOW });
+  const again = applyEvent(given, { event: 'propose', state: { ...proposedState(), authority: { delegated: [standing] } } }, { now: NOW });
+  assert.deepEqual(again.authority.delegated.map((d) => [d.row, d.from ?? null]), [['plan-pause', 'profile'], ['publish', null]]);
+  const dropped = applyEvent(given, { event: 'propose', state: { ...proposedState(), authority: undefined } }, { now: NOW });
+  assert.deepEqual(dropped.authority.delegated.map((d) => d.row), ['publish']);
+  const twice = applyEvent(given, { event: 'propose', state: { ...proposedState(), authority: { delegated: [standing, given.authority.delegated[1]] } } }, { now: NOW });
+  assert.equal(twice.authority.delegated.length, 2);
+  // Each entry is { row, scope, at, words }, from only "profile", and never a row that is never delegated.
+  for (const [entry, why] of [
+    [{ ...standing, words: '' }, /delegated\[0\]\.words: missing/],
+    [{ row: 'plan-pause', scope: 'all', at: NOW }, /delegated\[0\]\.words: missing/],
+    [{ ...standing, from: 'plan' }, /delegated\[0\]\.from/],
+    [{ ...standing, row: 'credentials' }, /"credentials" is never delegated/],
+    [{ ...standing, row: 'permissions' }, /"permissions" is never delegated/],
+  ]) {
+    const bad = applyEvent(null, { event: 'propose', state: { ...proposedState(), authority: { delegated: [entry] } } }, { now: NOW });
+    assert.ok(v(bad).some((e) => why.test(e)), String(why));
+  }
+  // The profile's neverDelegate, which the launch copies, is refused too.
+  const launched = applyEvent(runningState(), { event: 'update', set: { 'authority.neverDelegate': ['ui-design'], 'authority.delegated': [{ ...standing, row: 'ui-design' }] } }, { now: NOW });
+  assert.ok(v(launched).some((e) => /"ui-design" is never delegated/.test(e)));
+  assert.ok(v(applyEvent(runningState(), { event: 'update', set: { 'authority.delegated': {} } }, { now: NOW })).some((e) => e.startsWith('authority.delegated: must be a list')));
+
+  // A pause's step of the person: null when its text asks none, else a few words.
+  const steps = applyEvent(runningState(), { event: 'update', parts: { B: { pauseBefore: true, pauseStep: null, pauses: [{ before: 'B.2', text: 'stop', step: 'check the login page' }] } } }, { now: NOW });
+  assert.deepEqual(v(steps), []);
+  for (const [fields, why] of [[{ pauseStep: '' }, /parts\.B\.pauseStep/], [{ pauseStep: 3 }, /parts\.B\.pauseStep/], [{ pauses: [{ before: 'B.2', text: 'x', step: '' }] }, /parts\.B\.pauses\[0\]\.step/]]) {
+    const bad = applyEvent(runningState(), { event: 'update', parts: { B: fields } }, { now: NOW });
+    assert.ok(v(bad).some((e) => why.test(e)), String(why));
+  }
+});

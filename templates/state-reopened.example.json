@@ -27,6 +27,7 @@
   "install": "npm ci",
   "reviewRounds": 3,
   "criticRoundLimit": 3,
+  "pauseWorker": { "model": "sonnet", "effort": "medium" },
   "delivery": {
     "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"],
     "repos": { "backend": { "outcome": "pr", "url": "https://github.com/example/backend/pull/12" }, "root": { "outcome": "pr", "url": "https://github.com/example/root/pull/40" } },
