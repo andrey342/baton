@@ -31,6 +31,7 @@
   "install": "npm ci",
   "reviewRounds": 3,
   "criticRoundLimit": 3,
+  "snapshotRepos": null,
   "pauseWorker": { "model": "sonnet", "effort": "medium" },
   "delivery": {
     "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null,

@@ -17,6 +17,9 @@ Options on the `baton:` line, all optional, space-separated `key=value`:
   finalReview=opus/high|off   the final review of the pull request before it is published (the profile's roles.finalReview otherwise)
   finalReviewFirst=opus/xhigh  the model of that review's first round alone (only when the plan sets it; baton never proposes one)
   scope=40 | scope=backend:300,frontend:30   the files you expect to deliver, per repo: a first delivery that grows past it asks before publishing
+  reviewRounds=4   the review rounds of each part (the profile's reviewRounds otherwise, 3 by default)
+  criticRounds=2   the Critic rounds of a part and the review rounds they open (the profile's criticRoundLimit otherwise, 3 by default)
+  snapshot=backend,frontend   the repos the profile's snapshot hook records, its snapshotRepos marker (default: the run's repos other than the root)
 A plan in another format can stay as it is: /baton:plan --adapt <plan> writes a map baton uses instead.
 -->
 

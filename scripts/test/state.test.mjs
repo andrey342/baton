@@ -1254,3 +1254,52 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
     assert.ok(v(bad).some((e) => why.test(e)), String(why));
   }
 });
+
+test('the plan\'s reviewRounds=, criticRounds= and snapshot= reach the state, and an unpinned tool is a sheet review item (L15, 11, D-90)', () => {
+  const v = (st) => validateState(st, { now: new Date(NOW) });
+  const base = () => proposedState();
+  // Without them: 3 review rounds, 3 Critic rounds, the snapshot hook's default.
+  const plain = base();
+  assert.equal(plain.reviewRounds, 3);
+  assert.equal(plain.criticRoundLimit, 3);
+  assert.equal(plain.snapshotRepos, null);
+  const noRounds = structuredClone(plain);
+  delete noRounds.reviewRounds;
+  const defaulted = applyEvent(null, { event: 'propose', state: { ...noRounds, status: undefined } }, { now: NOW });
+  assert.equal(defaulted.reviewRounds, 3);
+
+  // The plan's reviewRounds=2 and criticRounds=2 are the state's reviewRounds and criticRoundLimit, never a part's criticRounds.
+  const twoRepos = { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: null }, backend: { path: 'C:/repo/backend', branch: 'baton/demo', base: 'develop', baseSha: null }, frontend: { path: 'C:/repo/frontend', branch: 'baton/demo', base: 'develop', baseSha: null } };
+  const fromPlan = applyEvent(null, { event: 'propose', state: { ...base(), status: undefined, reviewRounds: 2, criticRoundLimit: 2, repos: twoRepos, snapshotRepos: ['backend'] } }, { now: NOW });
+  assert.deepEqual(v(fromPlan), []);
+  assert.equal(fromPlan.reviewRounds, 2);
+  assert.equal(fromPlan.criticRoundLimit, 2);
+  assert.ok(fromPlan.parts.every((p) => p.criticRounds === 0));
+  assert.deepEqual(fromPlan.snapshotRepos, ['backend']);
+
+  // Bad values.
+  for (const [field, value, why] of [
+    ['reviewRounds', 0, /^reviewRounds: a 0\.5 state/],
+    ['reviewRounds', 'two', /^reviewRounds: a 0\.5 state/],
+    ['snapshotRepos', [], /^snapshotRepos: the repos/],
+    ['snapshotRepos', 'backend', /^snapshotRepos: the repos/],
+    ['snapshotRepos', ['root'], /"root" holds the gitlinks/],
+    ['snapshotRepos', ['mobile'], /"mobile" is not a repo of the run/],
+  ]) {
+    const bad = structuredClone(fromPlan);
+    bad[field] = value;
+    assert.ok(v(bad).some((e) => why.test(e)), `${field} ${JSON.stringify(value)}`);
+  }
+  // A state of 0.4 or before keeps what it had.
+  const old = structuredClone(fromPlan);
+  delete old.coordinatorEvents;
+  old.reviewRounds = 0;
+  assert.ok(!v(old).some((e) => e.startsWith('reviewRounds')));
+
+  // An @latest in a hook or a gate is the sheet review's sixth list (11).
+  const sheet = applyEvent(null, { event: 'propose', state: { ...base(), status: undefined, sheetReview: [{ id: 'R1', list: 'unpinned', part: null, text: 'gate `npx playwright@latest test` runs whatever version is out that day', evidence: '.claude/baton.json gates[1]', state: 'not pinned', answer: null }] } }, { now: NOW });
+  assert.deepEqual(v(sheet), []);
+  const badList = structuredClone(sheet);
+  badList.sheetReview[0].list = 'latest';
+  assert.ok(v(badList).some((e) => /^sheetReview.*\.list: "latest" is not one of .*unpinned/.test(e)));
+});

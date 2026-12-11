@@ -33,7 +33,8 @@ export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota'
 // What an exit 1 of `findings.mjs log` holds (D-86): the next start, the delivery, or nothing.
 export const FINDINGS_HOLDS = ['start', 'delivery', 'none'];
 // The sheet review's five lists, shown before the yes (10, 31, 37, 39, D-83).
-export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier'];
+// `unpinned` (11, D-90): a hook or gate that runs a tool at `@latest` or at no version, for the person to pin.
+export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier', 'unpinned'];
 const ANSWERED_BY = ['person', 'default'];
 // Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
 export const PAUSE_REASONS = ['person', 'usage-limit'];
@@ -525,7 +526,19 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   const v05 = isV05(state);
   if (state.coordinatorEvents !== undefined && !v05) errors.push('coordinatorEvents: must be a list');
   // The most Critic rounds a part runs per set of rounds, and so the review rounds they open (L13, D-88).
-  if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the profile\'s, else 3)');
+  if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the plan\'s criticRounds=, else the profile\'s, else 3)');
+  // A part's review rounds (L15, D-90): the plan's reviewRounds=, else the profile's, else 3.
+  if (v05 && (!isCount(state.reviewRounds) || state.reviewRounds === 0)) errors.push('reviewRounds: a 0.5 state holds a part\'s review rounds, a count from 1 (the plan\'s reviewRounds=, else the profile\'s, else 3; D-90)');
+  // The repos the `snapshot` hook records (L15, D-90): the plan's snapshot=, or null for its default,
+  // the run's repos other than the root, whose gitlinks are what a snapshot records.
+  if (state.snapshotRepos !== undefined && state.snapshotRepos !== null) {
+    const r = state.snapshotRepos;
+    if (!Array.isArray(r) || r.length === 0 || !r.every((x) => typeof x === 'string' && x)) errors.push('snapshotRepos: the repos the snapshot hook records (the plan\'s snapshot=), a non-empty list of repo names, or null for its default (D-90)');
+    else for (const name of r) {
+      if (name === 'root') errors.push('snapshotRepos: "root" holds the gitlinks a snapshot records, never one of its repos (D-90)');
+      else if (!isObj(state.repos) || !Object.prototype.hasOwnProperty.call(state.repos, name)) errors.push(`snapshotRepos: "${name}" is not a repo of the run`);
+    }
+  }
   if (v05) {
     // The pause worker's approved row (L10, D-89). `worker` is the one session of a 0.2 state, never this.
     const w = state.pauseWorker;
@@ -892,6 +905,10 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.current = null;
     // The Critic's round limit (L13, D-88): the profile's, which the proposal writes, else 3.
     if (s.criticRoundLimit === undefined || s.criticRoundLimit === null) s.criticRoundLimit = 3;
+    // A part's review rounds (L15, D-90): the plan's reviewRounds= or the profile's, which the proposal writes, else 3.
+    if (s.reviewRounds === undefined || s.reviewRounds === null) s.reviewRounds = 3;
+    // The repos the snapshot hook records (L15, D-90): the plan's snapshot=, else null (its default).
+    if (s.snapshotRepos === undefined) s.snapshotRepos = null;
     // The pause worker's row (L10, D-89): the proposal's, from the profile's roles.pauseWorker, else sonnet medium.
     if (!isObj(s.pauseWorker)) s.pauseWorker = { model: 'sonnet', effort: 'medium' };
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
