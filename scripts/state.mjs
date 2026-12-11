@@ -39,7 +39,11 @@ const ANSWERED_BY = ['person', 'default'];
 // Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
 export const PAUSE_REASONS = ['person', 'usage-limit'];
 // `local-ci` (D-93): the replica of the repo's CI was sent to the last part's session, after publishing.
-export const CLOSING_PHASES = ['review', 'deliver', 'local-ci', 'close'];
+// `steps` (D-94): the close's steps (skills/event/close.md) run, the one `working` in closing.steps.
+export const CLOSING_PHASES = ['review', 'deliver', 'local-ci', 'steps', 'close'];
+// The close's steps (D12 of 0.3, D-94), in their order; the profile's `closing` says which run.
+export const CLOSE_STEPS = ['freshReviewPerRepo', 'userReview', 'clientTests', 'qaMatrix', 'qaRound2', 'shortReport'];
+export const CLOSE_STEP_STATUSES = ['pending', 'working', 'done', 'skipped'];
 // What came of the local CI's replica (D-93): none asked, sent, every job green, a job red, or it failed.
 export const REPLICA_STATES = ['none', 'sent', 'green', 'red', 'failed'];
 export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
@@ -71,7 +75,8 @@ const SESSION_NAME_MAX = 24;
 // The parts change only through `parts` (by id) and the part events.
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview']);
+// The close's steps move only through `closeStep` (D-94), one at a time and in order.
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps']);
 const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
 
 export class StateError extends Error {
@@ -256,6 +261,49 @@ function checkAddedRow(p, label, errors) {
   if (!Array.isArray(p.repos) || p.repos.length === 0) errors.push(`${label}.repos: must list the part's repos`);
 }
 
+/** Whether step 0 of deliver.md runs for this run's deliveries: a `finalReview` row or a `ci` gate, and a delivery that publishes. */
+function needsFinalReview(state) {
+  const mode = isObj(state.delivery) ? state.delivery.mode : null;
+  if (mode === 'branch' || mode === 'none') return false;
+  const ci = (gates) => Array.isArray(gates) && gates.some((g) => isObj(g) && g.ci === true);
+  const repoCi = isObj(state.repos) && Object.values(state.repos).some((r) => isObj(r) && ci(r.gates));
+  return isObj(state.finalReview) || ci(state.gates) || repoCi;
+}
+
+/** Whether a final review ended `done` at or after `at` (`delivery.finalReview`, D-78). */
+function finalReviewSince(state, at) {
+  const list = isObj(state.delivery) ? state.delivery.finalReview : null;
+  return Array.isArray(list) && list.some((f) => isObj(f) && typeof f.at === 'string' && typeof at === 'string' && f.at >= at);
+}
+
+/**
+ * The close's steps (D-94): `closing.steps`, one entry per step of the profile's `closing`, in the
+ * order of CLOSE_STEPS, each `{ step, status, at, why, fix }`. They go one at a time: every step
+ * done or skipped comes before the first one pending or working, and at most one is working.
+ */
+function checkCloseSteps(state, ids, errors) {
+  const c = state.closing;
+  if (!isObj(c) || c.steps === undefined || c.steps === null) return;
+  if (!Array.isArray(c.steps)) { errors.push('closing.steps: a list, one entry per step of the close'); return; }
+  let last = -1;
+  let unfinished = null;
+  c.steps.forEach((st, n) => {
+    const at = `closing.steps[${n}]`;
+    if (!isObj(st) || !CLOSE_STEPS.includes(st.step)) { errors.push(`${at}.step: one of ${CLOSE_STEPS.join(', ')}`); return; }
+    const k = CLOSE_STEPS.indexOf(st.step);
+    if (k <= last) errors.push(`${at}: ${st.step} is out of order or twice; the close's order is ${CLOSE_STEPS.join(', ')}`);
+    last = Math.max(last, k);
+    if (!CLOSE_STEP_STATUSES.includes(st.status)) { errors.push(`${at}.status: "${st.status}" is not one of ${CLOSE_STEP_STATUSES.join(', ')}`); return; }
+    if (st.status === 'skipped' && (typeof st.why !== 'string' || !st.why)) errors.push(`${at}.why: a step skipped says why`);
+    if ((st.status === 'done' || st.status === 'skipped' || st.status === 'working') && unfinished) errors.push(`${at}: ${st.step} is ${st.status} while ${unfinished} is not finished; the steps go one at a time, in order`);
+    if (st.status === 'pending' || st.status === 'working') unfinished = unfinished || st.step;
+    if (st.fix !== undefined && st.fix !== null) {
+      if (!Array.isArray(st.fix)) errors.push(`${at}.fix: the FIX-<n> parts its failures went to, a list`);
+      else for (const id of st.fix) if (typeof id !== 'string' || !FIX_ID_RE.test(id) || !ids.has(id)) errors.push(`${at}.fix: "${id}" is not a FIX-<n> part of the run`);
+    }
+  });
+}
+
 /** The reopenings (`reopens`), the parts they added, and an addendum proposed on a delivered run. */
 function checkReopens(state, ids, errors) {
   const listed = new Map(); // part id → the kind of the reopening that added it
@@ -266,7 +314,13 @@ function checkReopens(state, ids, errors) {
       if (!isObj(r)) { errors.push(`${at}: must be an object`); return; }
       if (!REOPEN_KINDS.includes(r.kind)) errors.push(`${at}.kind: "${r.kind}" is not fix or addendum`);
       if (typeof r.at !== 'string') errors.push(`${at}.at: missing`);
-      if (typeof r.words !== 'string' || !r.words) errors.push(`${at}.words: the person's words, verbatim, are missing`);
+      // A close step's failures reopen with the step in place of the person's words (D-94).
+      if (r.step !== undefined) {
+        if (!CLOSE_STEPS.includes(r.step)) errors.push(`${at}.step: "${r.step}" is not a step of the close (${CLOSE_STEPS.join(', ')})`);
+        if (r.kind !== 'fix') errors.push(`${at}.step: a close step's failures are FIX-<n> parts, kind fix`);
+        if (r.words !== null && (typeof r.words !== 'string' || !r.words)) errors.push(`${at}.words: the person's words, verbatim, or null`);
+        if (r.deliveredAt && needsFinalReview(state) && !finalReviewSince(state, r.at)) errors.push(`${at}: delivered with no final review after the FIX of ${r.step}: step 0 of deliver.md runs again from its startSha before anything is published`);
+      } else if (typeof r.words !== 'string' || !r.words) errors.push(`${at}.words: the person's words, verbatim, are missing`);
       if (r.deliveredAt !== null && r.deliveredAt !== undefined && typeof r.deliveredAt !== 'string') errors.push(`${at}.deliveredAt: a time, or null while its parts work`);
       checkShaMap(r.startSha, `${at}.startSha`, errors);
       if (!Array.isArray(r.parts) || r.parts.length === 0) errors.push(`${at}.parts: must list the parts it added`);
@@ -683,7 +737,17 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
     // `local-ci`: the replica was sent, so the state says so and names the heads it runs on.
     else if (state.closing.phase === 'local-ci' && !(isObj(state.delivery) && isObj(state.delivery.localCi) && state.delivery.localCi.replica === 'sent' && isObj(state.delivery.localCi.heads) && Object.keys(state.delivery.localCi.heads).length)) errors.push('closing.phase: "local-ci" needs delivery.localCi with replica "sent" and the heads it runs on');
+    // `steps`: one step at work, and none of its FIX parts still to finish: the close waits for them (D-94).
+    else if (state.closing.phase === 'steps') {
+      const w = Array.isArray(state.closing.steps) ? state.closing.steps.find((st) => isObj(st) && st.status === 'working') : null;
+      if (!w) errors.push('closing.phase: "steps" needs the step at work, one "working" in closing.steps');
+      else {
+        const open = (Array.isArray(w.fix) ? w.fix : []).filter((id) => { const p = state.parts.find((q) => isObj(q) && q.id === id); return !p || p.status !== 'done'; });
+        if (open.length) errors.push(`closing.phase: "steps" while ${open.join(', ')} of ${w.step} is not done; the close waits for its FIX`);
+      }
+    }
   }
+  checkCloseSteps(state, ids, errors);
   // The CI after publishing (D-93): what `delivery.mjs checks` said per repo, and the replica.
   if (isObj(state.delivery) && state.delivery.localCi !== undefined && state.delivery.localCi !== null) {
     const l = state.delivery.localCi;
@@ -1192,6 +1256,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       else throw new StateError(`"push" needs a list at "${k}"`);
     }
   }
+  // After `set`, so one event can put the run in `closing` with phase "steps" and start a step (D-94).
+  if (ev.closeStep !== undefined) applyCloseStep(s, ev.closeStep, now);
   if (s.version === 2 && Array.isArray(s.parts)) s.parts.forEach(newPartFields);
   // While a reopening is at work, the run's "running" is "reopened" (every skill that sets running
   // after a wait means it); the delivery that follows it closes the reopening (5, D-80).
@@ -1260,8 +1326,53 @@ function applyPrepStep(s, ps, now) {
   if (isObj(s.prepAhead) && s.prepAhead.part === part.id && s.prepAhead.step === n) s.prepAhead = null;
 }
 
+/**
+ * `closeStep` (D-94): `{ "steps": [<the profile's closing>] }` lists the close's steps once, at its
+ * start, all pending; `{ "step", "status": "working" | "done" | "skipped", "why" }` moves the first
+ * step not finished. A step done waits for the FIX-<n> parts its failures went to (`fix`).
+ */
+function applyCloseStep(s, cs, now) {
+  if (!isObj(cs)) throw new StateError('"closeStep" is { steps } to list the close\'s steps, or { step, status, why } to move one');
+  if (s.version !== 2) throw new StateError('only a version 2 run has the close\'s steps');
+  if (!isObj(s.closing)) s.closing = { phase: null, steps: [], sessions: [] };
+  if (cs.steps !== undefined) {
+    if (Array.isArray(s.closing.steps) && s.closing.steps.length) throw new StateError('the close\'s steps are listed once, at its start, and these are listed already');
+    if (!Array.isArray(cs.steps) || cs.steps.length === 0) throw new StateError('"closeStep.steps" lists the profile\'s closing, at least one step');
+    let last = -1;
+    for (const name of cs.steps) {
+      const k = CLOSE_STEPS.indexOf(name);
+      if (k < 0) throw new StateError(`"${name}" is not a step of the close (${CLOSE_STEPS.join(', ')})`);
+      if (k <= last) throw new StateError(`"${name}" is out of order or twice; the close's order is ${CLOSE_STEPS.join(', ')}`);
+      last = k;
+    }
+    s.closing.steps = cs.steps.map((step) => ({ step, status: 'pending', at: null, why: null, fix: [] }));
+  }
+  if (cs.step === undefined) {
+    if (cs.steps === undefined) throw new StateError('"closeStep" needs "steps", or "step" with its "status"');
+    return;
+  }
+  const steps = Array.isArray(s.closing.steps) ? s.closing.steps : [];
+  const st = steps.find((x) => isObj(x) && x.step === cs.step);
+  if (!st) throw new StateError(`"${cs.step}" is not a step of this close (${steps.map((x) => x.step).join(', ') || 'none listed'})`);
+  if (!['working', 'done', 'skipped'].includes(cs.status)) throw new StateError('"closeStep.status" is working, done or skipped');
+  const first = steps.find((x) => isObj(x) && (x.status === 'pending' || x.status === 'working'));
+  if (st !== first) throw new StateError(`${first ? first.step : 'no step'} comes first: the close's steps go one at a time, in order (${cs.step} is "${st.status}")`);
+  if (cs.status === 'working' && st.status !== 'pending') throw new StateError(`${st.step} is at work already`);
+  if (cs.status === 'done') {
+    if (st.status !== 'working') throw new StateError(`${st.step} is done once it was at work ("working")`);
+    const open = (Array.isArray(st.fix) ? st.fix : []).filter((id) => (s.parts || []).find((p) => p.id === id)?.status !== 'done');
+    if (open.length) throw new StateError(`${st.step} waits for ${open.join(', ')}: the close goes on once its FIX is done`);
+  }
+  if (cs.status === 'skipped') {
+    if (typeof cs.why !== 'string' || !cs.why) throw new StateError('a step skipped says why ("why")');
+    st.why = cs.why;
+  }
+  st.status = cs.status;
+  st.at = now;
+}
+
 function refuseExtras(ev, what) {
-  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep']) {
+  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep', 'closeStep']) {
     if (ev[k] !== undefined) throw new StateError(`${what} is written alone (47): "${k}" goes in the next event`);
   }
 }
@@ -1336,16 +1447,29 @@ function applyAddendum(s, ev, now) {
 function applyReopen(s, ev, now) {
   if (s.version !== 2) throw new StateError('only a version 2 run is reopened');
   if (!REOPEN_KINDS.includes(ev.kind)) throw new StateError('"reopen" needs "kind": fix or addendum');
-  if (typeof ev.words !== 'string' || !ev.words) throw new StateError('"reopen" needs "words": the person\'s words, verbatim');
+  // A close step's failures (D-94): `step`, the step at work, in place of the person's words (which
+  // userReview still carries). From a run "closing" on its steps, delivered (pr, branch, none) or
+  // before a merge; its first FIX starts now, even with an earlier reopening of a close still open.
+  const step = ev.step !== undefined && ev.step !== null ? ev.step : null;
+  if (step === null && (typeof ev.words !== 'string' || !ev.words)) throw new StateError('"reopen" needs "words": the person\'s words, verbatim');
+  if (step !== null && ev.words !== undefined && ev.words !== null && (typeof ev.words !== 'string' || !ev.words)) throw new StateError('"words" of a close step\'s reopening are the person\'s, verbatim, or left out');
   if (s.closedAt) throw new StateError(`the run was closed at ${s.closedAt}: what was merged is a new run's`);
   const open = openReopening(s);
-  const fresh = !open;
-  if (fresh && s.status !== 'delivered') throw new StateError(`only a run "delivered" is reopened; this one is "${s.status}"`);
-  if (open && (ev.kind !== 'fix' || !['reopened', 'waiting', 'paused'].includes(s.status))) {
+  let closeStep = null;
+  if (step !== null) {
+    if (ev.kind !== 'fix') throw new StateError('a close step\'s failures go to FIX-<n> parts: "kind": "fix"');
+    if (s.status !== 'closing' || !isObj(s.closing) || s.closing.phase !== 'steps') throw new StateError(`a close step reopens the run while the close runs it ("closing", phase "steps"); this one is "${s.status}"`);
+    closeStep = (Array.isArray(s.closing.steps) ? s.closing.steps : []).find((x) => isObj(x) && x.step === step);
+    if (!closeStep || closeStep.status !== 'working') throw new StateError(`"step" is the close's step at work; ${step} is ${closeStep ? `"${closeStep.status}"` : 'not a step of this close'}`);
+  }
+  const fresh = step !== null || !open;
+  if (step === null && fresh && s.status !== 'delivered') throw new StateError(`only a run "delivered" is reopened; this one is "${s.status}"`);
+  if (step === null && open && (ev.kind !== 'fix' || !['reopened', 'waiting', 'paused'].includes(s.status))) {
     throw new StateError(`a reopening is under way (${open.at}, run "${s.status}"): only a FIX is added to it, and not while it delivers`);
   }
   let parts;
-  const entry = { at: now, kind: ev.kind, words: ev.words, from: s.status, parts: [], startSha: null, deliveredAt: null };
+  const entry = { at: now, kind: ev.kind, words: ev.words ?? null, from: s.status, parts: [], startSha: null, deliveredAt: null };
+  if (step !== null) entry.step = step;
   if (ev.kind === 'addendum') {
     if (ev.addParts !== undefined) throw new StateError('an addendum\'s parts come from the approved addendum, not from the event');
     if (!isObj(s.addendum) || !s.addendum.approvedAt) throw new StateError('no approved addendum: its table needs the person\'s yes first ("addendum" with "words")');
@@ -1383,6 +1507,8 @@ function applyReopen(s, ev, now) {
   s.parts.push(...parts);
   if (!Array.isArray(s.reopens)) s.reopens = [];
   s.reopens.push(entry);
+  // The step stays at work, and is done only once its FIX parts are (`closeStep`).
+  if (closeStep) closeStep.fix = [...(Array.isArray(closeStep.fix) ? closeStep.fix : []), ...entry.parts];
 }
 
 /** What the coordinator needs back after a write: the status and the quota (D10). */

@@ -780,6 +780,141 @@ test('validate: a reopened run has a reopening open, a delivered one none, and a
   assert.ok(validateState(f, now).some((x) => x.startsWith('reopens[0].words')));
 });
 
+const LATER2 = '2026-12-04T10:00:00Z';
+// The run back in `closing` on its steps, the first one at work (D-94).
+const closeOn = (s, steps, now = LATER) => applyEvent(s, { event: 'update', set: { status: 'closing', 'closing.phase': 'steps' }, closeStep: { steps, step: steps[0], status: 'working' } }, { now });
+const stepsOf = (s) => s.closing.steps.map((x) => `${x.step}:${x.status}`);
+
+test('the close\'s steps: listed once, then moved one at a time and in order, the phase "steps" on the one at work (D-94)', () => {
+  const d = deliveredState();
+  const s = closeOn(d, ['userReview', 'shortReport']);
+  assert.equal(s.status, 'closing');
+  assert.deepEqual(stepsOf(s), ['userReview:working', 'shortReport:pending']);
+  assert.deepEqual(s.closing.steps[0], { step: 'userReview', status: 'working', at: LATER, why: null, fix: [] });
+  assert.deepEqual(validateState(s, { now: new Date(LATER) }), []);
+  // One step advances: userReview done, shortReport at work.
+  const next = applyEvent(s, { event: 'update', closeStep: { step: 'userReview', status: 'done' } }, { now: LATER });
+  const two = applyEvent(next, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER });
+  assert.deepEqual(stepsOf(two), ['userReview:done', 'shortReport:working']);
+  assert.deepEqual(validateState(two, { now: new Date(LATER) }), []);
+  // The last one done, the run back to delivered.
+  const end = applyEvent(two, { event: 'update', set: { status: 'delivered', 'closing.phase': null }, closeStep: { step: 'shortReport', status: 'done' } }, { now: LATER });
+  assert.deepEqual(stepsOf(end), ['userReview:done', 'shortReport:done']);
+  assert.deepEqual(validateState(end, { now: new Date(LATER) }), []);
+  // Out of order, twice, unknown, skipped without why, listed again, or written by `set`: refused.
+  assert.throws(() => applyEvent(s, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER }), /userReview comes first/);
+  assert.throws(() => applyEvent(s, { event: 'update', closeStep: { step: 'userReview', status: 'working' } }, { now: LATER }), /at work already/);
+  assert.throws(() => applyEvent(next, { event: 'update', closeStep: { step: 'shortReport', status: 'done' } }, { now: LATER }), /done once it was at work/);
+  assert.throws(() => applyEvent(s, { event: 'update', closeStep: { step: 'userReview', status: 'skipped' } }, { now: LATER }), /says why/);
+  assert.throws(() => applyEvent(s, { event: 'update', closeStep: { steps: ['shortReport'] } }, { now: LATER }), /listed once/);
+  assert.throws(() => closeOn(d, ['shortReport', 'userReview']), /out of order/);
+  assert.throws(() => closeOn(d, ['deliver']), /not a step of the close/);
+  assert.throws(() => applyEvent(s, { event: 'update', set: { 'closing.steps': [] } }, { now: LATER }), /closing\.steps/);
+  // A step skipped, with its why, lets the next one start.
+  const skip = applyEvent(closeOn(d, ['freshReviewPerRepo', 'shortReport']), { event: 'update', closeStep: { step: 'freshReviewPerRepo', status: 'skipped', why: 'no final review ran: delivery branch' } }, { now: LATER });
+  assert.equal(skip.closing.steps[0].why, 'no final review ran: delivery branch');
+  // validate: the phase "steps" with no step at work, two at work, a step done after one pending.
+  const idle = structuredClone(next);
+  assert.ok(validateState(idle, { now: new Date(LATER) }).some((e) => e.startsWith('closing.phase: "steps" needs the step at work')));
+  const both = structuredClone(s);
+  both.closing.steps[1].status = 'working';
+  assert.ok(validateState(both, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1]: shortReport is working while userReview')));
+  const late = structuredClone(s);
+  late.closing.steps[0].status = 'pending';
+  late.closing.steps[1].status = 'done';
+  assert.ok(validateState(late, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1]: shortReport is done while userReview')));
+  const bad = structuredClone(s);
+  bad.closing.steps[1] = { step: 'qa', status: 'later' };
+  assert.ok(validateState(bad, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1].step')));
+});
+
+test('a close step reopens a run delivered by pr: FIX-1 with "step" in place of the words, the close waits for it (D-94)', () => {
+  const d = deliveredState();
+  let s = closeOn(d, ['userReview', 'qaMatrix', 'shortReport']);
+  s = applyEvent(s, { event: 'update', closeStep: { step: 'userReview', status: 'done' } }, { now: LATER });
+  s = applyEvent(s, { event: 'update', closeStep: { step: 'qaMatrix', status: 'working' }, sent: 1 }, { now: LATER });
+  const ok = { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] };
+  const r = applyEvent(s, ok, { now: LATER });
+  assert.equal(r.status, 'reopened');
+  assert.equal(r.current, 'FIX-1');
+  assert.equal(r.closing.phase, null);
+  assert.deepEqual(r.reopens, [{ at: LATER, kind: 'fix', words: null, from: 'closing', step: 'qaMatrix', parts: ['FIX-1'], startSha: { root: SHA('c') }, deliveredAt: null }]);
+  assert.deepEqual(r.closing.steps[1], { step: 'qaMatrix', status: 'working', at: LATER, why: null, fix: ['FIX-1'] });
+  assert.deepEqual(validateState(r, { now: new Date(LATER) }), []);
+  // Only the step at work, only while the close runs it, only as a FIX.
+  assert.throws(() => applyEvent(s, { ...ok, step: 'shortReport' }, { now: LATER }), /step at work; shortReport is "pending"/);
+  assert.throws(() => applyEvent(d, ok, { now: LATER }), /while the close runs it/);
+  assert.throws(() => applyEvent(s, { ...ok, kind: 'addendum', addParts: undefined }, { now: LATER }), /FIX-<n> parts/);
+  assert.throws(() => applyEvent(s, { ...ok, step: undefined }, { now: LATER }), /words/);
+  // The close waits for FIX-1: its step is not done, and the phase "steps" is refused, until FIX-1 is.
+  assert.throws(() => applyEvent(r, { event: 'update', closeStep: { step: 'qaMatrix', status: 'done' } }, { now: LATER }), /waits for FIX-1/);
+  const early = applyEvent(r, { event: 'update', set: { status: 'closing', 'closing.phase': 'steps' } }, { now: LATER });
+  assert.ok(validateState(early, { now: new Date(LATER) }).some((e) => e.startsWith('closing.phase: "steps" while FIX-1 of qaMatrix is not done')));
+  // FIX-1 done, the redelivery to the same pull request, then the close goes on from qaMatrix.
+  let f = applyEvent(r, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LATER });
+  f = applyEvent(f, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
+  f = applyEvent(f, { event: 'update', set: { status: 'delivered', 'closing.phase': null } }, { now: LATER2 });
+  assert.equal(f.reopens[0].deliveredAt, LATER2);
+  assert.deepEqual(validateState(f, { now: new Date(LATER2) }), []);
+  f = applyEvent(f, { event: 'update', set: { status: 'closing', 'closing.phase': 'steps' }, closeStep: { step: 'qaMatrix', status: 'done' } }, { now: LATER2 });
+  assert.throws(() => applyEvent(f, { event: 'update', closeStep: { step: 'qaMatrix', status: 'done' } }, { now: LATER2 }), /shortReport comes first/);
+  f = applyEvent(f, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER2 });
+  assert.deepEqual(stepsOf(f), ['userReview:done', 'qaMatrix:done', 'shortReport:working']);
+  assert.deepEqual(validateState(f, { now: new Date(LATER2) }), []);
+  // validate: a step reopening says its step, a close's step, with words or null.
+  const v = structuredClone(r);
+  v.reopens[0].step = 'qa';
+  v.reopens[0].words = '';
+  const errs = validateState(v, { now: new Date(LATER) });
+  assert.ok(errs.some((e) => e.startsWith('reopens[0].step')));
+  assert.ok(errs.some((e) => e.startsWith('reopens[0].words')));
+  const w = structuredClone(r);
+  w.closing.steps[1].fix = ['FIX-9'];
+  assert.ok(validateState(w, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1].fix')));
+});
+
+test('a close step before a merge adds FIX-1, and the delivery goes back to step 0 before it merges (D-94)', () => {
+  // The last part done, the final review row set, step 0 done: the close runs before step 1 (merge).
+  let s = runningState();
+  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
+  s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' } }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'update', set: { finalReview: { model: 'opus', effort: 'high', skills: [] }, status: 'closing', 'closing.phase': 'review' } }, { now: NOW });
+  const reviewed = (at) => ({ at: '$now', repos: ['root'], rounds: 1, orange: 0, yellow: 0, open: 0, heads: { root: at } });
+  s = applyEvent(s, { event: 'update', push: { 'delivery.finalReview': reviewed(SHA('c')) }, set: { status: 'running', 'closing.phase': null } }, { now: NOW });
+  s = closeOn(s, ['qaMatrix', 'shortReport']);
+  assert.equal(s.delivery.mode ?? null, null, 'nothing delivered yet');
+  // qaMatrix fails: FIX-1, added before the merge.
+  const r = applyEvent(s, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER });
+  assert.equal(r.status, 'reopened');
+  assert.equal(r.reopens[0].from, 'closing');
+  assert.deepEqual(validateState(r, { now: new Date(LATER) }), []);
+  let f = applyEvent(r, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LATER });
+  f = applyEvent(f, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
+  // Merged without step 0 again: the reopening cannot be delivered.
+  const skipped = applyEvent(f, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'merge', 'closing.phase': null } }, { now: LATER2 });
+  assert.ok(validateState(skipped, { now: new Date(LATER2) }).some((e) => e.startsWith('reopens[0]: delivered with no final review after the FIX of qaMatrix')));
+  // Step 0 again, from FIX-1's startSha: its final review ends done, then the close goes on, then the merge.
+  let g = applyEvent(f, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER2 });
+  g = applyEvent(g, { event: 'update', push: { 'delivery.finalReview': reviewed(SHA('d')) }, set: { status: 'running', 'closing.phase': null } }, { now: LATER2 });
+  assert.equal(g.status, 'reopened', 'running is reopened while the reopening is open');
+  g = applyEvent(g, { event: 'update', set: { status: 'closing', 'closing.phase': 'steps' }, closeStep: { step: 'qaMatrix', status: 'done' } }, { now: LATER2 });
+  g = applyEvent(g, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER2 });
+  g = applyEvent(g, { event: 'update', closeStep: { step: 'shortReport', status: 'done' }, set: { status: 'running', 'closing.phase': null } }, { now: LATER2 });
+  g = applyEvent(g, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'merge' } }, { now: LATER2 });
+  assert.equal(g.reopens[0].deliveredAt, LATER2);
+  assert.deepEqual(validateState(g, { now: new Date(LATER2) }), []);
+  // A ci gate asks for step 0 too, with no final review row; a branch delivery does not.
+  const ci = structuredClone(skipped);
+  ci.finalReview = null;
+  ci.repos.root.gates = [{ run: 'npm test', ci: true }];
+  assert.ok(validateState(ci, { now: new Date(LATER2) }).some((e) => e.startsWith('reopens[0]: delivered with no final review')));
+  const branch = structuredClone(skipped);
+  branch.delivery.mode = 'branch';
+  assert.deepEqual(validateState(branch, { now: new Date(LATER2) }), []);
+});
+
 test('--addendum: the sheet\'s parts proposed on a delivered run, approved alone, then added to the same run', () => {
   const d = deliveredState();
   const sheetParts = [

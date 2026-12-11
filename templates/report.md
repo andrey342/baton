@@ -105,6 +105,17 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 |---|---|---|---|---|---|
 | backend | unavailable: 2 of 2 checks did not run (failed in 1 s) | ci.yml | build | `dotnet build` | 0 |
 
+## Close
+
+<The close's steps (`skills/event/close.md`, D-94), from `state.closing.steps`: each with its outcome, its why when skipped, and the `FIX-<n>` parts its failures went to; links to `qa-matrix.md`, the steps' `result-<part>-<step>.md` and `report-short.md`. "None: the profile has no closing" otherwise.>
+
+| Step | Outcome | FIX |
+|---|---|---|
+| freshReviewPerRepo | done: the final review of <at>, not run again | — |
+| userReview | done: «<the person's words>» | FIX-2 |
+| qaMatrix | done: 14 pass, 1 not run | — |
+| shortReport | done: [report-short.md](<runDir>/report-short.md) | — |
+
 ## Repeated findings
 
 <Computed, never counted by hand: `node PLUGIN/scripts/findings.mjs repeated <runsDir>/findings.jsonl .claude/runs/findings.jsonl` (the second for runs of 0.3.0 and before) lists each finding category found in two or more plans of this repo, review and Critic findings alike. For each, propose here one rule for CLAUDE.md, in the repo's language, so the implementer stops failing on it. An empty list: "None yet.">
