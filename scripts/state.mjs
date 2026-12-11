@@ -300,6 +300,11 @@ function checkCloseSteps(state, ids, errors) {
     if (st.fix !== undefined && st.fix !== null) {
       if (!Array.isArray(st.fix)) errors.push(`${at}.fix: the FIX-<n> parts its failures went to, a list`);
       else for (const id of st.fix) if (typeof id !== 'string' || !FIX_ID_RE.test(id) || !ids.has(id)) errors.push(`${at}.fix: "${id}" is not a FIX-<n> part of the run`);
+      // A step ends, done or skipped, only once its FIX parts are done: the close waits for them (critic-9-r1 F-01).
+      if (Array.isArray(st.fix) && (st.status === 'done' || st.status === 'skipped')) {
+        const open = st.fix.filter((id) => (Array.isArray(state.parts) ? state.parts : []).find((p) => isObj(p) && p.id === id)?.status !== 'done');
+        if (open.length) errors.push(`${at}: ${st.step} is ${st.status} while ${open.join(', ')} is not done; the close waits for its FIX`);
+      }
     }
   });
 }
@@ -319,6 +324,8 @@ function checkReopens(state, ids, errors) {
         if (!CLOSE_STEPS.includes(r.step)) errors.push(`${at}.step: "${r.step}" is not a step of the close (${CLOSE_STEPS.join(', ')})`);
         if (r.kind !== 'fix') errors.push(`${at}.step: a close step's failures are FIX-<n> parts, kind fix`);
         if (r.words !== null && (typeof r.words !== 'string' || !r.words)) errors.push(`${at}.words: the person's words, verbatim, or null`);
+        // userReview's reopening is the person's observations: their words go with it (D-94; critic-9-r1, its note).
+        else if (r.step === 'userReview' && r.words === null) errors.push(`${at}.words: userReview's FIX comes from the person's observations, so their words, verbatim, go with it`);
         if (r.deliveredAt && needsFinalReview(state) && !finalReviewSince(state, r.at)) errors.push(`${at}: delivered with no final review after the FIX of ${r.step}: step 0 of deliver.md runs again from its startSha before anything is published`);
       } else if (typeof r.words !== 'string' || !r.words) errors.push(`${at}.words: the person's words, verbatim, are missing`);
       if (r.deliveredAt !== null && r.deliveredAt !== undefined && typeof r.deliveredAt !== 'string') errors.push(`${at}.deliveredAt: a time, or null while its parts work`);
@@ -1365,8 +1372,9 @@ function applyCloseStep(s, cs, now) {
   const first = steps.find((x) => isObj(x) && (x.status === 'pending' || x.status === 'working'));
   if (st !== first) throw new StateError(`${first ? first.step : 'no step'} comes first: the close's steps go one at a time, in order (${cs.step} is "${st.status}")`);
   if (cs.status === 'working' && st.status !== 'pending') throw new StateError(`${st.step} is at work already`);
-  if (cs.status === 'done') {
-    if (st.status !== 'working') throw new StateError(`${st.step} is done once it was at work ("working")`);
+  if (cs.status === 'done' && st.status !== 'working') throw new StateError(`${st.step} is done once it was at work ("working")`);
+  // Done or skipped, a step waits for the FIX parts its failures or the person's words went to (critic-9-r1 F-01).
+  if (cs.status === 'done' || cs.status === 'skipped') {
     const open = (Array.isArray(st.fix) ? st.fix : []).filter((id) => (s.parts || []).find((p) => p.id === id)?.status !== 'done');
     if (open.length) throw new StateError(`${st.step} waits for ${open.join(', ')}: the close goes on once its FIX is done`);
   }

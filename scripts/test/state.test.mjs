@@ -856,6 +856,10 @@ test('the close\'s steps: listed once, then moved one at a time and in order, th
 test('a close step reopens a run delivered by pr: FIX-1 with "step" in place of the words, the close waits for it (D-94)', () => {
   const d = deliveredState();
   let s = closeOn(d, ['userReview', 'qaMatrix', 'shortReport']);
+  // userReview's FIX comes from the person's observations: with their words, never without (critic-9-r1, its note).
+  const seen = { event: 'reopen', kind: 'fix', step: 'userReview', startSha: { root: SHA('c') }, addParts: [fixPart(1)] };
+  assert.deepEqual(validateState(applyEvent(s, { ...seen, words: 'el botón no guarda' }, { now: LATER }), { now: new Date(LATER) }), []);
+  assert.ok(validateState(applyEvent(s, seen, { now: LATER }), { now: new Date(LATER) }).some((e) => e.startsWith('reopens[0].words: userReview\'s FIX')));
   s = applyEvent(s, { event: 'update', closeStep: { step: 'userReview', status: 'done' } }, { now: LATER });
   s = applyEvent(s, { event: 'update', closeStep: { step: 'qaMatrix', status: 'working' }, sent: 1 }, { now: LATER });
   const ok = { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] };
@@ -918,6 +922,11 @@ test('a close step before a merge adds FIX-1, and the delivery goes back to step
   assert.equal(r.status, 'reopened');
   assert.equal(r.reopens[0].from, 'closing');
   assert.deepEqual(validateState(r, { now: new Date(LATER) }), []);
+  // Skipped waits for the FIX too, as done does, in the event and in a state written by hand (critic-9-r1 F-01).
+  assert.throws(() => applyEvent(r, { event: 'update', closeStep: { step: 'qaMatrix', status: 'skipped', why: 'Skip the step' } }, { now: LATER }), /qaMatrix waits for FIX-1/);
+  const byHand = structuredClone(r);
+  Object.assign(byHand.closing.steps[0], { status: 'skipped', why: 'Skip the step' });
+  assert.ok(validateState(byHand, { now: new Date(LATER) }).includes('closing.steps[0]: qaMatrix is skipped while FIX-1 is not done; the close waits for its FIX'));
   let f = applyEvent(r, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LATER });
   f = applyEvent(f, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
   // Merged without step 0 again: the reopening cannot be delivered.
