@@ -214,7 +214,7 @@ The lab of 0.3 and 0.4 (three repos, local bare remotes, a stand-in `gh`, a `cla
 | Part | Model | What it exercised |
 |---|---|---|
 | A · `count()` (backend) | Haiku medium | holds `docker-stack`; its pause with no step of yours went on by itself, the pause worker running the check on the lent stack; its session archived at the first call |
-| B · `remove(id)` (backend) | Sonnet medium | its session opened ahead at the launch, started by a message; a question in two parts, one answered from the plan, the other asked |
+| B · `remove(id, file)` (backend) | Sonnet medium | its session opened ahead at the launch, started by a message; a question in two parts, one answered from the plan, the other asked |
 | C · the total line (frontend) | Haiku medium, reviewer `claude-haiku-5-5` low | its review run by `claude -p` on the exact model |
 | D · the README (root) | Sonnet medium | the final review, one batch per repo with that repo's gate; three pull requests; the close's `userReview` |
 
@@ -376,7 +376,8 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 - **Before publishing** (from 0.4, D-78), `node scripts/delivery.mjs` measures each repo's delivery (files and lines, split into code, tests, detectors and baseline, docs) and asks you, with a push, when it grew past `sizeAlert`; and it stops the delivery on an e-mail address outside `testDomains` in what the delivery adds. An address that a later commit removed stays in the history: the report then recommends a squash merge, and baton does not merge those commits itself.
 - `/.claude/worktrees/` and `/.baton/runs/` (the `runsDir`) are added to `.git/info/exclude`. The profile is the repo's to commit or not.
 - **`state.json`** is written only by `node scripts/state.mjs apply <state.json> <event>`: the chat says what happened (a part done, a session started, a word of yours) and the script writes it, with the time from the clock and a check of the whole state before each write (D-73). `node scripts/state.mjs validate <state.json>` checks a state by hand.
-- **Windows:** the script reads the event and writes the state as UTF-8. The chat passes the event through a Bash heredoc, PowerShell 7's pipe (UTF-8) or a file written with Write; Windows PowerShell 5.1's pipe is not UTF-8. baton's other files are written with Write and Edit only, which keep them UTF-8: a shell redirection can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
+- **`decisions.md`** is written only by `node scripts/decisions.mjs add` (from 0.5, D-86), one row at a time with the clock's time, never with Write or Edit.
+- **Windows:** the scripts read the event or the row and write the state and the log as UTF-8. The chat passes the event through a Bash heredoc, PowerShell 7's pipe (UTF-8) or a file written with Write; Windows PowerShell 5.1's pipe is not UTF-8. baton's other files are written with Write and Edit only, which keep them UTF-8: a shell redirection can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
 
 ## Limits of the app
 
