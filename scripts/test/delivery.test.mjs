@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { globToRegExp, kindOf, parseNumstat, isTestDomain, addressesIn, addedLines, growth, previousOf, sizeAlertOf, notRunWhy, classifyChecks, deletedRoots } from '../delivery.mjs';
+import { globToRegExp, kindOf, parseNumstat, isTestDomain, addressesIn, addedLines, growth, previousOf, sizeAlertOf, notRunWhy, classifyChecks, checks, deletedRoots } from '../delivery.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'delivery.mjs');
@@ -201,6 +201,11 @@ test('notRunWhy: a check that failed without starting, in seconds, or for billin
   // A check that passed or was skipped ran, whatever its text (review r1 of part 8, F-07).
   assert.equal(notRunWhy(check('billing-tests', 'pass', 60, 'billing tests passed')), null);
   assert.equal(notRunWhy(check('deploy', 'skipping', null, 'Skipped: no runners match the label')), null);
+  // A commit status of another service (no workflow) that failed at once, or has no times, ran (critic-8-r1 F-02).
+  assert.equal(notRunWhy({ ...check('vercel', 'fail', null), workflow: '' }), null);
+  assert.equal(notRunWhy({ ...check('codecov/patch', 'fail', 1), workflow: '' }), null);
+  assert.match(notRunWhy({ ...check('vercel', 'fail', null, 'Billing: your spending limit was reached'), workflow: '' }), /spending limit/);
+  assert.equal(classifyChecks({ status: 1, stdout: JSON.stringify([check('test', 'pass', 70), { ...check('vercel', 'fail', null), workflow: '' }]) }).state, 'fail');
 });
 
 test('classifyChecks: unavailable, fail, pending, pass, none and error', () => {
@@ -229,7 +234,10 @@ function ghStub(answers) {
     "import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';",
     'const here = path.dirname(fileURLToPath(import.meta.url));',
     "fs.appendFileSync(path.join(here, 'calls.log'), JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }) + '\\n');",
-    "const a = JSON.parse(fs.readFileSync(path.join(here, 'answers.json'), 'utf8'))[process.argv[4]];",
+    // An answer that is a list gives the n-th call for that pull request its n-th item, the last one after.
+    "const n = fs.readFileSync(path.join(here, 'calls.log'), 'utf8').trim().split('\\n').filter((l) => JSON.parse(l).args[2] === process.argv[4]).length;",
+    "const all = JSON.parse(fs.readFileSync(path.join(here, 'answers.json'), 'utf8'))[process.argv[4]];",
+    'const a = Array.isArray(all) ? all[Math.min(n, all.length) - 1] : all;',
     "process.stdout.write(a.stdout || ''); process.stderr.write(a.stderr || ''); process.exit(a.status);",
   ].join('\n'));
   return { stub, calls: () => fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
@@ -266,6 +274,30 @@ test('checks: each pull request from its repo folder, ciUnavailable for the repo
   assert.equal(word.code, 2);
   assert.match(word.out.error, /the pull request is a number, not "main"/);
   assert.equal(run('checks', '--pr', `root=${root}@9`, '--wait', 'soon').code, 2);
+});
+
+test('checks: one deadline for the whole call, and none or pending asked again within it (critic-8-r1 F-01, F-03)', () => {
+  const [a, b, c] = [tmpDir(), tmpDir(), tmpDir()];
+  const pending = { status: 8, stdout: JSON.stringify([check('build', 'pending', null)]) };
+  const none = { status: 1, stderr: "no checks reported on the 'baton/x' branch\n" };
+  // Three repos pending for good: the call ends near `wait`, not three times it.
+  const slow = ghStub({ 1: pending, 2: pending, 3: pending });
+  const t0 = Date.now();
+  const r = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }, { name: 'c', path: c, ref: '3' }], { gh: slow.stub, wait: 1.5, interval: 0.5 });
+  const took = (Date.now() - t0) / 1000;
+  assert.ok(took < 4, `three pending repos took ${took} s for a wait of 1.5 s`);
+  assert.deepEqual(['a', 'b', 'c'].map((n) => r.repos[n].state), ['pending', 'pending', 'pending']);
+  // Each round asks every repo still open: as many calls for each.
+  const per = (s) => ['1', '2', '3'].map((p) => s.calls().filter((x) => x.args[2] === p).length);
+  const counts = per(slow);
+  assert.ok(counts[0] >= 2 && counts.every((k) => k === counts[0]), `calls per repo: ${counts}`);
+  // No checks yet, then failed in 1 s: unavailable, once GitHub has queued them.
+  const late = ghStub({ 1: [none, { status: 1, stdout: JSON.stringify([check('build', 'fail', 1)]) }], 2: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) } });
+  const l = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }], { gh: late.stub, wait: 5, interval: 0.2 });
+  assert.equal(l.repos.a.state, 'unavailable');
+  assert.deepEqual(l.unavailable, ['a']);
+  // A repo settled in the first round is not asked again.
+  assert.equal(late.calls().filter((x) => x.args[2] === '2').length, 1);
 });
 
 test('leftovers: the folders the branch deleted, and those still on disk with their empty folders', () => {

@@ -33,12 +33,13 @@
 //   node delivery.mjs leftovers --repo <name>=<path>@<base> [--repo ...] --head <branch>
 //
 // `checks` (D13 of 0.3, D-93) runs `gh pr checks <number> --json …` from each repo's folder, after
-// the delivery published, and says whether the repo's CI ran: a check that failed without
-// starting, or in `--fast` seconds or less (5 by default), or whose text names billing, a
-// spending limit or a missing runner, **did not run**, and a repo with one such check is
-// `unavailable` (`ciUnavailable`), which is when `localCi` replicates the workflows. Otherwise
-// `pass`, `fail`, `pending` (still running after `--wait` seconds, 60 by default, polled every
-// 10), `none` (no checks reported) or `error` (gh could not answer; exit 2). `--gh`, or else the
+// the delivery published, and says whether the repo's CI ran: an Actions job (a check with a
+// workflow) that failed without starting, or in `--fast` seconds or less (5 by default), or a
+// failed, cancelled or pending check whose text names billing, a spending limit or a missing
+// runner, **did not run**, and a repo with one such check is `unavailable` (`ciUnavailable`),
+// which is when `localCi` replicates the workflows. Otherwise `pass`, `fail`, `pending` or `none`
+// (no checks reported), the last two asked again every 10 s up to `--wait` seconds for the whole
+// call (60 by default), or `error` (gh could not answer; exit 2). `--gh`, or else the
 // environment's `BATON_GH`, names another gh (a `.mjs` or `.js` file runs with node), for the labs.
 // `leftovers` (L21) lists, for the close, the folders the delivery deleted, its **roots** (folders
 // in `<base>`'s tree that `<head>` no longer has, each under no other one), and those still on
@@ -322,6 +323,9 @@ export function notRunWhy(check, fast = FAST_SECONDS) {
   const text = `${check.description || ''}`;
   if (NOT_RUN_RE.test(text)) return `«${text.trim()}»`;
   if (check.bucket === 'pending') return null;
+  // The times say "did not run" only for an Actions job, the one thing localCi replicates: a commit
+  // status of another service (no workflow) may fail at once or have no times (critic-8-r1 F-02).
+  if (!check.workflow) return null;
   const start = timeOf(check.startedAt);
   const end = timeOf(check.completedAt);
   if (start === null || end === null) return 'failed without starting';
@@ -363,19 +367,23 @@ function runGh(gh, cwd, args) {
 
 const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
 
-/** Each pull request's CI, polled while it is pending, up to `wait` seconds. */
+/**
+ * Each pull request's CI. One deadline for the whole call, `wait` seconds (critic-8-r1 F-01): each round
+ * asks every repo still `pending`, or still `none` (a push of seconds ago whose workflows GitHub has not
+ * queued yet: critic-8-r1 F-03), and the next round comes after `interval` while time is left.
+ */
 export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_SECONDS } = {}) {
-  const repos = {};
   for (const pr of prs) {
     if (!/^\d+$/.test(pr.ref)) throw new UsageError(`--pr ${pr.name}: the pull request is a number, not "${pr.ref}"`);
-    const started = Date.now();
-    let seen;
-    for (;;) {
-      seen = classifyChecks(runGh(gh, pr.path, ['pr', 'checks', pr.ref, '--json', CHECK_FIELDS]), fast);
-      if (seen.state !== 'pending' || (Date.now() - started) / 1000 + interval > wait) break;
-      sleep(interval);
-    }
-    repos[pr.name] = { pr: Number(pr.ref), ...seen };
+  }
+  const started = Date.now();
+  const repos = {};
+  let open = prs;
+  for (;;) {
+    for (const pr of open) repos[pr.name] = { pr: Number(pr.ref), ...classifyChecks(runGh(gh, pr.path, ['pr', 'checks', pr.ref, '--json', CHECK_FIELDS]), fast) };
+    open = open.filter((pr) => ['pending', 'none'].includes(repos[pr.name].state));
+    if (!open.length || (Date.now() - started) / 1000 + interval > wait) break;
+    sleep(interval);
   }
   const unavailable = Object.keys(repos).filter((n) => repos[n].state === 'unavailable');
   return { ciUnavailable: unavailable.length > 0, unavailable, repos };
