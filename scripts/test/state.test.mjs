@@ -1046,10 +1046,16 @@ test('reviewer_usage: a fixed shape, one entry per round, checked by done and ke
   const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, criticReviewRounds: 0, reviewerUsage: usage, ...extra }, { now: NOW });
   const ok = done('r1 1.84 USD; r2 41200 tokens; c1 ?');
   assert.deepEqual(ok.parts[0].reviewerUsage, [
-    { round: 'r1', usd: 1.84, tokens: null }, { round: 'r2', usd: null, tokens: 41200 }, { round: 'c1', usd: null, tokens: null },
+    { round: 'r1', usd: 1.84, tokens: null, cli: false }, { round: 'r2', usd: null, tokens: 41200, cli: false }, { round: 'c1', usd: null, tokens: null, cli: false },
   ]);
   assert.deepEqual(validateState(ok, { now: new Date(NOW) }), []);
   assert.doesNotThrow(() => done('r1 ?; r2 ?; c1 ?'));
+  // A round run by claude -p is tagged (D-91): its USD, or ? when its JSON was lost; never tokens.
+  assert.deepEqual(done('r1 1.84 USD; r2 ? (claude -p); c1 4.61 USD (claude -p)').parts[0].reviewerUsage, [
+    { round: 'r1', usd: 1.84, tokens: null, cli: false }, { round: 'r2', usd: null, tokens: null, cli: true }, { round: 'c1', usd: 4.61, tokens: null, cli: true },
+  ]);
+  assert.throws(() => done('r1 41200 tokens (claude -p); r2 ?; c1 ?'), /a round run by claude -p gives the USD of its JSON/);
+  assert.throws(() => done('r1 1.84 USD (agent); r2 ?; c1 ?'), /is not r<n>/);
   // Malformed, 0, missing or extra rounds, a round twice: refused, and nothing is written.
   for (const [bad, why] of [
     ['r1 lots; r2 ?; c1 ?', /is not r<n>/],

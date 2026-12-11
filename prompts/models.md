@@ -26,7 +26,16 @@ For each axis, find the evidence in the plan itself and cite the section (`§3`,
 - The reviewer's skills: always the `reviewSkills` of each repo of the part, as "The reviewer's skills" in `/baton:run` says; the Critic's too.
 - Effort: `medium` by default; `high` when the part is long or its acceptance is subtle; `low` only for the trivial; `xhigh` and `max` only when the plan asks for them.
 
-Models: Opus 5.5 (`opus`, `claude-opus-5-5`), Sonnet 5.5 (`sonnet`, `claude-sonnet-5-5`), Haiku 5.5 (`haiku`, `claude-haiku-5-5`) and Fable 5.2 (`fable`, `claude-fable-5-2`). The Agent tool takes only the alias, and in `fase4a-fix` `fable` gave Fable 5.1, so a review or Critic row on Fable checks the `Model:` line of its answer and says the model it actually ran on. Efforts: `low`, `medium`, `high`, `xhigh`, `max`. A role's skills are the profile's `roles.<role>.skills`, plus a repo skill the part's text names.
+Models: Opus 5.5 (`opus`, `claude-opus-5-5`), Sonnet 5.5 (`sonnet`, `claude-sonnet-5-5`), Haiku 5.5 (`haiku`, `claude-haiku-5-5`) and Fable 5.2 (`fable`, `claude-fable-5-2`). The Agent tool takes only the alias, and in `fase4a-fix` `fable` gave Fable 5.1, so a review or Critic row on Fable is written with its id and runs by `claude -p` (below). Efforts: `low`, `medium`, `high`, `xhigh`, `max`. A role's skills are the profile's `roles.<role>.skills`, plus a repo skill the part's text names.
+
+## A row on an exact model (24, 32, D-91)
+
+A reviewer or Critic row, and the final review's line, may name a model by its full id (`claude-fable-5-2`) instead of its alias (`fable`). Such a row runs by `claude -p` in the part's session, with `--model <id>` and `--effort <effort>` (`implementer.md`, "A round on an exact model"), because the Agent tool takes only an alias and an alias may run another version. The brief's **Reviewer:** or **Critic:** line then gives the id as the row has it.
+
+- **The table writes a row on Fable with its id**, `claude-fable-5-2`: the alias gave Fable 5.1 in `fase4a-fix`, at a price of its own. Opus, Sonnet and Haiku rows keep their alias, which has run the version listed above.
+- **Any other row takes an id when the person writes one** at the approval ("Critic de C en claude-opus-5-5"). The table shows it as written, and its line says «by `claude -p`».
+- **An implementer row is not concerned:** an implementer is a session of the app, not a process its part's session starts, and the ceiling below holds for it as before.
+- **The cost of such a round** is in no transcript of the run. `scripts/usage.mjs` adds it from the part's `reviewer_usage`, the entries the result tagged `(claude -p)`.
 
 ## Weight
 

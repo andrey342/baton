@@ -54,8 +54,9 @@ const TRACE_DECISION_MAX = 300;
 // `coordinatorEvents` also marks a state that 0.5 started, as `coordinators` marks one of 0.3.1.
 export const COORDINATOR_EVENTS = ['proposal', 'launch'];
 // `reviewer_usage` (D-86): `r<n> <amount>` per review round, `c<n> <amount>` per Critic round,
-// the amount `<number> USD`, `<integer> tokens`, or `?` when the round's result gave none.
-const USAGE_ENTRY_RE = /^([rc])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)$/i;
+// the amount `<number> USD`, `<integer> tokens`, or `?` when the round's result gave none. A round run by
+// `claude -p` on an exact model (D-91) adds ` (claude -p)`: its USD are in no transcript, so usage.mjs adds them.
+const USAGE_ENTRY_RE = /^([rc])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)(\s*\(claude -p\))?$/i;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
 const FUTURE_ALLOWED = new Set(['resumeAt']);
@@ -90,11 +91,12 @@ export function isV05(state) {
 /**
  * A result's `reviewer_usage` (D-86): `r1 0.84 USD; r2 41200 tokens; c1 ?`, one entry per review
  * round (r1 to r<rounds>) and per Critic round (c1 to c<criticRounds>), each once, separated by `;`.
- * `?` is a round whose result gave no usage: not measured, never 0. Returns
- * `[{ round: "r1", usd, tokens }]`, with `usd` and `tokens` null where the entry does not give them.
+ * `?` is a round whose result gave no usage: not measured, never 0. A round run by `claude -p` (D-91)
+ * ends with ` (claude -p)`, its amount in USD (its JSON's) or `?`. Returns
+ * `[{ round: "r1", usd, tokens, cli }]`, with `usd` and `tokens` null where the entry does not give them.
  */
 export function parseReviewerUsage(text, { rounds = null, criticRounds = 0 } = {}) {
-  const shape = 'r<n> <number> USD | r<n> <integer> tokens | r<n> ?, one per review round, and c<n> for each Critic round, separated by «;»';
+  const shape = 'r<n> <number> USD | r<n> <integer> tokens | r<n> ?, one per review round, and c<n> for each Critic round, separated by «;», a round run by claude -p followed by «(claude -p)»';
   if (typeof text !== 'string' || !text.trim()) throw new StateError(`"reviewerUsage" is the result's reviewer_usage line: ${shape}`);
   const out = [];
   const seen = new Set();
@@ -107,7 +109,9 @@ export function parseReviewerUsage(text, { rounds = null, criticRounds = 0 } = {
     const usd = m[4] !== undefined ? Number(m[4]) : null;
     const tokens = m[5] !== undefined ? Number(m[5]) : null;
     if (usd === 0 || tokens === 0) throw new StateError(`"reviewerUsage": «${raw}»: 0 is not a measure; a round whose result gave no usage is «${round} ?»`);
-    out.push({ round, usd, tokens });
+    const cli = m[6] !== undefined;
+    if (cli && tokens !== null) throw new StateError(`"reviewerUsage": «${raw}»: a round run by claude -p gives the USD of its JSON, or ? when its JSON was lost (D-91)`);
+    out.push({ round, usd, tokens, cli });
   }
   if (rounds !== null) {
     const want = [...Array.from({ length: rounds }, (_, n) => `r${n + 1}`), ...Array.from({ length: criticRounds }, (_, n) => `c${n + 1}`)];

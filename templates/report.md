@@ -111,7 +111,7 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Cost
 
-<The cost per role (12, 74, D-84), from `node PLUGIN/scripts/usage.mjs` over the run's transcripts, never counted by hand: USD at the official prices of `prompts/models.md`, the equivalent API price and not what a subscription paid. The implementers' work subagents and the explorer go on rows of their own. What the script could not find (a part without a transcript, a coordinator whose title was not found) is "not measured", never 0.>
+<The cost per role (12, 74, D-84), from `node PLUGIN/scripts/usage.mjs` over the run's transcripts, never counted by hand: USD at the official prices of `prompts/models.md`, the equivalent API price and not what a subscription paid. The implementers' work subagents and the explorer go on rows of their own. The review and Critic rounds run by `claude -p` (D-91) are in no transcript: the script adds them to their role from the parts' `reviewer_usage` and names them in `claudeP`, its `unmeasured` rounds said as "not measured". What the script could not find (a part without a transcript, a coordinator whose title was not found) is "not measured", never 0.>
 
 | Role | USD | % | Messages | Models |
 |---|---|---|---|---|

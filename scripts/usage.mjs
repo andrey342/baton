@@ -17,6 +17,9 @@
 // coordinator's chats are found by their title (--coordinator-title, one per chat that led the run,
 // as get_session "self" gives it). --transcript adds any other file by hand. A subagent is in
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
+// A review or Critic round run by `claude -p` on an exact model (D-91) is a process of its own, in none of
+// those transcripts: its USD, from the run's JSON, come from the part's `reviewerUsage` in the state, the
+// entries tagged `cli` (`r2 4.61 USD (claude -p)`), added to the reviewer's or the Critic's role as declared.
 // Node 18 or later, no dependencies.
 
 import fs from 'node:fs';
@@ -189,6 +192,19 @@ export function usage(state, opts = {}) {
       for (const d of lines(path.join(dir, f))) count(into, d);
     }
   }
+  // The rounds run by `claude -p` (D-91): their USD as the part's result declared them, never in a transcript.
+  const cli = { usd: 0, rounds: [], unmeasured: [] };
+  for (const p of Array.isArray(state.parts) ? state.parts : []) {
+    for (const e of Array.isArray(p?.reviewerUsage) ? p.reviewerUsage : []) {
+      if (!e || e.cli !== true) continue;
+      const name = `${p.id} ${e.round}`;
+      if (!Number.isFinite(e.usd)) { cli.unmeasured.push(name); continue; }
+      const kind = String(e.round).startsWith('c') ? 'critic' : 'reviewer';
+      for (const b of [roles[kind], partBucket(p.id, kind)]) b.usd += e.usd;
+      cli.usd += e.usd;
+      cli.rounds.push(name);
+    }
+  }
   const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100 });
   const missing = (Array.isArray(state.parts) ? state.parts : [])
     .filter((p) => p && p.status !== 'pending' && !(parts[p.id]?.transcripts))
@@ -202,6 +218,7 @@ export function usage(state, opts = {}) {
     transcripts: transcripts.map((t) => ({ role: t.role, part: t.part, file: t.file })),
     coordinatorFound: transcripts.some((t) => t.role === 'coordinator'),
     partsWithoutTranscript: missing,
+    claudeP: { usd: Math.round(cli.usd * 100) / 100, rounds: cli.rounds, unmeasured: cli.unmeasured },
   };
 }
 
