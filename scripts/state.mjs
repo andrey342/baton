@@ -533,10 +533,12 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the plan\'s criticRounds=, else the profile\'s, else 3)');
   // A part's review rounds (L15, D-90): the plan's reviewRounds=, else the profile's, else 3.
   if (v05 && (!isCount(state.reviewRounds) || state.reviewRounds === 0)) errors.push('reviewRounds: a 0.5 state holds a part\'s review rounds, a count from 1 (the plan\'s reviewRounds=, else the profile\'s, else 3; D-90)');
-  // The sessions the launch opens ahead (40, D-92): 0 (the default) opens none. Each start of the launch
-  // turn counts in messagesSinceUser, so 1 + openAhead stays below the hold at 9; a per-plan run has one session.
+  // The sessions the launch opens ahead (40, D-92): 0 (the default) opens none. Each costs a message and a
+  // wake more than a plain start (its start at the launch and its waiting turn), so with one turn end per
+  // part the k-th of them starts at 1 + n + k messages: the n-th stays below the hold at 9 only up to 3
+  // (review-7-r1, F-01). A per-plan run has one session.
   if (state.openAhead !== undefined && state.openAhead !== null) {
-    if (!isCount(state.openAhead) || state.openAhead > 7) errors.push('openAhead: the sessions the launch opens ahead, a count from 0 to 7 (the launch\'s starts, 1 + openAhead, stay below the message hold at 9; D-92)');
+    if (!isCount(state.openAhead) || state.openAhead > 3) errors.push('openAhead: the sessions the launch opens ahead, a count from 0 to 3 (with more, the quota would hold the start message of a part opened ahead: 1 + 2n messages for the last of them, against the hold at 9; D-92)');
     else if (state.openAhead > 0 && state.sessions === 'per-plan') errors.push('openAhead: a per-plan run has one session for the plan, so it opens none ahead (0; D-92)');
   }
   // The repos the `snapshot` hook records (L15, D-90): the plan's snapshot=, or null for its default,

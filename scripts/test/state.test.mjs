@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError } from '../state.mjs';
+import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -934,8 +934,10 @@ test('a session opened ahead keeps who opened it and when, and its part starts w
   assert.equal(replaced.parts[1].startedAt, NOW);
   // validate: openAhead 0 to 7, none in a per-plan run; openedBy and openedAt together.
   const bad = structuredClone(s);
-  bad.openAhead = 8;
-  assert.match(validateState(bad, { now: new Date(NOW) }).join('\n'), /openAhead: .*0 to 7/);
+  bad.openAhead = 4;
+  assert.match(validateState(bad, { now: new Date(NOW) }).join('\n'), /openAhead: .*0 to 3/);
+  bad.openAhead = 3;
+  assert.deepEqual(validateState(bad, { now: new Date(NOW) }), []);
   bad.openAhead = 1;
   bad.sessions = 'per-plan';
   assert.match(validateState(bad, { now: new Date(NOW) }).join('\n'), /per-plan run has one session/);
@@ -945,6 +947,36 @@ test('a session opened ahead keeps who opened it and when, and its part starts w
   const nobodyOpened = structuredClone(s);
   delete nobodyOpened.parts[1].session.openedBy;
   assert.match(validateState(nobodyOpened, { now: new Date(NOW) }).join('\n'), /session\.openedBy/);
+});
+
+test('openAhead 3, the cap, keeps every start message of a part opened ahead below the quota hold (D-92, review-7-r1 F-01)', () => {
+  const role = { model: 'opus', effort: 'high', skills: [] };
+  const parts = ['A', 'B', 'C', 'D', 'E'].map((id) => ({ id, title: id, repos: ['root'], implementer: role, reviewer: role, critic: null }));
+  let s = applyEvent(null, { event: 'propose', state: { ...structuredClone(proposedState()), parts, openAhead: 3, sessions: 'per-part', status: undefined } }, { now: '2026-12-03T10:00:00Z' });
+  s = applyEvent(s, { event: 'approve', words: 'sí, lanza' }, { now: '2026-12-03T10:01:00Z' });
+  s = applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
+  const all = (state, list) => list.reduce((st, ev) => applyEvent(st, ev, { now: NOW }), state);
+  const coord = { sessionId: 'local_coord1', model: 'opus', effort: 'high' };
+  // The launch: A's start and the three sessions opened ahead, each a message (D-59).
+  s = all(s, [
+    { event: 'session', part: 'A', session: { id: 'local_a' }, sent: 1, coordinator: coord },
+    ...['B', 'C', 'D'].map((id) => ({ event: 'session', part: id, session: { id: `local_${id}` }, ahead: true, sent: 1, coordinator: coord })),
+  ]);
+  assert.equal(s.messagesSinceUser, 4);
+  // Their three waiting turns wake this chat, quietly.
+  s = all(s, [1, 2, 3].map(() => ({ event: 'update', wake: true })));
+  // Each part done in one turn end, then the start message of the next part opened ahead.
+  for (const [prev, next, sha] of [['A', 'B', 'b'], ['B', 'C', 'c'], ['C', 'D', 'd']]) {
+    s = all(s, [
+      { event: 'done', part: prev, endSha: { root: SHA(sha) }, rounds: 1, reviewerUsage: USAGE(1), wake: true },
+      { event: 'next', part: next, startSha: { root: SHA(sha) }, sent: 1, trace: { start: 'message' } },
+    ]);
+    assert.notEqual(summary(s).quota, 'hold', `the start message of ${next}`);
+  }
+  assert.equal(s.messagesSinceUser, 7);
+  assert.equal(s.wakesSinceUser, 6);
+  // A fourth would have started at 9: held, which is why 4 is refused.
+  assert.equal(summary({ ...s, messagesSinceUser: s.messagesSinceUser + 2 }).quota, 'hold');
 });
 
 test('startedAt is the moment a part\'s start goes out: session, card, message or subagent (D-86)', () => {
