@@ -826,6 +826,19 @@ test('the close\'s steps: listed once, then moved one at a time and in order, th
   const bad = structuredClone(s);
   bad.closing.steps[1] = { step: 'qa', status: 'later' };
   assert.ok(validateState(bad, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1].step')));
+  const order = structuredClone(s);
+  order.closing.steps.reverse();
+  order.closing.steps.forEach((x) => { x.status = 'pending'; });
+  order.closing.phase = null;
+  assert.ok(validateState(order, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1]: userReview is out of order or twice')));
+  const status = structuredClone(s);
+  status.closing.steps[1].status = 'later';
+  assert.ok(validateState(status, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1].status')));
+  const why = structuredClone(skip);
+  why.closing.steps[0].why = null;
+  assert.ok(validateState(why, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[0].why')));
+  const after = applyEvent(skip, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER });
+  assert.deepEqual(validateState(after, { now: new Date(LATER) }), []);
 });
 
 test('a close step reopens a run delivered by pr: FIX-1 with "step" in place of the words, the close waits for it (D-94)', () => {
@@ -866,8 +879,11 @@ test('a close step reopens a run delivered by pr: FIX-1 with "step" in place of 
   v.reopens[0].step = 'qa';
   v.reopens[0].words = '';
   const errs = validateState(v, { now: new Date(LATER) });
-  assert.ok(errs.some((e) => e.startsWith('reopens[0].step')));
+  assert.ok(errs.some((e) => e.startsWith('reopens[0].step: "qa"')));
   assert.ok(errs.some((e) => e.startsWith('reopens[0].words')));
+  const k = structuredClone(r);
+  k.reopens[0].kind = 'addendum';
+  assert.ok(validateState(k, { now: new Date(LATER) }).some((e) => e.startsWith('reopens[0].step: a close step\'s failures are FIX-<n> parts')));
   const w = structuredClone(r);
   w.closing.steps[1].fix = ['FIX-9'];
   assert.ok(validateState(w, { now: new Date(LATER) }).some((e) => e.startsWith('closing.steps[1].fix')));
@@ -901,6 +917,12 @@ test('a close step before a merge adds FIX-1, and the delivery goes back to step
   assert.equal(g.status, 'reopened', 'running is reopened while the reopening is open');
   g = applyEvent(g, { event: 'update', set: { status: 'closing', 'closing.phase': 'steps' }, closeStep: { step: 'qaMatrix', status: 'done' } }, { now: LATER2 });
   g = applyEvent(g, { event: 'update', closeStep: { step: 'shortReport', status: 'working' } }, { now: LATER2 });
+  // A second step that fails before the merge, with FIX-1's reopening still open: FIX-2 starts at once.
+  const again = applyEvent(g, { event: 'reopen', kind: 'fix', step: 'shortReport', startSha: { root: SHA('d') }, addParts: [fixPart(2)] }, { now: LATER2 });
+  assert.equal(again.current, 'FIX-2');
+  assert.equal(again.parts.find((p) => p.id === 'FIX-2').status, 'working');
+  assert.deepEqual(again.reopens.map((x) => [x.step, x.deliveredAt]), [['qaMatrix', null], ['shortReport', null]]);
+  assert.deepEqual(validateState(again, { now: new Date(LATER2) }), []);
   g = applyEvent(g, { event: 'update', closeStep: { step: 'shortReport', status: 'done' }, set: { status: 'running', 'closing.phase': null } }, { now: LATER2 });
   g = applyEvent(g, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'merge' } }, { now: LATER2 });
   assert.equal(g.reopens[0].deliveredAt, LATER2);
