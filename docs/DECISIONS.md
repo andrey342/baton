@@ -874,9 +874,7 @@ D-59, D-60 and D-62 stay open.
   - the check after a long wait (L9), whose tabs, browsers and logins are the app's and the person's;
   - a 🟠 asked once up to rN (L8).
 
-## D-90 · The plan's review options, pinned versions and the run's stack (0.5, part 5)
-
-Origin: `docs/PLAN-0.5.es.md` part 5, from `docs/analysis/backlog-0.5.es.md` rows L15 and L19 and proposal 11 of `docs/analysis/fase4a.es.md`. In `proyecciones-version` (N11) and `fase6` (N17) the coordinator edited the profile before each run (`reviewRounds` 3 → 4, the `snapshot` hook's «by default, both» narrowed by the plan), and risked forgetting to put it back. In `fase6` the Docker stack was down at the start, against what the plan said, and only the coordinator's own look caught it (N4).
+**D-90 · The plan's review options, pinned versions and the run's stack (0.5, part 5).** Origin: `docs/PLAN-0.5.es.md` part 5, from `docs/analysis/backlog-0.5.es.md` rows L15 and L19 and proposal 11 of `docs/analysis/fase4a.es.md`. In `proyecciones-version` (N11) and `fase6` (N17) the coordinator edited the profile before each run (`reviewRounds` 3 → 4, the `snapshot` hook's «by default, both» narrowed by the plan), and risked forgetting to put it back. In `fase6` the Docker stack was down at the start, against what the plan said, and only the coordinator's own look caught it (N4).
 
 - **The plan's `baton:` line takes three more options (L15)**, over the profile for that plan, read by `/baton:run` step 1.5:
   - `reviewRounds=<n>`: a part's review rounds, written to the state's `reviewRounds` and the brief's `{{reviewRounds}}`;
