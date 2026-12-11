@@ -868,6 +868,7 @@ D-59, D-60 and D-62 stay open.
   - **P4-c** (0.45 USD): of a mixed question, the database (the plan's «Ya decidido») was answered from the plan and only the welcome text was asked, with `waiting.answered`.
   - **P4-d1** (0.45 USD): the pause's check went to `baton:worker` in the foreground, but without `model` and `effort`, so it ran on Sonnet, not on the table's Haiku low.
   - **P4-d2** (0.45 USD, after "The pause worker's call" was added to `/baton:event`): the call carried `model: haiku` and `effort: low`, the worker ran both checks on `claude-haiku-5-5`, and the coordinator ran neither.
+  - **P4-a2 and P4-b2** (0.44 and 0.41 USD), on the text after review r1, which put the inside-pause route's decision and escalation back where they belong (F-01): the same outcomes as P4-a and P4-b. P4-b2's wait carries the script's `waiting.since`.
 - **Not seen live.** No CLI probe covers:
   - the proposal's side: the offer of `plan-pause`, the AskUserQuestion of L16 and the estimated hour of a pause with a step, since `claude -p` has no one to answer;
   - the check after a long wait (L9), whose tabs, browsers and logins are the app's and the person's;
