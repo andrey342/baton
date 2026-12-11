@@ -395,9 +395,9 @@ function checkFindingsHold(state, errors) {
 }
 
 /**
- * The review rounds a Critic round opens (L13, D-88): each Critic round opens at most one (a FAIL's
- * fixes, or the check of a PASS's P3 notes), they count apart from `reviewRounds`, and
- * `criticRoundLimit` bounds them per set of rounds (the brief's, then a replan's). The reserved round
+ * The review rounds a Critic round opens (L13, D-88): every review round after the part's first Critic
+ * round (the check of a FAIL's fixes or of a PASS's P3 notes, and each round a NO sends back after it)
+ * counts apart from `reviewRounds`, and `criticRoundLimit` bounds them per set of rounds (the brief's, then a replan's). The reserved round
  * of 0.3.1 to 0.4 (43, D-76) is gone: a 0.5 state has no `reservedRound`; an earlier one keeps it.
  */
 function criticSets(part) {
@@ -409,7 +409,6 @@ function checkCriticRounds(state, part, label, errors) {
   const opened = part.criticReviewRounds;
   if (!isCount(opened)) return;
   if (isCount(part.rounds) && opened > part.rounds) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, more than the part's ${part.rounds} review rounds`);
-  if (isCount(part.criticRounds) && opened > part.criticRounds) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by ${part.criticRounds} Critic rounds; each opens at most one`);
   if (isCount(state.criticRoundLimit) && opened > state.criticRoundLimit * criticSets(part)) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, past criticRoundLimit ${state.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted`);
 }
 
@@ -968,7 +967,6 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       const opened = ev.criticReviewRounds ?? 0;
       if (!isObj(part.critic) && opened > 0) throw new StateError(`part ${part.id} has no Critic: no review round was opened by one`);
       if (opened > ev.rounds) throw new StateError(`"criticReviewRounds" ${opened} is more than the part's ${ev.rounds} review rounds`);
-      if (opened > (isCount(ev.criticRounds) ? ev.criticRounds : 0)) throw new StateError(`"criticReviewRounds" ${opened}: each Critic round opens at most one review round, and the part ran ${ev.criticRounds ?? 0}`);
       const limit = isCount(s.criticRoundLimit) ? s.criticRoundLimit * criticSets(part) : null;
       if (limit !== null && opened > limit) throw new StateError(`part ${part.id}: ${opened} review rounds opened by the Critic, past criticRoundLimit ${s.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted, not done (D-88)`);
     }

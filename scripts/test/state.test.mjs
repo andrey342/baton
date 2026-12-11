@@ -1080,20 +1080,23 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   const done = (rounds, critic, opened, state = s) => applyEvent(state, {
     event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds, criticRounds: critic, criticReviewRounds: opened, reviewerUsage: USAGE(rounds, critic),
   }, { now: NOW });
-  // Three review rounds of the brief's three, then three Critic FAILs each opening one: six review rounds, at the limit.
-  const atLimit = done(6, 4, 3);
+  // Three review rounds of the brief's three; critic r1 FAIL, r4; critic r2 FAIL, r5; critic r3 PASS with notes, r6 checks them:
+  // three review rounds after the first Critic round, at the limit.
+  const atLimit = done(6, 3, 3);
   assert.equal(atLimit.parts[0].criticReviewRounds, 3);
   assert.deepEqual(validateState(atLimit, { now: new Date(NOW) }), []);
-  // A fourth review round opened by the Critic is past the limit: critic rounds exhausted, not done.
-  assert.throws(() => done(7, 5, 4), /past criticRoundLimit 3.*critic rounds exhausted/);
+  // A fourth review round after a Critic round is past the limit: critic rounds exhausted, not done.
+  assert.throws(() => done(7, 3, 4), /past criticRoundLimit 3.*critic rounds exhausted/);
+  // A round the Critic opened that reads NO sends back another, counted the same way (review-3-r1, F-01):
+  // r1 NO; r2 OK; critic r1 PASS with notes; r3 NO (critic); r4 OK (critic).
+  assert.equal(done(4, 1, 2).parts[0].criticReviewRounds, 2);
   // A replan gives the limit again; the profile's own limit is used.
   const replanned = applyEvent(s, { event: 'update', parts: { A: { replanned: true } } }, { now: NOW });
   assert.doesNotThrow(() => done(10, 7, 6, replanned));
   assert.throws(() => done(10, 8, 7, replanned), /twice \(replanned\)/);
   const one = applyEvent(s, { event: 'update', set: { criticRoundLimit: 1 } }, { now: NOW });
   assert.throws(() => done(4, 3, 2, one), /past criticRoundLimit 1/);
-  // Each Critic round opens one at most, never more than the review rounds; a part with a Critic says how many (0 too).
-  assert.throws(() => done(4, 1, 2), /each Critic round opens at most one/);
+  // Never more than the review rounds; a part with a Critic says how many (0 too).
   assert.throws(() => done(1, 3, 2), /more than the part's 1 review rounds/);
   assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: USAGE(2, 1) }, { now: NOW }), /needs "criticReviewRounds"/);
   assert.throws(() => applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(2) }, { now: NOW }), /has no Critic/);
@@ -1104,9 +1107,6 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   over.parts[0].criticRounds = 5;
   over.parts[0].rounds = 7;
   assert.ok(validateState(over, { now: new Date(NOW) }).some((e) => e.includes('critic rounds exhausted')));
-  const perCritic = structuredClone(atLimit);
-  perCritic.parts[0].criticRounds = 2;
-  assert.ok(validateState(perCritic, { now: new Date(NOW) }).some((e) => e.includes('each opens at most one')));
   const fewRounds = structuredClone(atLimit);
   fewRounds.parts[0].rounds = 2;
   assert.ok(validateState(fewRounds, { now: new Date(NOW) }).some((e) => e.includes("more than the part's 2 review rounds")));

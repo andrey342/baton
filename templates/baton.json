@@ -46,7 +46,7 @@
   "install": "",
   "reviewRounds": 3,
   "criticRoundLimit": 3,
-  "$criticRoundLimit": "The most Critic rounds a part runs (per set of rounds: the brief's, then a replan's), 3 by default. Each Critic round opens at most one review round (a FAIL's fixes, or the check of a PASS's P3 notes), and those review rounds count apart from reviewRounds, against this limit (L13, D-88). prompts/implementer.md, The review loop, step 5.",
+  "$criticRoundLimit": "The most Critic rounds a part runs (per set of rounds: the brief's, then a replan's), 3 by default. The review rounds after a part's first Critic round (the check of a FAIL's fixes or of a PASS's P3 notes, and each round a NO sends back after it) count apart from reviewRounds, against this limit (L13, D-88). prompts/implementer.md, The review loop, step 5.",
   "models": {
     "start": {
       "implementer": { "model": "inherit", "effort": "medium" },
