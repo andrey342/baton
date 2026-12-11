@@ -923,6 +923,11 @@ test('a close step before a merge adds FIX-1, and the delivery goes back to step
   // Merged without step 0 again: the reopening cannot be delivered.
   const skipped = applyEvent(f, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'merge', 'closing.phase': null } }, { now: LATER2 });
   assert.ok(validateState(skipped, { now: new Date(LATER2) }).some((e) => e.startsWith('reopens[0]: delivered with no final review after the FIX of qaMatrix')));
+  // ...nor merged with the close not over, whichever way step 0 led there (review-9-r2 F-01).
+  assert.ok(validateState(skipped, { now: new Date(LATER2) }).includes('closing.steps: qaMatrix, shortReport not finished, and a merge delivered: with merge the close ends before step 1 merges'));
+  const pr = structuredClone(skipped);
+  pr.delivery.mode = 'pr';
+  assert.ok(!validateState(pr, { now: new Date(LATER2) }).some((e) => e.startsWith('closing.steps:')), 'with pr the close comes after delivered');
   // Step 0 again, from FIX-1's startSha: its final review ends done, then the close goes on, then the merge.
   let g = applyEvent(f, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER2 });
   g = applyEvent(g, { event: 'update', push: { 'delivery.finalReview': reviewed(SHA('d')) }, set: { status: 'running', 'closing.phase': null } }, { now: LATER2 });

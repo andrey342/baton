@@ -749,6 +749,11 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   }
   // The close's end writes `delivered` with the phase back to null (probe P9-a left "steps" there).
   if (state.status === 'delivered' && isObj(state.closing) && state.closing.phase === 'steps') errors.push('closing.phase: a delivered run is not on the close\'s steps: its end sets it to null with "delivered"');
+  // With `merge` the close comes before the merge, whichever way step 0 led to step 1 (review-9-r2 F-01).
+  if (state.status === 'delivered' && isObj(state.delivery) && state.delivery.mode === 'merge' && isObj(state.closing) && Array.isArray(state.closing.steps)) {
+    const left = state.closing.steps.filter((st) => isObj(st) && (st.status === 'pending' || st.status === 'working')).map((st) => st.step);
+    if (left.length) errors.push(`closing.steps: ${left.join(', ')} not finished, and a merge delivered: with merge the close ends before step 1 merges`);
+  }
   checkCloseSteps(state, ids, errors);
   // The CI after publishing (D-93): what `delivery.mjs checks` said per repo, and the replica.
   if (isObj(state.delivery) && state.delivery.localCi !== undefined && state.delivery.localCi !== null) {
