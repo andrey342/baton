@@ -877,6 +877,69 @@ test('a turn of the person leaves exactly one presses entry: its first event car
   assert.deepEqual(lines.map((l) => [l.origin, l.turn, l.counters.presses]), [['person', T2, 2], ['person', T2, 2]]);
 });
 
+test('a session opened ahead keeps who opened it and when, and its part starts with the start message (openAhead, D-92)', () => {
+  // The proposal writes openAhead 0 when the profile has none.
+  assert.equal(proposedState().openAhead, 0);
+  const three = (openAhead, sessions = 'per-part') => {
+    const base = proposedState();
+    const parts = [...base.parts.map((p) => ({ id: p.id, title: p.title, repos: p.repos, implementer: p.implementer, reviewer: p.reviewer, critic: null })),
+      { id: 'C', title: 'Three', repos: ['root'], implementer: { model: 'opus', effort: 'xhigh', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null }];
+    let s = applyEvent(null, { event: 'propose', state: { ...structuredClone(base), parts, openAhead, sessions, status: undefined } }, { now: '2026-12-03T10:00:00Z' });
+    s = applyEvent(s, { event: 'approve', words: 'sí, lanza' }, { now: '2026-12-03T10:01:00Z' });
+    return applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
+  };
+  // A list of events, applied in order as applyFile does with one STATE.
+  const all = (state, list, opts) => list.reduce((st, ev) => applyEvent(st, ev, opts), state);
+  // The launch: A's session, then B's opened ahead, in one list, as batch 9 writes them.
+  const coord = { sessionId: 'local_coord1', model: 'opus', effort: 'high' };
+  let s = all(three(1), [
+    { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, coordinator: coord, trace: { start: 'start_session' } },
+    { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, ahead: true, sent: 1, coordinator: coord, trace: { start: 'start_session' } },
+  ], { now: '2026-12-03T10:03:00Z' });
+  const b = s.parts.find((p) => p.id === 'B');
+  assert.equal(b.status, 'pending');
+  assert.equal(b.startedAt, null, 'a session event on a pending part leaves startedAt null');
+  assert.equal(b.session.openedBy, 'local_coord1');
+  assert.equal(b.session.openedAt, '2026-12-03T10:03:00Z');
+  assert.equal(s.parts[0].session.openedBy, undefined, 'a session started for its part is not one opened ahead');
+  assert.equal(s.messagesSinceUser, 2);
+  assert.deepEqual(validateState(s, { now: new Date('2026-12-03T10:03:00Z') }), []);
+  // More than openAhead, a part at work, a per-plan run, openAhead 0, ahead not true: refused.
+  assert.throws(() => applyEvent(s, { event: 'session', part: 'C', session: { id: 'local_c' }, ahead: true }, { now: NOW }), /openAhead is 1/);
+  assert.throws(() => applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a' }, ahead: true }, { now: NOW }), /only for a part "pending"/);
+  assert.throws(() => applyEvent(three(0), { event: 'session', part: 'B', session: { id: 'local_b' }, ahead: true }, { now: NOW }), /openAhead above 0/);
+  assert.throws(() => applyEvent(three(0, 'per-plan'), { event: 'session', part: 'B', session: { id: 'local_b' }, ahead: true }, { now: NOW }), /per-plan/);
+  assert.throws(() => applyEvent(s, { event: 'session', part: 'C', session: { id: 'local_c' }, ahead: 'yes' }, { now: NOW }), /"ahead" is true/);
+  // The chat that opened it is the event's coordinator, else the state's.
+  const other = applyEvent(three(2), { event: 'session', part: 'C', session: { id: 'local_c', name: 'baton-demo-c' }, ahead: true, coordinator: { sessionId: 'local_coord2', model: 'opus', effort: 'high' } }, { now: NOW });
+  assert.equal(other.parts[2].session.openedBy, 'local_coord2');
+  assert.equal(applyEvent(three(2), { event: 'session', part: 'C', session: { id: 'local_c' }, ahead: true }, { now: NOW }).parts[2].session.openedBy, 'local_coord1');
+  // Its part starts by the start message: the next with the message counted sets startedAt then.
+  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: '2026-12-03T11:00:00Z' });
+  const sent = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: NOW });
+  assert.equal(sent.parts[1].startedAt, NOW, 'the start message sets it, not the session event of the launch');
+  assert.equal(sent.parts[1].session.openedBy, 'local_coord1');
+  assert.deepEqual(validateState(sent, { now: new Date(NOW) }), []);
+  // Another chat took the run: its session is stopped, and a new one replaces it, without openedBy.
+  const replaced = all(s, [
+    { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'start_session' } },
+    { event: 'session', part: 'B', session: { id: 'local_b2', name: 'baton-demo-b' }, sent: 1, coordinator: { sessionId: 'local_coord2', model: 'opus', effort: 'high' }, trace: { start: 'start_session' } },
+  ], { now: NOW });
+  assert.equal(replaced.parts[1].session.openedBy, undefined);
+  assert.deepEqual(replaced.parts[1].replacedSessions, ['local_b']);
+  assert.equal(replaced.parts[1].startedAt, NOW);
+  // validate: openAhead 0 to 7, none in a per-plan run; openedBy and openedAt together.
+  const bad = structuredClone(s);
+  bad.openAhead = 8;
+  assert.match(validateState(bad, { now: new Date(NOW) }).join('\n'), /openAhead: .*0 to 7/);
+  bad.openAhead = 1;
+  bad.sessions = 'per-plan';
+  assert.match(validateState(bad, { now: new Date(NOW) }).join('\n'), /per-plan run has one session/);
+  const half = structuredClone(s);
+  delete half.parts[1].session.openedAt;
+  assert.match(validateState(half, { now: new Date(NOW) }).join('\n'), /session\.openedAt/);
+});
+
 test('startedAt is the moment a part\'s start goes out: session, card, message or subagent (D-86)', () => {
   // The launch and a reopen write no startedAt, and the state is valid without it.
   const launched = launchedState();

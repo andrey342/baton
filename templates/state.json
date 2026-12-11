@@ -107,6 +107,7 @@
   "addendum": null,
   "closing": { "phase": null, "steps": [], "sessions": [] },
   "archiveSessions": true,
+  "openAhead": 0,
   "machineParts": null,
   "openQuestions": [
     { "id": "Q1", "question": "Which database do the tests run against?", "default": "SQLite in memory", "parts": ["P2"], "answer": "PostgreSQL in Docker", "answeredBy": "person", "words": "Q1: Postgres en Docker", "at": "2026-11-01T10:05:10Z" },

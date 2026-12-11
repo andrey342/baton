@@ -533,6 +533,12 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the plan\'s criticRounds=, else the profile\'s, else 3)');
   // A part's review rounds (L15, D-90): the plan's reviewRounds=, else the profile's, else 3.
   if (v05 && (!isCount(state.reviewRounds) || state.reviewRounds === 0)) errors.push('reviewRounds: a 0.5 state holds a part\'s review rounds, a count from 1 (the plan\'s reviewRounds=, else the profile\'s, else 3; D-90)');
+  // The sessions the launch opens ahead (40, D-92): 0 (the default) opens none. Each start of the launch
+  // turn counts in messagesSinceUser, so 1 + openAhead stays below the hold at 9; a per-plan run has one session.
+  if (state.openAhead !== undefined && state.openAhead !== null) {
+    if (!isCount(state.openAhead) || state.openAhead > 7) errors.push('openAhead: the sessions the launch opens ahead, a count from 0 to 7 (the launch\'s starts, 1 + openAhead, stay below the message hold at 9; D-92)');
+    else if (state.openAhead > 0 && state.sessions === 'per-plan') errors.push('openAhead: a per-plan run has one session for the plan, so it opens none ahead (0; D-92)');
+  }
   // The repos the `snapshot` hook records (L15, D-90): the plan's snapshot=, or null for its default,
   // the run's repos other than the root, whose gitlinks are what a snapshot records.
   if (state.snapshotRepos !== undefined && state.snapshotRepos !== null) {
@@ -597,6 +603,12 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (Array.isArray(part.pauses)) part.pauses.forEach((p, k) => {
       if (isObj(p) && p.step !== undefined && p.step !== null && (typeof p.step !== 'string' || !p.step)) errors.push(`${label}.pauses[${k}].step: the person's step at that pause, or null when its text asks none (D-89)`);
     });
+    // A session opened ahead keeps the chat that opened it and when (D-92): both, or neither.
+    if (isObj(part.session) && (part.session.openedBy !== undefined || part.session.openedAt !== undefined)) {
+      const { openedBy, openedAt } = part.session;
+      if (typeof openedBy !== 'string' || !openedBy) errors.push(`${label}.session.openedBy: the session id of the chat that opened it ahead (D-92)`);
+      if (typeof openedAt !== 'string' || !TIME_RE.test(openedAt)) errors.push(`${label}.session.openedAt: when it was opened ahead, in UTC (D-92)`);
+    }
     if (part.replacedSessions !== undefined) {
       if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
       else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
@@ -913,6 +925,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (s.reviewRounds === undefined || s.reviewRounds === null) s.reviewRounds = 3;
     // The repos the snapshot hook records (L15, D-90): the plan's snapshot=, else null (its default).
     if (s.snapshotRepos === undefined) s.snapshotRepos = null;
+    // The sessions the launch opens ahead (40, D-92): the profile's openAhead, else 0, which changes nothing.
+    if (s.openAhead === undefined || s.openAhead === null) s.openAhead = 0;
     // The pause worker's row (L10, D-89): the proposal's, from the profile's roles.pauseWorker, else sonnet medium.
     if (!isObj(s.pauseWorker)) s.pauseWorker = { model: 'sonnet', effort: 'medium' };
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
@@ -1014,11 +1028,27 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       if (typeof approved === 'string' && Date.parse(ev.createdAt) < Date.parse(approved)) throw new StateError(`"createdAt" ${ev.createdAt} is before the table's approval (${approved}): not this run's session`);
     }
     if (part.status === 'working' && !part.startedAt && given.id) part.startedAt = ev.createdAt ?? now;
+    // A session opened ahead (openAhead, 40, D-92): the launch starts it for a part still `pending`,
+    // which it keeps. The part's `startedAt` waits for the start message (`next`), and the session
+    // keeps which chat opened it and when, since it wakes that chat alone.
+    let opened = null;
+    if (ev.ahead !== undefined) {
+      if (ev.ahead !== true) throw new StateError('"ahead" is true for a session opened ahead, or left out');
+      if (s.sessions === 'per-plan') throw new StateError('a per-plan run has one session for the plan: no session is opened ahead (D-92)');
+      if (!isCount(s.openAhead) || s.openAhead === 0) throw new StateError('a session opened ahead needs the run\'s openAhead above 0 (the profile\'s, D-92)');
+      if (part.status !== 'pending') throw new StateError(`a session is opened ahead only for a part "pending"; part ${part.id} is "${part.status}"`);
+      if (typeof given.id !== 'string' || !given.id) throw new StateError('a session opened ahead has its id');
+      const by = isObj(ev.coordinator) && typeof ev.coordinator.sessionId === 'string' ? ev.coordinator.sessionId : s.coordinator?.sessionId;
+      if (typeof by !== 'string' || !by) throw new StateError('a session opened ahead names the chat that opened it: "coordinator", or the state\'s');
+      const already = s.parts.filter((p) => p !== part && isObj(p.session) && typeof p.session.openedBy === 'string' && p.status === 'pending').length;
+      if (already + 1 > s.openAhead) throw new StateError(`openAhead is ${s.openAhead}: ${already} part(s) already hold a session opened ahead (D-92)`);
+      opened = { openedBy: by, openedAt: now };
+    }
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
       const before = sessionIdOf(p);
       const was = isObj(p.session) && p.session.id === given.id ? p.session : {};
-      p.session = { archived: false, archiveTries: 0, ...was, ...given };
+      p.session = { archived: false, archiveTries: 0, ...was, ...given, ...(opened || {}) };
       retireSession(p, before);
     }
     if (ev.actual !== undefined) {
