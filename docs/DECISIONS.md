@@ -873,3 +873,43 @@ D-59, D-60 and D-62 stay open.
   - the proposal's side: the offer of `plan-pause`, the AskUserQuestion of L16 and the estimated hour of a pause with a step, since `claude -p` has no one to answer;
   - the check after a long wait (L9), whose tabs, browsers and logins are the app's and the person's;
   - a 🟠 asked once up to rN (L8).
+
+## D-90 · The plan's review options, pinned versions and the run's stack (0.5, part 5)
+
+Origin: `docs/PLAN-0.5.es.md` part 5, from `docs/analysis/backlog-0.5.es.md` rows L15 and L19 and proposal 11 of `docs/analysis/fase4a.es.md`. In `proyecciones-version` (N11) and `fase6` (N17) the coordinator edited the profile before each run (`reviewRounds` 3 → 4, the `snapshot` hook's «by default, both» narrowed by the plan), and risked forgetting to put it back. In `fase6` the Docker stack was down at the start, against what the plan said, and only the coordinator's own look caught it (N4).
+
+- **The plan's `baton:` line takes three more options (L15)**, over the profile for that plan, read by `/baton:run` step 1.5:
+  - `reviewRounds=<n>`: a part's review rounds, written to the state's `reviewRounds` and the brief's `{{reviewRounds}}`;
+  - `criticRounds=<n>`: added by baton on its own, after L13 (D-88), which the retros did not ask for. It is the plan's way to write part 3's `criticRoundLimit`, written to the state's `criticRoundLimit`. It is never the counter `parts[].criticRounds`, which counts the Critic rounds run;
+  - `snapshot=<repos>`: the repos the `snapshot` hook records, kept in the new `state.snapshotRepos` and filling the hook's new marker `{{snapshotRepos}}` (`skills/run/hooks.md`).
+
+  The proposal's options line says each and where it comes from («review rounds 2 (plan) · Critic rounds 2 (plan) · snapshot: backend (plan)»). A value that is not a count from 1, or a repo the run does not have, is said there and ignored.
+- **`{{snapshotRepos}}`'s default is the run's repos other than the root.** The plan said «by default, the run's repos». The root is left out because a snapshot records the root's gitlinks of the other repos, and so is never one of the repos it records. That is also what `proyecciones-version`'s hook meant by «by default, both»: its two submodules. `state.mjs` refuses `root` and a repo the run does not have in `snapshotRepos`; null keeps the default.
+- **`snapshot=` without a `snapshot` hook** has nothing to fill. The proposal says so in its options line, the state keeps null, and baton's own snapshot (`deliver.md`) still records every submodule of the run that moved. Narrowing baton's own commit would let the root be delivered pointing at old commits of a submodule the plan changed.
+- **`reviewRounds` is now checked by the script** in a 0.5 state: a count from 1, 3 when the proposal leaves it out. Before, only the brief carried it.
+- **A version not pinned is a risk (11).** A gate or hook that runs a tool at `@latest`, or at no version, runs whatever is out that day. Examples: `npx x@latest`, `pnpm dlx`, `bunx`, `uvx`, `go run x@latest`, `pipx run` without `==`, an image at `:latest` or with no tag, or `npx x` for a tool no `package.json` pins. The session, its reviewer and a later part may then each test different code.
+  - `/baton:setup` (`skills/setup/detect.md`) says it in one line with the file and the pin to write, and asks the person to pin it.
+  - The proposal lists it in a sixth list of the sheet review, «Versions not pinned», kept as the state's `sheetReview` items with `list: "unpinned"`. `state.mjs` adds `unpinned` to its lists.
+  - Neither pins it: the pin is the person's, and the gate is written as the rules give it.
+- **`stack` in the machine check (L19).** `hooks.beforePart.machine.stack` lists the containers that must be running before a part: a name, or a prefix ending in `*`. The template's `$beforePart` example carries `stack: []`. The check reads them from the `docker ps` it already runs, whose `NAMES` column holds only the running containers. One not running holds the part on `machine-environment`, as the memory below its threshold does: `waiting.kind: "machine"`, a row «stack down before <part>», and the question with its buttons.
+- **`stack` and `runContainers` are two lists**, and `stack` is never taken from `runContainers` when absent.
+  - `runContainers` says which containers are the run's, so that baton may touch them. It includes those the tests start and remove themselves (Testcontainers, a `compose run`), which are down before every part: a `stack` taken from it would hold every part.
+  - `stack` says which must be up before a part starts. It may hold a container that is not the run's to touch, such as a shared database or another project's service.
+  - A container in both is one baton may start under a `machine-environment` delegation (`supervisor.md`, "Delegation"): `docker start <name>`, one at a time in the `stack`'s order, as `fase6` brought its stack up in series. Never with `docker compose up`, which may create or recreate containers.
+  - A container in `stack` alone is the person's to start, whatever the delegation says.
+  - `stack` is never detected, and `/baton:setup` does not fill it from the compose files: like the thresholds, it is the person's.
+- **Tests** (`scripts/test/state.test.mjs`, «the plan's reviewRounds=, criticRounds= and snapshot= reach the state…»):
+  - without the options, a proposal holds 3, 3 and `snapshotRepos: null`, and a `propose` without `reviewRounds` gets 3;
+  - `reviewRounds: 2`, `criticRoundLimit: 2` and `snapshotRepos: ["backend"]` kept, and no part's `criticRounds` touched;
+  - refused: `reviewRounds` 0 or `"two"`, `snapshotRepos` empty, not a list, `["root"]` or a repo the run does not have;
+  - a state from before 0.5 keeps what it had;
+  - a `sheetReview` item with `list: "unpinned"` accepted, and an unknown list refused.
+
+  Each new assertion was broken once before the review: 9 of 9 failed.
+- **Probe** (`probes-5.md` in the run folder): `claude -p --model sonnet` with this plugin and the app's session tools stubbed, over a checkout with two submodules. Its profile has a session `snapshot` hook naming `{{snapshotRepos}}` and a gate `npx prettier@latest --check .`, and its plan's `baton:` line holds `reviewRounds=2 criticRounds=2 snapshot=backend`.
+  - **P5-a, the proposal** (0.41 USD): its options line said «2 review rounds and 2 Critic rounds, both from the plan» and «the snapshot hook records only `backend`». The `@latest` gate was the sheet review's R1, in the new list. The state held `reviewRounds: 2`, `criticRoundLimit: 2`, `snapshotRepos: ["backend"]` and the parts' `criticRounds` at 0.
+  - **P5-a, the launch** (0.90 USD): with «Sí, lanza» the brief's snapshot step read `node scripts/snapshot.mjs backend`, its review loop «at most 2 rounds», and its Critic «at most 2 Critic rounds».
+- **Not seen live:**
+  - the `stack` check, since the lab runs no Docker stack;
+  - `/baton:setup`'s line on `@latest`;
+  - `snapshot=` without a `snapshot` hook.
