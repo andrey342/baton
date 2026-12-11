@@ -82,6 +82,7 @@
     }
   },
   "resources": {},
+  "$resources": "What only one session may use at a time (D11 of 0.3, D-95), e.g. { \"docker-stack\": \"exclusive\", \"browser\": [\"playwright\", \"builtin\"] }. \"exclusive\": one holder at a time (the Docker stack, computer use, a Playwright profile). A list is a pool: each holder gets an item of its own (a browser each). A part names those it needs with a **Uses:** line in the plan (or uses in the map); it takes them when it starts and releases them at its done, a pool's item named in its start message, never in the brief. The parts run one at a time, so they never wait for one: at a pause inside a part, the part lends what it holds to the pause worker and gets it back before it goes on. {} declares none.",
   "plan": { "partHeading": null, "decided": [] },
   "closing": [],
   "$closing": "The close with QA (D12 of 0.3, D-94): the steps to run after the last part, from freshReviewPerRepo, userReview, clientTests, qaMatrix, qaRound2 and shortReport, always in that order, e.g. [\"userReview\", \"qaMatrix\", \"qaRound2\", \"shortReport\"]; [] runs none. With delivery merge they run before the merge, between the final review and the merge; with pr, branch or none, after the delivery. freshReviewPerRepo is the final review (D-78), not run again; userReview waits for the person; the others run in the last part's session, and a failure becomes a FIX-<n> part the close waits for. skills/event/close.md.",

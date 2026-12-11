@@ -94,7 +94,8 @@
     "publishList": [],
     "publishApproved": null
   },
-  "locks": { "docker-stack": "local_…" },
+  "resources": { "docker-stack": "exclusive", "browser": ["playwright", "builtin"] },
+  "locks": { "docker-stack": [{ "holder": "P2", "item": null, "at": "2026-11-01T11:00:00Z", "lent": null }] },
   "tabs": [
     { "id": "tab_…", "title": "frontend dev server", "part": "P2", "by": "local_…", "openedAt": "2026-11-01T10:58:00Z" }
   ],

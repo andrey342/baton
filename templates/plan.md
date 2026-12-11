@@ -55,6 +55,12 @@ What to do, in plain words: the files, the behaviour, what is already decided.
 - A check a reviewer can run or read (a test passes, a command prints something).
 - Another one.
 
+<!--
+A part that needs something only one session may use at a time, one of the resources in .claude/baton.json, names it on a line of its own:
+  **Uses:** docker-stack, browser        (**Usa:** in a Spanish plan)
+An exclusive resource (the Docker stack, computer use) is the part's from its start to its done; a pool (browsers) gives the part one item of its own, named in the message that starts it. At a pause inside the part, baton lends what it holds to the worker doing the pause's work and gives it back before the part goes on.
+-->
+
 ## Part B — <next piece>
 
 What to do.

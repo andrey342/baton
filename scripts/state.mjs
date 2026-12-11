@@ -46,6 +46,11 @@ export const CLOSE_STEPS = ['freshReviewPerRepo', 'userReview', 'clientTests', '
 export const CLOSE_STEP_STATUSES = ['pending', 'working', 'done', 'skipped'];
 // What came of the local CI's replica (D-93): none asked, sent, every job green, a job red, or it failed.
 export const REPLICA_STATES = ['none', 'sent', 'green', 'red', 'failed'];
+// A resource's holder that is not a part: the pause worker, in the foreground of the coordinator's turn (D-95).
+export const WORKER = 'worker';
+// What the event field `lock` does with a resource (D-95): the worker takes and releases its own; a part
+// lends what it holds to the worker while it is stopped at a pause inside it, and recovers it.
+export const LOCK_OPS = ['take', 'release', 'lend', 'recover'];
 export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
 export const REOPEN_KINDS = ['fix', 'addendum'];
 // The trace (12, D-84): each event applied adds a line to events.jsonl, next to state.json, with
@@ -76,7 +81,7 @@ const SESSION_NAME_MAX = 24;
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps']);
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks']);
 const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
 
 export class StateError extends Error {
@@ -538,6 +543,76 @@ function checkTabs(state, ids, errors) {
   if (state.tabs.length && typeof state.closedAt === 'string') errors.push(`tabs: a closed run holds no tab; close ${state.tabs.map((t) => (isObj(t) ? t.id : '?')).join(', ')} first`);
 }
 
+/**
+ * The run's resources and who holds them (D11 of 0.3, D-95). `resources` is the profile's, copied by the
+ * proposal: `{ "<name>": "exclusive" | ["<item>", …] }`, a list being a pool. A part's `uses` names some
+ * of them. `locks` is `{ "<name>": [{ holder, item, at, lent }] }`: the holder a part (from its start to
+ * its done) or "worker" (the pause worker, within the coordinator's turn); `item` the pool's item it got,
+ * null for an exclusive resource; `lent` null, or `{ to: "worker", pause, at }` while the part, stopped at
+ * a pause inside it, lends it to the worker.
+ */
+function checkLocks(state, errors) {
+  const res = state.resources;
+  if (res !== undefined && res !== null) {
+    if (!isObj(res)) errors.push('resources: { "<name>": "exclusive" | ["<item>", …] }, the profile\'s (D-95)');
+    else for (const [name, kind] of Object.entries(res)) {
+      if (kind === 'exclusive') continue;
+      if (!Array.isArray(kind) || kind.length === 0 || !kind.every((x) => typeof x === 'string' && x) || new Set(kind).size !== kind.length) errors.push(`resources.${name}: "exclusive", or a pool: the list of its items, each named once (D-95)`);
+    }
+  }
+  const kinds = isObj(res) ? res : null;
+  const parts = Array.isArray(state.parts) ? state.parts.filter(isObj) : [];
+  if (kinds) for (const part of parts) {
+    if (part.uses === undefined || part.uses === null) continue;
+    if (!Array.isArray(part.uses) || !part.uses.every((x) => typeof x === 'string' && x)) { errors.push(`parts.${part.id}.uses: a list of the run's resources`); continue; }
+    for (const name of part.uses) if (!Object.prototype.hasOwnProperty.call(kinds, name)) errors.push(`parts.${part.id}.uses: "${name}" is not a resource of the run (${Object.keys(kinds).join(', ') || 'none'}; the profile's resources, D-95)`);
+    if (new Set(part.uses).size !== part.uses.length) errors.push(`parts.${part.id}.uses: a resource named twice`);
+  }
+  const locks = state.locks;
+  if (locks === undefined || locks === null) return;
+  if (!isObj(locks)) { errors.push('locks: { "<resource>": [{ holder, item, at, lent }] } (D-95)'); return; }
+  for (const [name, held] of Object.entries(locks)) {
+    const at = `locks.${name}`;
+    if (!Array.isArray(held)) { errors.push(`${at}: the list of its holders, each { holder, item, at, lent } (D-95)`); continue; }
+    if (held.length === 0) continue;
+    const kind = kinds ? kinds[name] : undefined;
+    if (kind === undefined) { errors.push(`${at}: "${name}" is not a resource of the run`); continue; }
+    if (kind === 'exclusive' && held.length > 1) errors.push(`${at}: an exclusive resource has one holder; it has ${held.length}`);
+    const items = new Set();
+    const holders = new Set();
+    held.forEach((h, k) => {
+      const hat = `${at}[${k}]`;
+      if (!isObj(h) || typeof h.holder !== 'string' || !h.holder || typeof h.at !== 'string') { errors.push(`${hat}: needs { holder, item, at, lent }`); return; }
+      if (holders.has(h.holder)) errors.push(`${hat}: ${h.holder} holds ${name} twice`);
+      holders.add(h.holder);
+      const part = h.holder === WORKER ? null : parts.find((p) => p.id === h.holder);
+      if (h.holder !== WORKER) {
+        if (!part) errors.push(`${hat}.holder: "${h.holder}" is neither a part nor "${WORKER}"`);
+        else {
+          if (part.status !== 'working' && part.status !== 'paused') errors.push(`${hat}: part ${part.id} is "${part.status}"; a part holds its resources from its start to its done`);
+          if (!(Array.isArray(part.uses) && part.uses.includes(name))) errors.push(`${hat}: part ${part.id} does not use ${name} (its uses)`);
+        }
+      }
+      if (kind === 'exclusive' && h.item !== null && h.item !== undefined) errors.push(`${hat}.item: an exclusive resource has no item (null)`);
+      if (Array.isArray(kind)) {
+        if (!kind.includes(h.item)) errors.push(`${hat}.item: one of pool ${name}'s items (${kind.join(', ')})`);
+        else if (items.has(h.item)) errors.push(`${hat}.item: ${h.item} is held twice; each holder of a pool gets an item of its own`);
+        items.add(h.item);
+      }
+      if (h.lent === null || h.lent === undefined) return;
+      const l = h.lent;
+      if (h.holder === WORKER || !part) { errors.push(`${hat}.lent: only a part lends what it holds, to the worker`); return; }
+      if (!isObj(l) || l.to !== WORKER || typeof l.pause !== 'string' || typeof l.at !== 'string') { errors.push(`${hat}.lent: { to: "${WORKER}", pause, at }`); return; }
+      if (!(Array.isArray(part.pauses) && part.pauses.some((p) => isObj(p) && p.before === l.pause))) errors.push(`${hat}.lent.pause: "${l.pause}" is not a pause inside part ${part.id}`);
+      if (state.current !== part.id || part.status !== 'working') errors.push(`${hat}.lent: lent while part ${part.id} is the part at work, stopped at its pause ${l.pause}`);
+      const w = state.waiting;
+      if (state.status === 'waiting') {
+        if (!(isObj(w) && w.kind === 'pause' && w.part === part.id && w.inside === l.pause)) errors.push(`${hat}.lent: the run waits on something other than part ${part.id}'s pause ${l.pause}; the worker's loan ends with the worker, in the turn that lent it (D-95)`);
+      } else if (state.status !== 'running' && state.status !== 'reopened') errors.push(`${hat}.lent: a run "${state.status}" lends nothing; the part recovers ${name} when the worker ends (D-95)`);
+    });
+  }
+}
+
 /** `waiting` (kind prep) or `prepAhead`: the part with a prep pause and the step asked, not done yet. */
 function checkPrepPointer(state, ptr, at, errors) {
   const part = isObj(ptr) && Array.isArray(state.parts) ? state.parts.find((p) => isObj(p) && p.id === ptr.part) : null;
@@ -719,7 +794,11 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!isObj(state.waiting) || !WAITING_KINDS.includes(state.waiting.kind)) errors.push(`waiting.kind: a run "waiting" needs one of ${WAITING_KINDS.join(', ')}`);
     else if (state.waiting.kind === 'machine' && !ids.has(state.waiting.part)) errors.push('waiting.part: a run waiting on the machine check names the part it holds');
     else if (state.waiting.kind === 'prep') checkPrepPointer(state, state.waiting, 'waiting', errors);
+    // The sessions never wait for a resource (D-95): the parts run one at a time and the worker ends in the
+    // coordinator's turn, so a part stopped at a pause lends the worker what it holds instead.
+    else if (state.waiting.kind === 'resource' && v05) errors.push('waiting.kind: "resource" is not used: no session waits for a resource; at a pause inside a part, the part lends the worker what it holds (D-95)');
   }
+  checkLocks(state, errors);
   if (isObj(state.waiting) && state.waiting.findings !== undefined && state.waiting.findings !== null) checkFindingsHold(state, errors);
   checkTabs(state, ids, errors);
   // A prep pause's step asked ahead, while the parts before it run (69, D-83).
@@ -973,6 +1052,8 @@ export function traceLine(state, ev, now) {
       part: part ? { rows: part.rows ?? 0, supervisorDecisions: part.supervisorDecisions ?? 0, rounds: part.rounds ?? 0, criticRounds: part.criticRounds ?? 0, retries: part.retries ?? 0 } : null,
     },
     coordinator: state.coordinator?.sessionId ?? null,
+    // The resources held after the event, when any is (D-95).
+    ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
   };
 }
 
@@ -1039,6 +1120,9 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (!isObj(s.pauseWorker)) s.pauseWorker = { model: 'sonnet', effort: 'medium' };
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
     if (!Array.isArray(s.tabs)) s.tabs = [];
+    // The run's resources (D-95): the profile's, which the proposal copies, else none; no one holds any yet.
+    if (!isObj(s.resources)) s.resources = {};
+    s.locks = {};
     s.messagesSinceUser = 0;
     s.wakesSinceUser = 0;
     s.warnedAt8 = null;
@@ -1097,6 +1181,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.current = part.id;
     part.status = 'working';
     part.startSha = ev.startSha;
+    // The part takes the resources it uses before it starts (D-95).
+    takeUses(s, part, ev.items, now, '"launch"');
     // `startedAt` waits for the start to go out: the `session` event after start_session (D-86).
     // The launch is the coordinator's event, not the person's: a state of 0.4 keeps no entry for it.
     if (isV05(s)) s.coordinatorEvents.push({ at: now, what: 'launch', turn });
@@ -1109,6 +1195,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     newPartFields(part);
     part.status = 'working';
     part.startSha = ev.startSha;
+    // The part takes the resources it uses before it starts (D-95).
+    takeUses(s, part, ev.items, now, '"next"');
     // A start by message goes out with this event when the part already has its session (a shared
     // one, `per-plan`, or one opened earlier), and so does the subagent's (D-81), which has none.
     // A part whose session starts after this event gets its `startedAt` from the `session` event (D-86).
@@ -1190,6 +1278,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
     else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
     newPartFields(part);
+    // The part's done releases what it holds (D-95).
+    releaseHolder(s, part.id, '"done"');
     if (usage !== null) part.reviewerUsage = usage;
     part.status = 'done';
     part.endSha = ev.endSha;
@@ -1208,6 +1298,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
 
   if (ev.event === 'addendum') applyAddendum(s, ev, now);
   if (ev.event === 'reopen') applyReopen(s, ev, now);
+  if (ev.lock !== undefined) applyLock(s, ev.lock, now);
 
   // ---- what any event may carry
   if (ev.coordinator !== undefined && ev.event !== 'propose') switchCoordinator(s, ev.coordinator, now);
@@ -1273,6 +1364,12 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   // After `set`, so one event can put the run in `closing` with phase "steps" and start a step (D-94).
   if (ev.closeStep !== undefined) applyCloseStep(s, ev.closeStep, now);
   if (s.version === 2 && Array.isArray(s.parts)) s.parts.forEach(newPartFields);
+  // A message to a session goes out with nothing lent to the worker: the part recovers what it lent
+  // before «Go on past» reaches it, in this event at the latest (D-95).
+  if (Number.isInteger(ev.sent) && ev.sent > 0) {
+    const out = lentOut(s);
+    if (out) throw new StateError(`${out.name} of part ${out.h.holder} is lent to the worker at pause ${out.h.lent.pause}: it is recovered ("lock": { "recover": "${out.name}", "by": "${out.h.holder}" }) before a message goes to a session, «Go on past» included (D-95)`);
+  }
   // While a reopening is at work, the run's "running" is "reopened" (every skill that sets running
   // after a wait means it); the delivery that follows it closes the reopening (5, D-80).
   const open = openReopening(s);
@@ -1384,6 +1481,148 @@ function applyCloseStep(s, cs, now) {
   }
   st.status = cs.status;
   st.at = now;
+}
+
+// ---- the resources (D11 of 0.3, D-95)
+
+function resourceKind(s, name, what) {
+  const res = isObj(s.resources) ? s.resources : {};
+  if (typeof name !== 'string' || !name) throw new StateError(`${what}: names a resource of the run`);
+  if (!Object.prototype.hasOwnProperty.call(res, name)) throw new StateError(`${what}: "${name}" is not a resource of the run (${Object.keys(res).join(', ') || 'none'}; the profile's resources)`);
+  return res[name];
+}
+
+function holdingsOf(s, name) {
+  if (!isObj(s.locks)) s.locks = {};
+  if (!Array.isArray(s.locks[name])) s.locks[name] = [];
+  return s.locks[name];
+}
+
+function dropEmptyLocks(s) {
+  if (!isObj(s.locks)) return;
+  for (const [k, v] of Object.entries(s.locks)) if (Array.isArray(v) && v.length === 0) delete s.locks[k];
+}
+
+function holderText(h) {
+  return `${h.holder === WORKER ? 'the worker' : `part ${h.holder}`}${h.item ? ` (${h.item})` : ''}${isObj(h.lent) ? `, lent to the worker at pause ${h.lent.pause}` : ''}`;
+}
+
+/**
+ * `by` takes `name`: an exclusive resource when no one holds it, a pool's item no one holds (`item`, or
+ * the first free one in the pool's order). Already held by `by`: kept as it is. A holder that is in the
+ * way is refused, never waited for: the sessions do not compete (D-95), so one left means a release missed.
+ */
+function takeResource(s, name, by, item, now, what) {
+  const kind = resourceKind(s, name, what);
+  const held = holdingsOf(s, name);
+  const mine = held.find((h) => isObj(h) && h.holder === by);
+  if (mine) {
+    if (item !== undefined && item !== null && mine.item !== item) throw new StateError(`${what}: ${by} holds ${name}'s item ${mine.item} already, not ${item}`);
+    return mine;
+  }
+  if (kind === 'exclusive') {
+    if (item !== undefined && item !== null) throw new StateError(`${what}: ${name} is exclusive, with no items; "${item}" names none`);
+    if (held.length) throw new StateError(`${what}: ${name} is held by ${holderText(held[0])}; an exclusive resource has one holder. The sessions never wait for one (D-95): at a pause inside a part the part lends it to the worker ("lend"), and a holder left behind is released first ("release")`);
+    const h = { holder: by, item: null, at: now, lent: null };
+    held.push(h);
+    return h;
+  }
+  const busy = new Set(held.filter(isObj).map((h) => h.item));
+  let got = item;
+  if (got !== undefined && got !== null) {
+    if (!kind.includes(got)) throw new StateError(`${what}: "${got}" is not an item of pool ${name} (${kind.join(', ')})`);
+    if (busy.has(got)) throw new StateError(`${what}: ${name}'s item ${got} is held by ${holderText(held.find((h) => h.item === got))}; each holder gets an item of its own`);
+  } else {
+    got = kind.find((x) => !busy.has(x));
+    if (got === undefined) throw new StateError(`${what}: every item of pool ${name} (${kind.join(', ')}) is held (${held.map(holderText).join('; ')}); at a pause inside the part, the part lends the worker its own item ("lend")`);
+  }
+  const h = { holder: by, item: got, at: now, lent: null };
+  held.push(h);
+  return h;
+}
+
+/** A part takes its `uses` with its start (`launch`, `next`); `items` may name a pool's item for it. */
+function takeUses(s, part, items, now, what) {
+  if (!isObj(s.resources)) {
+    if (items !== undefined) throw new StateError(`${what}: "items" names pool items, and this run has no resources (a state before 0.5)`);
+    return;
+  }
+  const uses = Array.isArray(part.uses) ? part.uses : [];
+  if (items !== undefined) {
+    if (!isObj(items)) throw new StateError(`${what}: "items" is { "<pool>": "<item>" } for the part's pools`);
+    for (const k of Object.keys(items)) if (!uses.includes(k)) throw new StateError(`${what}: "items.${k}": part ${part.id} does not use ${k}`);
+  }
+  for (const name of uses) takeResource(s, name, part.id, items ? items[name] : undefined, now, `${what} (part ${part.id} uses ${name})`);
+  dropEmptyLocks(s);
+}
+
+/** A part's done releases what it holds; what it lent is recovered first. */
+function releaseHolder(s, holder, what) {
+  if (!isObj(s.locks)) return;
+  for (const [name, held] of Object.entries(s.locks)) {
+    if (!Array.isArray(held)) continue;
+    const lent = held.find((h) => isObj(h) && h.holder === holder && isObj(h.lent));
+    if (lent) throw new StateError(`${what}: ${name} of part ${holder} is lent to the worker at pause ${lent.lent.pause}; the part recovers it ("lock": { "recover": "${name}", "by": "${holder}" }) when the worker ends`);
+    s.locks[name] = held.filter((h) => !(isObj(h) && h.holder === holder));
+  }
+  dropEmptyLocks(s);
+}
+
+/** The first holding lent to the worker, or null. */
+function lentOut(s) {
+  if (!isObj(s.locks)) return null;
+  for (const [name, held] of Object.entries(s.locks)) {
+    const h = Array.isArray(held) ? held.find((x) => isObj(x) && isObj(x.lent)) : null;
+    if (h) return { name, h };
+  }
+  return null;
+}
+
+/**
+ * The event field `lock` (D-95): one entry or a list, applied in order.
+ *   { "take": "<name>", "by": "worker", "item": "<pool item>"? }  the worker, before its call
+ *   { "release": "<name>", "by": "worker" | "<part>" }            the worker when it ends; a holder left
+ *   { "lend": "<name>", "from": "<part>", "pause": "<id>" }       the part, stopped at a pause inside it
+ *   { "recover": "<name>", "by": "<part>" }                       when the worker ends, before «Go on past»
+ */
+function applyLock(s, ops, now) {
+  const list = Array.isArray(ops) ? ops : [ops];
+  if (list.length === 0) throw new StateError('"lock" is one entry or a list of them');
+  if (!isObj(s.resources)) throw new StateError('"lock": this run has no resources (a state before 0.5, D-95)');
+  list.forEach((op, n) => {
+    const what = `"lock"${list.length > 1 ? `[${n}]` : ''}`;
+    if (!isObj(op)) throw new StateError(`${what}: an object`);
+    const verbs = LOCK_OPS.filter((k) => op[k] !== undefined);
+    if (verbs.length !== 1) throw new StateError(`${what}: one of { take, by: "worker", item }, { release, by }, { lend, from, pause } or { recover, by }`);
+    const verb = verbs[0];
+    const name = op[verb];
+    resourceKind(s, name, what);
+    if (verb === 'take') {
+      // A part takes its uses with its start; only the worker takes one by itself.
+      if (op.by !== WORKER) throw new StateError(`${what}: a part takes its resources with its start ("launch" or "next", from its uses); "take" is the worker's ("by": "${WORKER}"), got "${op.by}"`);
+      takeResource(s, name, WORKER, op.item, now, what);
+    } else if (verb === 'release') {
+      const held = holdingsOf(s, name);
+      const h = held.find((x) => isObj(x) && x.holder === op.by);
+      if (!h) throw new StateError(`${what}: ${op.by ?? '(no "by")'} holds no ${name}`);
+      if (isObj(h.lent)) throw new StateError(`${what}: ${name} of part ${op.by} is lent to the worker at pause ${h.lent.pause}; it is recovered first`);
+      s.locks[name] = held.filter((x) => x !== h);
+    } else if (verb === 'lend') {
+      const part = findPart(s, op.from, `${what} lend`);
+      const h = holdingsOf(s, name).find((x) => isObj(x) && x.holder === part.id);
+      if (!h) throw new StateError(`${what}: part ${part.id} holds no ${name}; only what a part holds is lent`);
+      if (isObj(h.lent)) throw new StateError(`${what}: ${name} of part ${part.id} is lent already, at pause ${h.lent.pause}`);
+      if (s.current !== part.id || part.status !== 'working') throw new StateError(`${what}: part ${part.id} is not the part at work; a part lends what it holds while it is stopped at a pause inside it`);
+      const pauses = Array.isArray(part.pauses) ? part.pauses.filter(isObj) : [];
+      if (typeof op.pause !== 'string' || !pauses.some((p) => p.before === op.pause)) throw new StateError(`${what}: "pause" names a pause inside part ${part.id} (${pauses.map((p) => p.before).join(', ') || 'it has none'}): a resource is lent only while its part is stopped there`);
+      h.lent = { to: WORKER, pause: op.pause, at: now };
+    } else {
+      const h = holdingsOf(s, name).find((x) => isObj(x) && x.holder === op.by);
+      if (!h || !isObj(h.lent)) throw new StateError(`${what}: ${name} of ${op.by ?? '(no "by")'} is not lent`);
+      h.lent = null;
+    }
+  });
+  dropEmptyLocks(s);
 }
 
 function refuseExtras(ev, what) {
@@ -1515,6 +1754,8 @@ function applyReopen(s, ev, now) {
     // the `session` event with that session's id and `trace.start: "message"`.
     if (Object.values(first.startSha).some((sha) => !sha)) throw new StateError(`"startSha" must give a commit for each repo of ${first.id} (${first.repos.join(', ')})`);
     s.current = first.id;
+    // The part takes the resources it uses before it starts, as a launch's first part does (D-95).
+    takeUses(s, first, ev.items, now, '"reopen"');
     s.status = 'reopened';
     s.waiting = null;
     if (isObj(s.closing)) s.closing.phase = null;
@@ -1544,7 +1785,20 @@ export function summary(state) {
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
     ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
+    // Who holds each resource (D-95), so a part's pool item is read here for its start message.
+    ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
   };
+}
+
+/** `locks` in short, `{ "<name>": ["<holder>[:<item>][ lent at <pause>]"] }`, or null when no one holds any. */
+function heldLocks(state) {
+  if (!isObj(state.locks)) return null;
+  const out = {};
+  for (const [name, held] of Object.entries(state.locks)) {
+    if (!Array.isArray(held) || held.length === 0) continue;
+    out[name] = held.filter(isObj).map((h) => `${h.holder}${h.item ? `:${h.item}` : ''}${isObj(h.lent) ? ` lent at ${h.lent.pause}` : ''}`);
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 // ---------------------------------------------------------------- run id

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary } from '../state.mjs';
+import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -961,6 +961,147 @@ test('a close step before a merge adds FIX-1, and the delivery goes back to step
   const branch = structuredClone(skipped);
   branch.delivery.mode = 'branch';
   assert.deepEqual(validateState(branch, { now: new Date(LATER2) }), []);
+});
+
+// A run with an exclusive resource and a pool (D-95): part A uses both and stops at a pause inside it
+// before its step A.2; part B uses the pool alone.
+function resourceRun({ bUses = ['browser'] } = {}) {
+  let s = applyEvent(null, {
+    event: 'propose',
+    state: {
+      run: 'demo', plan: 'docs/plans/demo.md', title: 'Demo', mode: 'normal', workspace: 'worktree', sessions: 'per-part',
+      checkout: 'C:/repo', runDir: 'C:/repo/.baton/runs/demo', iteration: 1, gates: [], install: '', reviewRounds: 3,
+      coordinator: { sessionId: 'local_coord1', model: 'opus', effort: 'high' },
+      repos: { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: null } },
+      resources: { 'docker-stack': 'exclusive', browser: ['playwright', 'builtin'] },
+      parts: [
+        { id: 'A', title: 'One', repos: ['root'], uses: ['docker-stack', 'browser'], pauses: [{ before: 'A.2', text: 'Parada antes de A.2', step: null }], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+        { id: 'B', title: 'Two', repos: ['root'], uses: bUses, implementer: { model: 'opus', effort: 'high', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
+      ],
+    },
+  }, { now: '2026-12-03T10:00:00Z' });
+  s = applyEvent(s, { event: 'approve', words: 'sí, lanza' }, { now: '2026-12-03T10:01:00Z' });
+  s = applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/repo/.baton/worktrees/w/.baton/runs/demo', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
+  return applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
+}
+const DONE_A = { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) };
+
+test('a part takes the resources it uses at its start, a pool\'s first free item, and the worker takes its own (D-95)', () => {
+  const s = resourceRun();
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  assert.deepEqual(s.locks['docker-stack'], [{ holder: 'A', item: null, at: '2026-12-03T10:02:00Z', lent: null }]);
+  assert.deepEqual(s.locks.browser, [{ holder: 'A', item: 'playwright', at: '2026-12-03T10:02:00Z', lent: null }]);
+  // The summary and the trace say who holds what, so the start message can name the pool's item.
+  assert.deepEqual(summary(s).locks, { 'docker-stack': ['A'], browser: ['A:playwright'] });
+  assert.deepEqual(traceLine(s, { event: 'next', part: 'A' }, NOW).locks, { 'docker-stack': ['A'], browser: ['A:playwright'] });
+  // The worker takes an exclusive resource no part holds; one a part holds it is lent, never taken.
+  assert.throws(() => applyEvent(s, { event: 'update', lock: { take: 'docker-stack', by: 'worker' } }, { now: NOW }), /held by part A.*lend/);
+  // A part never takes one by itself: it takes its uses with its start.
+  assert.throws(() => applyEvent(s, { event: 'update', lock: { take: 'browser', by: 'A' } }, { now: NOW }), /with its start/);
+  assert.throws(() => applyEvent(s, { event: 'update', lock: { take: 'gpu', by: 'worker' } }, { now: NOW }), /"gpu" is not a resource of the run/);
+  // A part that uses an exclusive resource another holds does not start: no session waits for one.
+  const held = applyEvent(resourceRun({ bUses: ['docker-stack'] }), { event: 'update', parts: { A: { status: 'paused' } } }, { now: NOW });
+  assert.throws(() => applyEvent(held, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW }), /docker-stack is held by part A/);
+  // The script writes locks and resources from the events alone.
+  assert.throws(() => applyEvent(s, { event: 'update', set: { locks: {} } }, { now: NOW }), /may not set "locks"/);
+  assert.throws(() => applyEvent(s, { event: 'update', set: { 'resources.gpu': 'exclusive' } }, { now: NOW }), /may not set "resources.gpu"/);
+  // A part's uses are the run's resources, and the run never waits for one.
+  const bad = structuredClone(s);
+  bad.parts[1].uses = ['gpu'];
+  assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.includes('parts.B.uses: "gpu" is not a resource')));
+  const waits = structuredClone(s);
+  Object.assign(waits, { status: 'waiting', waiting: { kind: 'resource', part: 'A' } });
+  assert.ok(validateState(waits, { now: new Date(NOW) }).some((e) => e.includes('"resource" is not used')));
+});
+
+test('a part\'s done releases what it holds, and the worker releases what it took when it ends (D-95)', () => {
+  const s = resourceRun();
+  const done = applyEvent(s, DONE_A, { now: NOW });
+  assert.deepEqual(done.locks, {});
+  assert.equal(summary(done).locks, undefined);
+  // The next part then takes them.
+  const next = applyEvent(done, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1 }, { now: NOW });
+  assert.deepEqual(next.locks.browser.map((h) => [h.holder, h.item]), [['B', 'playwright']]);
+  // At a pause between parts the worker takes a resource no one holds and releases it when it ends.
+  const w = applyEvent(done, { event: 'update', lock: { take: 'docker-stack', by: 'worker' } }, { now: NOW });
+  assert.deepEqual(w.locks['docker-stack'], [{ holder: 'worker', item: null, at: NOW, lent: null }]);
+  assert.deepEqual(validateState(w, { now: new Date(NOW) }), []);
+  // A part does not start while the worker holds what it uses: the worker ends in this chat's turn first.
+  const wB = applyEvent(applyEvent(resourceRun({ bUses: ['docker-stack'] }), DONE_A, { now: NOW }), { event: 'update', lock: { take: 'docker-stack', by: 'worker' } }, { now: NOW });
+  assert.throws(() => applyEvent(wB, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW }), /docker-stack is held by the worker/);
+  const r = applyEvent(w, { event: 'update', lock: { release: 'docker-stack', by: 'worker' } }, { now: NOW });
+  assert.deepEqual(r.locks, {});
+  assert.throws(() => applyEvent(r, { event: 'update', lock: { release: 'docker-stack', by: 'worker' } }, { now: NOW }), /worker holds no docker-stack/);
+  // A part done that still holds a resource is refused by validate.
+  const left = structuredClone(done);
+  left.locks = { 'docker-stack': [{ holder: 'A', item: null, at: NOW, lent: null }] };
+  assert.ok(validateState(left, { now: new Date(NOW) }).some((e) => e.includes('part A is "done"; a part holds its resources from its start to its done')));
+});
+
+test('at a pause inside a part, the part lends the worker what it holds and recovers it before «Go on past» (D-95)', () => {
+  const s = resourceRun();
+  // The pause escalated: the run waits on A's pause A.2, and the person's answer comes.
+  const waiting = applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'pause', part: 'A', inside: 'A.2' } }, wake: true }, { now: NOW });
+  const lent = applyEvent(waiting, { event: 'update', lock: { lend: 'docker-stack', from: 'A', pause: 'A.2' } }, { now: NOW });
+  assert.deepEqual(lent.locks['docker-stack'][0].lent, { to: 'worker', pause: 'A.2', at: NOW });
+  assert.deepEqual(validateState(lent, { now: new Date(NOW) }), []);
+  assert.deepEqual(summary(lent).locks['docker-stack'], ['A lent at A.2']);
+  // «Go on past» does not go out while the worker has it, nor does the part's done.
+  const goOn = { event: 'update', person: 'Go on past A.2', set: { status: 'running', waiting: null }, sent: 1 };
+  assert.throws(() => applyEvent(lent, goOn, { now: NOW }), /lent to the worker at pause A\.2: it is recovered/);
+  assert.throws(() => applyEvent(lent, DONE_A, { now: NOW }), /recovers it/);
+  // Recovered in the same event as the message, it goes out.
+  const back = applyEvent(lent, { ...goOn, lock: { recover: 'docker-stack', by: 'A' } }, { now: NOW });
+  assert.equal(back.locks['docker-stack'][0].lent, null);
+  assert.equal(back.locks['docker-stack'][0].holder, 'A');
+  assert.equal(back.messagesSinceUser, 1);
+  // Delegated, the run never waits: lend, the worker, then recover and the message.
+  const del = applyEvent(s, { event: 'update', lock: [{ lend: 'docker-stack', from: 'A', pause: 'A.2' }, { recover: 'docker-stack', by: 'A' }], sent: 1 }, { now: NOW });
+  assert.equal(del.locks['docker-stack'][0].lent, null);
+  // Only at a pause inside the part that holds it, and only what it holds.
+  assert.throws(() => applyEvent(s, { event: 'update', lock: { lend: 'docker-stack', from: 'A', pause: 'A.9' } }, { now: NOW }), /names a pause inside part A \(A\.2\)/);
+  assert.throws(() => applyEvent(s, { event: 'update', lock: { lend: 'docker-stack', from: 'B', pause: 'A.2' } }, { now: NOW }), /part B holds no docker-stack/);
+  assert.throws(() => applyEvent(lent, { event: 'update', lock: { lend: 'docker-stack', from: 'A', pause: 'A.2' } }, { now: NOW }), /lent already/);
+  assert.throws(() => applyEvent(s, { event: 'update', lock: { recover: 'docker-stack', by: 'A' } }, { now: NOW }), /is not lent/);
+  assert.throws(() => applyEvent(lent, { event: 'update', lock: { release: 'docker-stack', by: 'A' } }, { now: NOW }), /recovered first/);
+  // A loan the run waits through on anything else is refused: it ends with the worker, in the turn that lent it.
+  const other = structuredClone(lent);
+  other.waiting = { kind: 'question', part: 'A' };
+  assert.ok(validateState(other, { now: new Date(NOW) }).some((e) => e.includes('the worker\'s loan ends with the worker')));
+});
+
+test('a pool gives the part and the worker an item each, and refuses one held or one it does not have (D-95)', () => {
+  const s = resourceRun();
+  // The worker gets the pool's other item, at a pause inside A or anywhere else.
+  const w = applyEvent(s, { event: 'update', lock: { take: 'browser', by: 'worker' } }, { now: NOW });
+  assert.deepEqual(w.locks.browser.map((h) => [h.holder, h.item]), [['A', 'playwright'], ['worker', 'builtin']]);
+  assert.deepEqual(validateState(w, { now: new Date(NOW) }), []);
+  assert.deepEqual(summary(w).locks.browser, ['A:playwright', 'worker:builtin']);
+  // Taken again, the worker keeps its item.
+  assert.deepEqual(applyEvent(w, { event: 'update', lock: { take: 'browser', by: 'worker' } }, { now: NOW }).locks.browser.length, 2);
+  // Every item held: none is given twice; at a pause the part lends its own.
+  const none = applyEvent(w, DONE_A, { now: NOW });
+  const busy = applyEvent(applyEvent(none, { event: 'update', lock: { release: 'browser', by: 'worker' } }, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') }, items: { browser: 'builtin' } }, { now: NOW });
+  assert.deepEqual(busy.locks.browser.map((h) => [h.holder, h.item]), [['B', 'builtin']]);
+  assert.throws(() => applyEvent(busy, { event: 'update', lock: { take: 'browser', by: 'worker', item: 'builtin' } }, { now: NOW }), /builtin is held by part B/);
+  const full = applyEvent(busy, { event: 'update', lock: { take: 'browser', by: 'worker' } }, { now: NOW });
+  assert.deepEqual(full.locks.browser.map((h) => h.item), ['builtin', 'playwright']);
+  // Both items held, a third holder gets none.
+  const fullA = applyEvent(s, { event: 'update', lock: { take: 'browser', by: 'worker' } }, { now: NOW });
+  const noItem = structuredClone(fullA);
+  noItem.locks.browser[1].holder = 'B';
+  noItem.parts[1].status = 'working';
+  assert.throws(() => applyEvent(noItem, { event: 'update', lock: { take: 'browser', by: 'worker' } }, { now: NOW }), /every item of pool browser \(playwright, builtin\) is held/);
+  assert.throws(() => applyEvent(busy, { event: 'update', lock: { take: 'browser', by: 'worker', item: 'firefox' } }, { now: NOW }), /"firefox" is not an item of pool browser/);
+  // The pool's items in validate: one of its own, never two holders on one.
+  const twice = structuredClone(busy);
+  twice.locks.browser.push({ holder: 'worker', item: 'builtin', at: NOW, lent: null });
+  assert.ok(validateState(twice, { now: new Date(NOW) }).some((e) => e.includes('builtin is held twice')));
+  const exclusiveTwo = structuredClone(s);
+  exclusiveTwo.locks['docker-stack'].push({ holder: 'worker', item: null, at: NOW, lent: null });
+  assert.ok(validateState(exclusiveTwo, { now: new Date(NOW) }).some((e) => e.includes('an exclusive resource has one holder; it has 2')));
+  // `items` names an item for a pool the part uses, at its start.
+  assert.throws(() => applyEvent(none, { event: 'next', part: 'B', startSha: { root: SHA('b') }, items: { 'docker-stack': 'x' } }, { now: NOW }), /part B does not use docker-stack/);
 });
 
 test('--addendum: the sheet\'s parts proposed on a delivered run, approved alone, then added to the same run', () => {
