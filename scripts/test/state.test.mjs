@@ -1104,6 +1104,57 @@ test('a pool gives the part and the worker an item each, and refuses one held or
   assert.throws(() => applyEvent(none, { event: 'next', part: 'B', startSha: { root: SHA('b') }, items: { 'docker-stack': 'x' } }, { now: NOW }), /part B does not use docker-stack/);
 });
 
+test('resources and locks: the proposal\'s, a FIX\'s take at its reopen, and every shape validate checks (D-95)', () => {
+  // A proposal without resources has none, and a proposal never carries a holder.
+  const p = proposedState();
+  assert.deepEqual(p.resources, {});
+  assert.deepEqual(p.locks, {});
+  const again = applyEvent(p, { event: 'propose', state: { ...structuredClone(p), locks: { x: [{ holder: 'A', item: null, at: NOW, lent: null }] } } }, { now: NOW });
+  assert.deepEqual(again.locks, {});
+  // A state with no resources (before 0.5): nothing to take or lend, and no pool item to name.
+  const r0 = runningState();
+  assert.throws(() => applyEvent(r0, { event: 'update', lock: { take: 'docker-stack', by: 'worker' } }, { now: NOW }), /"docker-stack" is not a resource of the run \(none/);
+  const r0old = structuredClone(r0);
+  delete r0old.resources;
+  assert.throws(() => applyEvent(r0old, { event: 'update', lock: { take: 'docker-stack', by: 'worker' } }, { now: NOW }), /this run has no resources/);
+  assert.throws(() => applyEvent(applyEvent(r0old, DONE_A, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') }, items: { browser: 'builtin' } }, { now: NOW }), /this run has no resources/);
+  // A FIX that uses a resource takes it at the reopen that starts it.
+  let s = applyEvent(resourceRun(), DONE_A, { now: NOW });
+  s = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
+  s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' } }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr' } }, { now: NOW });
+  const fix = applyEvent(s, { event: 'reopen', kind: 'fix', words: 'he visto esto', person: 'he visto esto', startSha: { root: SHA('c') }, addParts: [fixPart(1, { uses: ['docker-stack'] })] }, { now: LATER });
+  assert.deepEqual(fix.locks['docker-stack'].map((h) => h.holder), ['FIX-1']);
+  // An exclusive resource names no item; a holder that is taken again keeps its own.
+  assert.throws(() => applyEvent(applyEvent(resourceRun(), DONE_A, { now: NOW }), { event: 'update', lock: { take: 'docker-stack', by: 'worker', item: 'x' } }, { now: NOW }), /exclusive, with no items/);
+  const w = applyEvent(resourceRun(), { event: 'update', lock: { take: 'browser', by: 'worker' } }, { now: NOW });
+  assert.throws(() => applyEvent(w, { event: 'update', lock: { take: 'browser', by: 'worker', item: 'playwright' } }, { now: NOW }), /holds browser's item builtin already/);
+  // One verb per entry, and only the part at work lends.
+  assert.throws(() => applyEvent(w, { event: 'update', lock: { take: 'browser', release: 'browser', by: 'worker' } }, { now: NOW }), /one of \{ take/);
+  const pausedA = applyEvent(resourceRun(), { event: 'update', parts: { A: { status: 'paused' } } }, { now: NOW });
+  assert.throws(() => applyEvent(pausedA, { event: 'update', lock: { lend: 'docker-stack', from: 'A', pause: 'A.2' } }, { now: NOW }), /not the part at work/);
+  // validate: each shape.
+  const base = resourceRun();
+  const errs = (mut) => { const x = structuredClone(base); mut(x); return validateState(x, { now: new Date(NOW) }); };
+  const has = (mut, text) => assert.ok(errs(mut).some((e) => e.includes(text)), text);
+  has((x) => { x.resources.browser = ['a', 'a']; }, 'resources.browser: "exclusive", or a pool');
+  has((x) => { x.parts[0].uses = ['browser', 'browser']; }, 'parts.A.uses: a resource named twice');
+  has((x) => { x.locks = 'x'; }, 'locks: { "<resource>"');
+  has((x) => { x.locks.browser = 'A'; }, 'locks.browser: the list of its holders');
+  has((x) => { x.locks.gpu = [{ holder: 'A', item: null, at: NOW, lent: null }]; }, 'locks.gpu: "gpu" is not a resource of the run');
+  has((x) => { x.locks.browser.push({ holder: 'A', item: 'builtin', at: NOW, lent: null }); }, 'A holds browser twice');
+  has((x) => { x.locks.browser[0].holder = 'Z'; }, '"Z" is neither a part nor "worker"');
+  has((x) => { x.parts[0].uses = ['browser']; }, 'part A does not use docker-stack');
+  has((x) => { x.locks['docker-stack'][0].item = 'x'; }, 'an exclusive resource has no item');
+  has((x) => { x.locks.browser[0].item = 'firefox'; }, "one of pool browser's items");
+  has((x) => { x.locks.browser.push({ holder: 'worker', item: 'builtin', at: NOW, lent: { to: 'worker', pause: 'A.2', at: NOW } }); }, 'only a part lends what it holds');
+  has((x) => { x.locks['docker-stack'][0].lent = { to: 'someone', pause: 'A.2', at: NOW }; }, '.lent: { to: "worker", pause, at }');
+  has((x) => { x.locks['docker-stack'][0].lent = { to: 'worker', pause: 'A.9', at: NOW }; }, '"A.9" is not a pause inside part A');
+  has((x) => { x.locks['docker-stack'][0].lent = { to: 'worker', pause: 'A.2', at: NOW }; x.parts[0].status = 'paused'; }, 'lent while part A is the part at work');
+  has((x) => { x.locks['docker-stack'][0].lent = { to: 'worker', pause: 'A.2', at: NOW }; Object.assign(x, { status: 'paused', paused: { at: NOW, from: 'local_coord1', parts: ['A'] } }); }, 'a run "paused" lends nothing');
+});
+
 test('--addendum: the sheet\'s parts proposed on a delivered run, approved alone, then added to the same run', () => {
   const d = deliveredState();
   const sheetParts = [
