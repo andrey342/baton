@@ -313,7 +313,7 @@ A `beforePart` hook that is the coordinator's runs before the start, in the read
 
 ## 3. Write, in one message
 
-- STATE, with every change of step 2 in its event (or list of events), `wake: true` when a session's turn end opened this turn, `sent` for the message, `rows` and `supervisorDecisions` for the rows written, and the part's `resultAt` for each result decided ("A result already handled"); the script sets `updatedAt`;
+- STATE, with every change of step 2 in its event (or list of events), `wake: true` when a session's turn end opened this turn, `sent` for the message (a part's start message counted on that part's own `next`, never on another event of the list: on another one the part's `startedAt` stays null and its `done` is refused, whose message names the `session` event that sets it, review-1-r6 F-01), `rows` and `supervisorDecisions` for the rows written, and the part's `resultAt` for each result decided ("A result already handled"); the script sets `updatedAt`;
 - SendMessage to the current part's session, when there is a message; or the next part's session, as above;
 - ROW for each `decisions.md` row, after the STATE ("Writing a row" in `/baton:run`, never Edit), Edit `settled.md` (a line), the `findings.mjs log` calls ("Logging findings": the part's rounds and audit batches, and `--question` for a question escalated now; before a next part's start, the part's call goes alone in a message before it, "The next part's session"), Write a replan brief: whichever step 2 needs;
 - escalating: PushNotification and `wrap_up` with the question and its buttons (below).

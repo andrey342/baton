@@ -54,7 +54,7 @@
       "startedAt": "2026-11-01T10:06:00Z", "doneAt": "2026-11-01T11:00:00Z",
       "rounds": 2, "criticRounds": 0, "criticReviewRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
       "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] },
-      "reviewerUsage": [{ "round": "r1", "usd": 0.84, "tokens": null }, { "round": "r2", "usd": null, "tokens": null }]
+      "reviewerUsage": [{ "round": "r1", "usd": 0.84, "tokens": null, "cli": false }, { "round": "r2", "usd": null, "tokens": null, "cli": false }]
     },
     {
       "id": "P2", "title": "Next piece", "repos": ["backend", "root"], "status": "working",

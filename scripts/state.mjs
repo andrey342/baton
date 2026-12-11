@@ -767,7 +767,9 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
       // A part at work has no `startedAt` until its start goes out: its session, a card's session
       // adopted, a message to its session or the subagent (D-86). A part done had one.
-      if (v031 && part.status === 'done' && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "done"`);
+      // A start by message whose `sent` went on another event of the list leaves it null (review-1-r6, F-01):
+      // `set` may not write it, so the refusal names the event that does.
+      if (v031 && part.status === 'done' && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "done"; apply first a "session" event for part ${part.id} with its session and "createdAt" the time its start went out (its "next" line in events.jsonl), which sets it`);
       if (part.startedAt !== null && part.startedAt !== undefined && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: a time, or null until the part's start goes out`);
     }
     if (part.status === 'done' && v05 && !Array.isArray(part.reviewerUsage)) errors.push(`${label}.reviewerUsage: missing in a part "done" of a 0.5 state (the result's reviewer_usage, D-86)`);

@@ -1477,6 +1477,30 @@ test('startedAt is the moment a part\'s start goes out: session, card, message o
   assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.startedAt')));
 });
 
+test('a start message counted on another event of the list leaves startedAt null; the done\'s refusal names the session event that sets it (review-1-r6 F-01)', () => {
+  // A per-plan run where A ends: the coordinator puts the message's `sent` on A's done, not on B's next.
+  let pp = applyEvent(proposedState(), { event: 'update', set: { sessions: 'per-plan' } }, { now: '2026-12-03T10:00:10Z' });
+  pp = applyEvent(pp, { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
+  pp = applyEvent(pp, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
+  pp = applyEvent(pp, { event: 'session', part: 'A', session: { id: 'local_one', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
+  // (The list's events, applied in its order as apply does.)
+  pp = applyEvent(pp, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true, sent: 1 }, { now: '2026-12-03T11:00:00Z' });
+  pp = applyEvent(pp, { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'message' } }, { now: '2026-12-03T11:00:00Z' });
+  assert.equal(pp.parts[1].startedAt, null, 'the next counted no message');
+  // B's done is refused (validate, which apply runs before it writes), and the refusal names the way out.
+  const doneB = { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) };
+  const refused = validateState(applyEvent(pp, doneB, { now: '2026-12-03T12:00:00Z' }), { now: new Date('2026-12-03T12:00:00Z') });
+  assert.ok(refused.some((e) => /^parts\.B\.startedAt: missing in a part "done"; apply first a "session" event for part B with its session and "createdAt" the time its start went out/.test(e)), refused.join('\n'));
+  // set may not write it: the skills' «an update that sets the field right» does not pass.
+  assert.throws(() => applyEvent(pp, { event: 'update', parts: { B: { startedAt: '2026-12-03T11:00:00Z' } } }, { now: '2026-12-03T12:00:00Z' }), /startedAt/);
+  // The way out it names: a session event with the plan's session and the start's time; then the done passes.
+  const fixed = applyEvent(pp, { event: 'session', part: 'B', session: { id: 'local_one', name: 'baton-demo-a' }, createdAt: '2026-12-03T11:00:00Z' }, { now: '2026-12-03T12:00:00Z' });
+  assert.equal(fixed.parts[1].startedAt, '2026-12-03T11:00:00Z');
+  const ended = applyEvent(fixed, doneB, { now: '2026-12-03T12:00:00Z' });
+  assert.equal(ended.parts[1].status, 'done');
+  assert.deepEqual(validateState(ended, { now: new Date('2026-12-03T12:00:00Z') }), []);
+});
+
 test('a per-plan run\'s parts added after the delivery take the plan\'s session, and their starts by message set startedAt (D-86, review-1-r1 F-01)', () => {
   const T = (m) => `2026-12-04T09:${String(m).padStart(2, '0')}:00Z`;
   // A per-plan run, delivered: one session for every part.
