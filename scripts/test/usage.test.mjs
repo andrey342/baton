@@ -106,6 +106,33 @@ test('usage gives the cost by role and by part, work subagents apart, each messa
   cents(u.total, 12 + 24 * 3 + 24 + 48 + 0.501 + 24 + 24 + 12);
 });
 
+test('the rounds run by claude -p are added from the parts\' reviewerUsage, the Agent tool\'s are not (D-91)', () => {
+  const { projects, state, stateFile } = lab();
+  state.parts[0].reviewerUsage = [
+    { round: 'r1', usd: 2, tokens: null, cli: true },
+    { round: 'r2', usd: null, tokens: 41200, cli: false },
+    { round: 'r3', usd: null, tokens: null, cli: true },
+    { round: 'c1', usd: 3, tokens: null, cli: true },
+  ];
+  // An Agent round given in USD is already in its subagent's transcript: not added again.
+  state.parts[1].reviewerUsage = [{ round: 'r1', usd: 5, tokens: null, cli: false }];
+  const before = usage({ ...state, parts: state.parts.map((p) => ({ ...p, reviewerUsage: [] })) }, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  const u = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(u.roles.reviewer.usd, 24 + 2);
+  cents(u.roles.critic.usd, 48 + 3);
+  cents(u.parts.A.reviewer.usd, 24 + 2);
+  cents(u.parts.A.critic.usd, 48 + 3);
+  cents(u.parts.B.reviewer.usd, 0);
+  cents(u.total, before.total + 5);
+  assert.deepEqual(u.claudeP, { usd: 5, rounds: ['A r1', 'A c1'], unmeasured: ['A r3'] });
+  assert.deepEqual(before.claudeP, { usd: 0, rounds: [], unmeasured: [] });
+  // The command line reads them from the state file.
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  const r = spawnSync(process.execPath, [script, stateFile, '--projects', projects], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).claudeP.usd, 5);
+});
+
 test('the command line prints the JSON, and says the coordinator was not found without its title', () => {
   const { projects, stateFile } = lab();
   const r = spawnSync(process.execPath, [script, stateFile, '--projects', projects], { encoding: 'utf8' });

@@ -13,6 +13,7 @@
     {
       "id": "P0", "title": "Preflight, run y contrato", "heading": "### 7.0 P0 — Preflight, run y contrato", "lines": [376, 383],
       "repos": ["root"], "reposFrom": "the partition table, §1",
+      "uses": [], "usesFrom": "no resource of the profile named",
       "criteria": ["Gate: verify-grounding.mjs over docs/shared/api-contract/mcp-server.md (exit 0) and the root's documentary commit (step 5)"],
       "pauses": [{ "before": "P0.2", "text": "Parada: el ejecutor no mueve ni commitea el archivo ajeno; el usuario decide" }],
       "pauseBefore": false, "pauseDeliver": null
@@ -21,12 +22,14 @@
       "id": "CA", "title": "Cierre de la Parte A (backend)", "heading": "### 7.4 Cierre de la Parte A (backend)", "lines": [557, 604],
       "idFrom": "adapt: the heading has no id the partHeading matches; CA is the one the plan's §0 order and the profile use",
       "repos": ["backend", "frontend"], "reposFrom": "the paths in its steps (backend gates, frontend Playwright specs)",
+      "uses": ["docker-stack", "browser"], "usesFrom": "its step 1 runs the E2E on the Docker stack and the Playwright specs in a browser; both are in the profile's resources",
       "criteria": ["Steps 1 to 4 green: the full CI list and the Playwright specs, msg-back-review, the Critic over the backend snapshot, commit"],
       "pauses": [], "pauseBefore": false, "pauseDeliver": null
     },
     {
       "id": "P4", "title": "Frontend", "heading": "### 7.5 P4 — Frontend", "lines": [605, 635],
       "repos": ["frontend"], "reposFrom": "the partition table, §1",
+      "uses": ["browser"], "usesFrom": "a **Usa:** line in the part",
       "criteria": ["Aceptación P4: exit 0; msg-front-code-review y msg-front-design sin hallazgos abiertos; commit «fase3-p4»"],
       "pauses": [{ "before": "P4.0", "text": "P4.0 — Diseño primero (parada b)" }],
       "pauseBefore": true, "pauseText": "§7.4 step 5: Pausa obligatoria: no se empieza P4 sin el OK del usuario (the pause A→B)", "pauseDeliver": ["backend"]

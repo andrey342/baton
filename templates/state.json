@@ -30,6 +30,9 @@
   "gates": ["npm run lint", { "run": "npm test", "requiresEnv": ["DB_TEST_URL"], "ci": true }],
   "install": "npm ci",
   "reviewRounds": 3,
+  "criticRoundLimit": 3,
+  "snapshotRepos": null,
+  "pauseWorker": { "model": "sonnet", "effort": "medium" },
   "delivery": {
     "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null,
     "size": [
@@ -48,9 +51,10 @@
       "critic": null, "weight": "S", "uses": [], "pauses": [],
       "session": { "id": "local_…", "name": "baton-example-p1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "root": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36" }, "endSha": { "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
-      "startedAt": "2026-11-01T10:05:00Z", "doneAt": "2026-11-01T11:00:00Z",
-      "rounds": 2, "criticRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
-      "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] }
+      "startedAt": "2026-11-01T10:06:00Z", "doneAt": "2026-11-01T11:00:00Z",
+      "rounds": 2, "criticRounds": 0, "criticReviewRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
+      "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] },
+      "reviewerUsage": [{ "round": "r1", "usd": 0.84, "tokens": null, "cli": false }, { "round": "r2", "usd": null, "tokens": null, "cli": false }]
     },
     {
       "id": "P2", "title": "Next piece", "repos": ["backend", "root"], "status": "working",
@@ -58,14 +62,14 @@
       "reviewer": { "model": "opus", "effort": "high", "skills": [], "reason": "One step above the implementer on a risky part" },
       "critic": { "model": "opus", "effort": "high", "skills": [], "reason": "Independent acceptance of the contract" },
       "weight": "L", "uses": ["docker-stack"],
-      "pauses": [{ "before": "P2.8", "text": "data reset" }],
+      "pauses": [{ "before": "P2.8", "text": "data reset", "step": null }],
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
-      "rounds": 0, "criticRounds": 0, "reservedRound": null, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []
+      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []
     },
     {
-      "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseDeliver": ["backend"],
+      "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseStep": "check the staging login page by hand", "pauseDeliver": ["backend"],
       "prep": { "steps": [
         { "text": "Add your account to the docker-users group (sudo)", "expires": false, "doneAt": "2026-11-01T11:30:00Z", "words": "hecho" },
         { "text": "Sign in to the staging organization in the browser (the OAuth flow's link expires in 10 minutes)", "expires": true, "doneAt": null }
@@ -74,7 +78,7 @@
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Documentation" },
       "critic": null, "weight": "M", "uses": [], "pauses": [],
       "session": null, "startSha": null, "endSha": null, "startedAt": null, "doneAt": null,
-      "rounds": 0, "criticRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null
+      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null
     }
   ],
   "current": "P2",
@@ -83,11 +87,18 @@
     "allow": [],
     "alwaysAsk": ["Recreating containers or resetting data outside the steps the plan marks"],
     "neverDelegate": ["ui-design", "install-software"],
-    "delegated": [{ "row": "destructive", "scope": "the reset of P2.8", "at": "2026-11-01T10:30:00Z", "words": "autorizo el reset de P2.8" }],
+    "delegated": [
+      { "row": "destructive", "scope": "the reset of P2.8", "at": "2026-11-01T10:30:00Z", "words": "autorizo el reset de P2.8" },
+      { "row": "plan-pause", "scope": "the plan's pauses whose text asks no step of the person", "at": "2026-10-20T08:00:00Z", "words": "las pausas sin paso mío, sigue solo", "from": "profile" }
+    ],
     "publishList": [],
     "publishApproved": null
   },
-  "locks": { "docker-stack": "local_…" },
+  "resources": { "docker-stack": "exclusive", "browser": ["playwright", "builtin"] },
+  "locks": { "docker-stack": [{ "holder": "P2", "item": null, "at": "2026-11-01T11:00:00Z", "lent": null }] },
+  "tabs": [
+    { "id": "tab_…", "title": "frontend dev server", "part": "P2", "by": "local_…", "openedAt": "2026-11-01T10:58:00Z" }
+  ],
   "excluded": [{ "repo": "root", "path": "docs/plans/example.md", "line": "/docs/plans/example.md" }],
   "hooks": {},
   "branchCreatedBy": "baton",
@@ -97,6 +108,7 @@
   "addendum": null,
   "closing": { "phase": null, "steps": [], "sessions": [] },
   "archiveSessions": true,
+  "openAhead": 0,
   "machineParts": null,
   "openQuestions": [
     { "id": "Q1", "question": "Which database do the tests run against?", "default": "SQLite in memory", "parts": ["P2"], "answer": "PostgreSQL in Docker", "answeredBy": "person", "words": "Q1: Postgres en Docker", "at": "2026-11-01T10:05:10Z" },
@@ -114,9 +126,12 @@
   "lastSentAt": "2026-11-01T11:00:00Z",
   "waiting": null,
   "presses": [
-    { "at": "2026-11-01T10:00:00Z", "what": "proposal" },
-    { "at": "2026-11-01T10:05:00Z", "what": "approve" },
-    { "at": "2026-11-01T10:05:00Z", "what": "launch" }
+    { "at": "2026-11-01T10:00:00Z", "what": "/baton:run docs/plans/example.md", "turn": "2026-11-01T09:59:30Z" },
+    { "at": "2026-11-01T10:05:00Z", "what": "approve", "turn": "2026-11-01T10:04:50Z" }
+  ],
+  "coordinatorEvents": [
+    { "at": "2026-11-01T10:00:00Z", "what": "proposal", "turn": "2026-11-01T09:59:30Z" },
+    { "at": "2026-11-01T10:05:00Z", "what": "launch", "turn": "2026-11-01T10:04:50Z" }
   ],
   "startedAt": "2026-11-01T10:00:00Z",
   "updatedAt": "2026-11-01T11:01:00Z"

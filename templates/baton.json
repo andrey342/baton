@@ -7,12 +7,13 @@
   "branch": { "name": null, "createdBy": "baton" },
   "repoRunId": "{{yyyymmdd}}-{{run}}",
   "repos": [],
+  "$repos": "The run's repos, e.g. { \"name\": \"backend\", \"path\": \"backend\", \"base\": \"develop\", \"rules\": [\"AGENTS.md\"], \"reviewSkills\": [], \"gates\": [{ \"run\": \"dotnet test\", \"ci\": true }] }, the root with \"path\": \".\". gates (optional; mejora 7 of 0.3, D-93): that repo's own gates, in the shape of the top-level gates, run from its folder; a part runs the gates of its repos, and the final review those of each repo it reviews. The top-level gates are the root's when its entry has none. A profile where no repo but the root has gates is read as in 0.4: every part runs the root's gates. skills/run/SKILL.md, Filling the brief.",
   "runsDir": ".baton/runs",
   "untrackedPolicy": "stop",
   "hooks": {
-    "$comment": "Each hook is null or an object, e.g. { \"by\": \"session\", \"run\": \"./scripts/task-pr.ps1 {{repo}}\", \"repo\": \"root\", \"shell\": \"pwsh\" }. shell: \"bash\" (the default) or \"pwsh\", the shell the hook runs from. skills/run/hooks.md has every field.",
+    "$comment": "Each hook is null or an object, e.g. { \"by\": \"session\", \"run\": \"./scripts/task-pr.ps1 {{repo}}\", \"repo\": \"root\", \"shell\": \"pwsh\" }. shell: \"bash\" (the default) or \"pwsh\", the shell the hook runs from. A snapshot hook names the repos it records with {{snapshotRepos}} (the plan's snapshot=, else the run's repos other than the root), e.g. \"./scripts/task-commit.ps1 -Phase submodule-snapshot -Repos {{snapshotRepos}}\". Pin every tool a hook runs (npx x@1.2.3, never x@latest): the proposal flags an unpinned one. skills/run/hooks.md has every field.",
     "$beforePart": {
-      "$comment": "The machine check (52, 59, D-82), an example to copy into beforePart for a repo whose parts run Docker or E2E: before each part it lists, the coordinator measures the host's free memory and the Docker VM's, lists the run's live sessions and the containers that are not the run's (never touching them), writes it all to machine-<part>.md in the run folder, and below a threshold asks the person before the part starts. The thresholds are the person's (MB; null asks nothing); the numbers below are only an example. skills/run/hooks.md, The machine check, has every field.",
+      "$comment": "The machine check (52, 59, D-82), an example to copy into beforePart for a repo whose parts run Docker or E2E: before each part it lists, the coordinator measures the host's free memory and the Docker VM's, checks that every container of stack is running (L19, D-90), lists the run's live sessions and the containers that are not the run's (never touching them), writes it all to machine-<part>.md in the run folder, and below a threshold or with a stack container down asks the person before the part starts. The thresholds are the person's (MB; null asks nothing); the numbers below are only an example. stack: the containers that must be up before the part (a name, or a prefix ending in *), [] checks none; a list apart from runContainers, never taken from it: a container of stack that is also in runContainers is one baton may start under a machine-environment delegation. skills/run/hooks.md, The machine check, has every field.",
       "by": "coordinator",
       "machine": {
         "parts": ["docker", "e2e"],
@@ -20,7 +21,8 @@
         "vmFreeMB": 2048,
         "host": "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB",
         "vm": "docker run --rm alpine free -m",
-        "runContainers": ["myapp-sqlserver", "myapp-*"]
+        "runContainers": ["myapp-sqlserver", "myapp-*"],
+        "stack": []
       },
       "shell": "pwsh"
     },
@@ -38,13 +40,19 @@
   "humanBeforePublish": false,
   "archiveVerifiedSessions": true,
   "$archiveVerifiedSessions": "true (the default): each part's session is archived once its part is verified done and nothing more will be sent to it, never one at work and never the last part's before the close, which frees 0.5 to 1 GB each (post4c-idem). The proposal's options line shows it, and the person may say no when approving. skills/event/SKILL.md, Archiving sessions.",
+  "openAhead": 0,
+  "$openAhead": "The next parts' sessions the launch opens ahead, in the person's turn (40, D-92): 0 (the default) opens none, and each part starts as before, by start_session from the event and the fallback chain when the app refuses it (D-81). With n (1 to 3, a per-part run only: each costs a message and a wake more than a plain start, so with more the quota would hold the start message of a part opened ahead), the launch also opens the n parts after the first, each on its approved row (its effort raised above this chat's in the same turn), with a prompt that says «wait for my message»; each then starts with a SendMessage from the event, which an automated turn may send. A bet until the app's probe S4 is measured (README): each waiting session holds 0.5 to 1 GB, costs one wake at the launch and one message more, which bring the quota's word from the person n parts sooner, and may not answer hours later. skills/run/SKILL.md, The launch; skills/event/SKILL.md, A session opened ahead.",
   "authority": { "allow": [], "alwaysAsk": [], "neverDelegate": ["ui-design", "install-software"] },
+  "standingDelegations": [],
+  "$standingDelegations": "The person's own delegations that every run of this repo starts with (L4, D-89): e.g. { \"row\": \"plan-pause\", \"scope\": \"the plan's pauses whose text asks no step of the person\", \"words\": \"las pausas sin paso mío, sigue solo\", \"at\": \"2026-10-20T08:00:00Z\" }. row: a row of prompts/supervisor.md's table; scope: what it covers, in a few words; words: the person's words, verbatim; at: when they said them. The proposal shows each above the table, writes it to state.authority.delegated with from: \"profile\", and the launch writes it to settled.md's \"Delegated by the person\". A row of neverDelegate, credentials, credential-stores or permissions is never one. They coexist with authority.allow: allow is the repo's, a whole row for every run; a standing delegation is the person's, the scope written and no more. A stop is the coordinator's when either covers it, allow wins when both name its row, and neither passes a pause whose text asks a step of the person (prompts/supervisor.md, What the profile changes).",
   "gates": [],
-  "$gates": "Each gate is a command string, as in 0.3 (\"npm test\"), or an object: { \"run\": \"dotnet test\", \"requiresEnv\": [\"IDENTITY_SQL_CONN\"], \"ci\": true }. run: the command, exactly as written. requiresEnv (optional): the environment variables without which part of its tests do not run; they are checked as set, never printed. ci (optional, false): the gate stands for the repo's CI and also runs before each delivery that publishes. A key that starts with $ is a note, never a setting. skills/setup/detect.md has the rules.",
+  "$gates": "Each gate is a command string, as in 0.3 (\"npm test\"), or an object: { \"run\": \"dotnet test\", \"requiresEnv\": [\"IDENTITY_SQL_CONN\"], \"ci\": true }. run: the command, exactly as written. requiresEnv (optional): the environment variables without which part of its tests do not run; they are checked as set, never printed. ci (optional, false): the gate stands for the repo's CI and also runs before each delivery that publishes. resultsDir (optional; L11, D-88): a folder outside the repo where the gate writes its result files (TRX, JUnit, coverage), so the session's and the reviewer's runs leave nothing in the repo and none overwrites a file the repo keeps; `<temp>` stands for the machine's temporary folder. Its run names the folder with the marker {{resultsDir}}, e.g. { \"run\": \"dotnet test --results-directory {{resultsDir}}\", \"resultsDir\": \"<temp>/baton-results\" }; the brief fills the marker with a folder of its own per run and gate, <resultsDir>/<run>-<repo>-gate<n> with <temp> resolved, and the proposal's options line shows it. A gate with resultsDir and no marker in its run is said there and gets no folder. A key that starts with $ is a note, never a setting. skills/setup/detect.md has the rules.",
   "requirements": [],
   "$requirements": "What the person must have before the run (10, D-83), listed by the proposal before the yes with what it could check: e.g. { \"what\": \"gh signed in to the acme organization\", \"check\": \"gh auth status\" }, { \"env\": \"IDENTITY_SQL_CONN\" }, { \"what\": \"The GitHub App installed on acme\", \"check\": null }. check: a command that only reads, run alone and judged by its exit code (null: not checkable, listed as such). env: a variable checked as set, never printed. Each gate's requiresEnv is listed with them. skills/run/SKILL.md, The sheet review.",
   "install": "",
   "reviewRounds": 3,
+  "criticRoundLimit": 3,
+  "$criticRoundLimit": "The most Critic rounds a part runs (per set of rounds: the brief's, then a replan's), 3 by default. The review rounds after a part's first Critic round (the check of a FAIL's fixes or of a PASS's P3 notes, and each round a NO sends back after it) count apart from reviewRounds, against this limit (L13, D-88). prompts/implementer.md, The review loop, step 5.",
   "models": {
     "start": {
       "implementer": { "model": "inherit", "effort": "medium" },
@@ -55,7 +63,8 @@
   "roles": {
     "implementer": { "skills": [] },
     "reviewer": { "skills": [] },
-    "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": [], "skills": [] }
+    "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": [], "skills": [] },
+    "pauseWorker": { "model": "sonnet", "effort": "medium" }
   },
   "modes": {
     "cheap": { "implementer": { "model": "sonnet", "effort": "medium" }, "reviewer": { "model": "sonnet", "effort": "low" } },
@@ -73,9 +82,16 @@
     }
   },
   "resources": {},
+  "$resources": "What only one session may use at a time (D11 of 0.3, D-95), e.g. { \"docker-stack\": \"exclusive\", \"browser\": [\"playwright\", \"builtin\"] }. \"exclusive\": one holder at a time (the Docker stack, computer use, a Playwright profile). A list is a pool: each holder gets an item of its own (a browser each). A part names those it needs with a **Uses:** line in the plan (or uses in the map); it takes them when it starts and releases them at its done, a pool's item named in its start message, never in the brief. The parts run one at a time, so they never wait for one: at a pause inside a part, the part lends what it holds to the pause worker and gets it back before it goes on. {} declares none.",
   "plan": { "partHeading": null, "decided": [] },
   "closing": [],
+  "$closing": "The close with QA (D12 of 0.3, D-94): the steps to run after the last part, from freshReviewPerRepo, userReview, clientTests, qaMatrix, qaRound2 and shortReport, always in that order, e.g. [\"userReview\", \"qaMatrix\", \"qaRound2\", \"shortReport\"]; [] runs none. With delivery merge they run before the merge, between the final review and the merge; with pr, branch or none, after the delivery. freshReviewPerRepo is the final review (D-78), not run again; userReview waits for the person; the others run in the last part's session, and a failure becomes a FIX-<n> part the close waits for. skills/event/close.md.",
+  "clients": [],
+  "$clients": "clientTests' clients (D-94), when the plan has no «Clients» section, which wins over this list: e.g. { \"name\": \"cursor\", \"how\": \"add the MCP server to Cursor's settings, list its tools, call search with a known query\" }. name: a short name, used in the evidence's file (client-<name>.md); how: what the session connects and tries. The session tests them one after the other.",
+  "contracts": [],
+  "$contracts": "Where qaMatrix's cases come from (D12 of 0.3, D-94), when the plan has no «Contracts» section, which wins over this list: the repo's files that hold its contracts, e.g. [\"docs/api/openapi.yaml\", \"src/tools/README.md\"]. The coordinator writes qa-matrix.md from them (cases to connect, use, manage, lifecycle and security); with neither, from the plan's parts and their acceptance.",
   "localCi": { "workflows": [], "when": "ciUnavailable", "comment": false },
+  "$localCi": "The CI replicated on this machine after publishing (D13 of 0.3, D-93). workflows: the workflow files, from the checkout, e.g. [\".github/workflows/*.yml\", \"backend/.github/workflows/ci.yml\"] (a file belongs to the repo whose folder holds it); [] turns it off. when: \"ciUnavailable\" (the default), the replica runs only for the repos whose pull request's checks did not run (billing, a spending limit, no runner: scripts/delivery.mjs checks), or \"always\", every delivery that publishes (pr, or merge); branch and none publish nothing and never replicate. comment: true writes each repo's table on its pull request, which is a publication (humanBeforePublish holds for it). Not gates[].ci: a ci gate runs before publishing, in the final review; the replica runs each job of the workflows after, on the published heads, and takes the result of a job whose command is a ci gate run at the same head from the final review. skills/event/deliver.md, step 4b.",
   "rules": [],
   "notes": ""
 }

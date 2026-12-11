@@ -165,3 +165,99 @@ test('the command line: log and repeated print JSON and exit 0; a bad call exits
   fs.writeFileSync(register, 'not json\n');
   assert.equal(spawnSync(process.execPath, [script, 'repeated', register], { encoding: 'utf8' }).status, 1);
 });
+
+// ---------------------------------------------------------------- 0.5: final, audit and question lines (D-86)
+
+const AUDIT = `Verdict: NO
+Model: claude-opus-5-5
+
+### Inventory
+| # | file | fact |
+|---|---|---|
+| 1 | scripts/a.mjs | x |
+
+### F-01 · P2 · contract · scripts/a.mjs:3 · The batch's finding
+
+### Criteria
+- holds
+
+### Gates
+- 0
+`;
+
+test('log reads an audit\'s batch answers, audit-<part>-r<n>-b<k>.md, with their round, batch and file (D-86)', () => {
+  const dir = runFolder();
+  fs.writeFileSync(path.join(dir, 'audit-4-r1-b1.md'), AUDIT);
+  fs.writeFileSync(path.join(dir, 'audit-4-r1-b2.md'), AUDIT.replace('F-01', 'F-07'));
+  fs.writeFileSync(path.join(dir, 'audit-40-r1-b1.md'), AUDIT);
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  const out = logPart(dir, '4', register, 'plan-x');
+  assert.equal(out.added, 5);
+  const audits = readRegister(register).filter((l) => l.kind === 'audit');
+  assert.deepEqual(audits.map((l) => [l.part, l.round, l.batch, l.id, l.priority, l.category, l.source]), [
+    ['4', 1, 1, 'F-01', 'P2', 'contract', 'audit-4-r1-b1.md'],
+    ['4', 1, 2, 'F-07', 'P2', 'contract', 'audit-4-r1-b2.md'],
+  ]);
+  assert.equal(logPart(dir, '4', register, 'plan-x').added, 0, 'a batch is logged once');
+});
+
+test('log --final reads the final review\'s batches: the first delivery\'s under the part given, a reopening\'s under its own (D-86)', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'final-root-r1-b1.md'), AUDIT);
+  fs.writeFileSync(path.join(dir, 'final-backend-r1-b1.md'), AUDIT.replace('F-01', 'F-02'));
+  fs.writeFileSync(path.join(dir, 'final-backend-r2-b1.md'), 'Verdict: OK\nModel: claude-opus-5-5\n\n### F-01 · P3 · docs · README.md:1 · a note\n');
+  fs.writeFileSync(path.join(dir, 'final-root-FIX-1-r1-b1.md'), AUDIT.replace('F-01', 'F-05'));
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  // deliver.md step 0 at the first delivery: the run's last part, here 11.
+  logPart(dir, '11', register, 'plan-x', { final: ['backend', 'root'] });
+  let lines = readRegister(register);
+  assert.deepEqual(lines.map((l) => [l.kind, l.part, l.repo, l.round, l.batch, l.id, l.verdict]), [
+    ['final', '11', 'backend', 1, 1, 'F-02', 'NO'],
+    ['final', '11', 'backend', 2, 1, 'F-01', 'OK'],
+    ['final', '11', 'root', 1, 1, 'F-01', 'NO'],
+  ]);
+  // The reopening's FIX-1 logs its own round; the first delivery's are not logged again under it.
+  logPart(dir, 'FIX-1', register, 'plan-x', { final: ['backend', 'root'] });
+  lines = readRegister(register);
+  assert.equal(lines.length, 4);
+  assert.deepEqual(lines.at(-1).part, 'FIX-1');
+  assert.deepEqual(lines.at(-1).source, 'final-root-FIX-1-r1-b1.md');
+  // Without --final, no final round is read.
+  assert.equal(logPart(dir, '11', path.join(tmpDir(), 'f.jsonl'), 'plan-x').found, 0);
+});
+
+test('log --question writes an escalated question as a line of category question (D-86)', () => {
+  const dir = runFolder();
+  fs.writeFileSync(path.join(dir, 'result-4.md'), '```baton-result\nstatus: question\npart: 4\nsummary: x\nquestion: Is the old /login route kept for one release?\nneeds: human\n```\n');
+  fs.utimesSync(path.join(dir, 'result-4.md'), new Date('2026-12-03T16:00:00Z'), new Date('2026-12-03T16:00:00Z'));
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  const run = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--question', 'result-4.md'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const q = readRegister(register).find((l) => l.kind === 'question');
+  assert.deepEqual(q, {
+    plan: 'plan-x', part: '4', kind: 'question', round: null, verdict: null, id: 'Q', priority: null, category: 'question',
+    file: null, title: 'Is the old /login route kept for one release?', needs: 'human', at: '2026-12-03T16:00:00Z', source: 'result-4.md',
+  });
+  assert.equal(logPart(dir, '4', register, 'plan-x', { question: 'result-4.md' }).added, 0, 'a question is logged once');
+  // A result that is not a question is an error, and nothing is written.
+  fs.writeFileSync(path.join(dir, 'result-5.md'), 'status: done\npart: 5\n');
+  const before = fs.readFileSync(register, 'utf8');
+  const bad = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--question', 'result-5.md'], { encoding: 'utf8' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /not a question/);
+  assert.equal(fs.readFileSync(register, 'utf8'), before);
+});
+
+test('log over a register with a broken line exits 1 and writes nothing (D-86)', () => {
+  const dir = runFolder();
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  logPart(dir, '4', register, 'plan-x');
+  const broken = `${fs.readFileSync(register, 'utf8')}{"plan":"plan-x","part":\n`;
+  fs.writeFileSync(register, broken);
+  fs.writeFileSync(path.join(dir, 'audit-4-r1-b1.md'), AUDIT);
+  const run = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x'], { encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /is not a JSON line/);
+  assert.equal(fs.readFileSync(register, 'utf8'), broken, 'nothing was written');
+  assert.deepEqual(fs.readdirSync(path.dirname(register)), ['findings.jsonl'], 'no temporary file left');
+});

@@ -7,8 +7,17 @@
 //
 // Node 18 or later, no dependencies. The time always comes from this
 // machine's clock, in UTC: an event never carries its own time, and the
-// token "$now" anywhere in an event's values is replaced by it. Each event
-// applied also adds one line to events.jsonl next to the state (the trace, D-84).
+// token "$now" anywhere in an event's values is replaced by it. One exception
+// (D-86): the `session` event that adopts a card's session may carry
+// `createdAt`, the session's creation time as get_session gives it, which
+// becomes the part's `startedAt`; it is never in the future. (The other
+// exception is the rows script's --at, scripts/decisions.mjs.)
+// Each event applied also adds one line to events.jsonl next to the state
+// (the trace, D-84). Since 0.5 the trace is not for the trace alone (D-86):
+// `trace.origin` and `trace.turn` decide whether an event of the person's
+// turn is taken (the first event of each turn of the person carries `person`
+// or the person's `words`), and `trace.start` decides `startedAt`, with the
+// part's session.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,12 +30,27 @@ export const PART_STATUSES = ['pending', 'working', 'done', 'paused'];
 // `machine`: a part held before its start because the machine check is below the person's threshold (52, 59, D-82).
 // `prep`: a part held by a prep pause until the person has done its steps (69, D-83).
 export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota', 'start', 'resource', 'machine', 'prep'];
+// What an exit 1 of `findings.mjs log` holds (D-86): the next start, the delivery, or nothing.
+export const FINDINGS_HOLDS = ['start', 'delivery', 'none'];
 // The sheet review's five lists, shown before the yes (10, 31, 37, 39, D-83).
-export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier'];
+// `unpinned` (11, D-90): a hook or gate that runs a tool at `@latest` or at no version, for the person to pin.
+export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier', 'unpinned'];
 const ANSWERED_BY = ['person', 'default'];
 // Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
 export const PAUSE_REASONS = ['person', 'usage-limit'];
-export const CLOSING_PHASES = ['review', 'deliver', 'close'];
+// `local-ci` (D-93): the replica of the repo's CI was sent to the last part's session, after publishing.
+// `steps` (D-94): the close's steps (skills/event/close.md) run, the one `working` in closing.steps.
+export const CLOSING_PHASES = ['review', 'deliver', 'local-ci', 'steps', 'close'];
+// The close's steps (D12 of 0.3, D-94), in their order; the profile's `closing` says which run.
+export const CLOSE_STEPS = ['freshReviewPerRepo', 'userReview', 'clientTests', 'qaMatrix', 'qaRound2', 'shortReport'];
+export const CLOSE_STEP_STATUSES = ['pending', 'working', 'done', 'skipped'];
+// What came of the local CI's replica (D-93): none asked, sent, every job green, a job red, or it failed.
+export const REPLICA_STATES = ['none', 'sent', 'green', 'red', 'failed'];
+// A resource's holder that is not a part: the pause worker, in the foreground of the coordinator's turn (D-95).
+export const WORKER = 'worker';
+// What the event field `lock` does with a resource (D-95): the worker takes and releases its own; a part
+// lends what it holds to the worker while it is stopped at a pause inside it, and recovers it.
+export const LOCK_OPS = ['take', 'release', 'lend', 'recover'];
 export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
 export const REOPEN_KINDS = ['fix', 'addendum'];
 // The trace (12, D-84): each event applied adds a line to events.jsonl, next to state.json, with
@@ -38,6 +62,13 @@ export const TRACE_ORIGINS = ['person', 'session', 'notification'];
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
 const TRACE_DECISION_MAX = 300;
+// The coordinator's own events, kept apart from the person's `presses` since 0.5 (D-86).
+// `coordinatorEvents` also marks a state that 0.5 started, as `coordinators` marks one of 0.3.1.
+export const COORDINATOR_EVENTS = ['proposal', 'launch'];
+// `reviewer_usage` (D-86): `r<n> <amount>` per review round, `c<n> <amount>` per Critic round,
+// the amount `<number> USD`, `<integer> tokens`, or `?` when the round's result gave none. A round run by
+// `claude -p` on an exact model (D-91) adds ` (claude -p)`: its USD are in no transcript, so usage.mjs adds them.
+const USAGE_ENTRY_RE = /^([rc])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)(\s*\(claude -p\))?$/i;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
 const FUTURE_ALLOWED = new Set(['resumeAt']);
@@ -49,8 +80,9 @@ const SESSION_NAME_MAX = 24;
 // The parts change only through `parts` (by id) and the part events.
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep']);
+// The close's steps move only through `closeStep` (D-94), one at a time and in order.
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -62,6 +94,47 @@ export class StateError extends Error {
 /** The current time, UTC, to the second: 2026-12-03T14:00:00Z. */
 export function nowIso(date = new Date()) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+/** A state that 0.5 started: it has `coordinatorEvents` (D-86), as one of 0.3.1 has `coordinators`. */
+export function isV05(state) {
+  return state !== null && typeof state === 'object' && Array.isArray(state.coordinatorEvents);
+}
+
+/**
+ * A result's `reviewer_usage` (D-86): `r1 0.84 USD; r2 41200 tokens; c1 ?`, one entry per review
+ * round (r1 to r<rounds>) and per Critic round (c1 to c<criticRounds>), each once, separated by `;`.
+ * `?` is a round whose result gave no usage: not measured, never 0. A round run by `claude -p` (D-91)
+ * ends with ` (claude -p)`, its amount in USD (its JSON's) or `?`. Returns
+ * `[{ round: "r1", usd, tokens, cli }]`, with `usd` and `tokens` null where the entry does not give them.
+ */
+export function parseReviewerUsage(text, { rounds = null, criticRounds = 0 } = {}) {
+  const shape = 'r<n> <number> USD | r<n> <integer> tokens | r<n> ?, one per review round, and c<n> for each Critic round, separated by «;», a round run by claude -p followed by «(claude -p)»';
+  if (typeof text !== 'string' || !text.trim()) throw new StateError(`"reviewerUsage" is the result's reviewer_usage line: ${shape}`);
+  const out = [];
+  const seen = new Set();
+  for (const raw of text.split(';').map((x) => x.trim()).filter(Boolean)) {
+    const m = USAGE_ENTRY_RE.exec(raw);
+    if (!m) throw new StateError(`"reviewerUsage": «${raw}» is not ${shape}`);
+    const round = `${m[1].toLowerCase()}${m[2]}`;
+    if (seen.has(round)) throw new StateError(`"reviewerUsage": ${round} is given twice`);
+    seen.add(round);
+    const usd = m[4] !== undefined ? Number(m[4]) : null;
+    const tokens = m[5] !== undefined ? Number(m[5]) : null;
+    if (usd === 0 || tokens === 0) throw new StateError(`"reviewerUsage": «${raw}»: 0 is not a measure; a round whose result gave no usage is «${round} ?»`);
+    const cli = m[6] !== undefined;
+    if (cli && tokens !== null) throw new StateError(`"reviewerUsage": «${raw}»: a round run by claude -p gives the USD of its JSON, or ? when its JSON was lost (D-91)`);
+    out.push({ round, usd, tokens, cli });
+  }
+  if (rounds !== null) {
+    const want = [...Array.from({ length: rounds }, (_, n) => `r${n + 1}`), ...Array.from({ length: criticRounds }, (_, n) => `c${n + 1}`)];
+    const missing = want.filter((r) => !seen.has(r));
+    const extra = [...seen].filter((r) => !want.includes(r));
+    if (missing.length || extra.length) {
+      throw new StateError(`"reviewerUsage" has one entry per round, r1 to r${rounds}${criticRounds ? ` and c1 to c${criticRounds}` : ''}: ${missing.length ? `missing ${missing.join(', ')}` : ''}${missing.length && extra.length ? '; ' : ''}${extra.length ? `no such round ${extra.join(', ')}` : ''}`);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- reading
@@ -193,6 +266,54 @@ function checkAddedRow(p, label, errors) {
   if (!Array.isArray(p.repos) || p.repos.length === 0) errors.push(`${label}.repos: must list the part's repos`);
 }
 
+/** Whether step 0 of deliver.md runs for this run's deliveries: a `finalReview` row or a `ci` gate, and a delivery that publishes. */
+function needsFinalReview(state) {
+  const mode = isObj(state.delivery) ? state.delivery.mode : null;
+  if (mode === 'branch' || mode === 'none') return false;
+  const ci = (gates) => Array.isArray(gates) && gates.some((g) => isObj(g) && g.ci === true);
+  const repoCi = isObj(state.repos) && Object.values(state.repos).some((r) => isObj(r) && ci(r.gates));
+  return isObj(state.finalReview) || ci(state.gates) || repoCi;
+}
+
+/** Whether a final review ended `done` at or after `at` (`delivery.finalReview`, D-78). */
+function finalReviewSince(state, at) {
+  const list = isObj(state.delivery) ? state.delivery.finalReview : null;
+  return Array.isArray(list) && list.some((f) => isObj(f) && typeof f.at === 'string' && typeof at === 'string' && f.at >= at);
+}
+
+/**
+ * The close's steps (D-94): `closing.steps`, one entry per step of the profile's `closing`, in the
+ * order of CLOSE_STEPS, each `{ step, status, at, why, fix }`. They go one at a time: every step
+ * done or skipped comes before the first one pending or working, and at most one is working.
+ */
+function checkCloseSteps(state, ids, errors) {
+  const c = state.closing;
+  if (!isObj(c) || c.steps === undefined || c.steps === null) return;
+  if (!Array.isArray(c.steps)) { errors.push('closing.steps: a list, one entry per step of the close'); return; }
+  let last = -1;
+  let unfinished = null;
+  c.steps.forEach((st, n) => {
+    const at = `closing.steps[${n}]`;
+    if (!isObj(st) || !CLOSE_STEPS.includes(st.step)) { errors.push(`${at}.step: one of ${CLOSE_STEPS.join(', ')}`); return; }
+    const k = CLOSE_STEPS.indexOf(st.step);
+    if (k <= last) errors.push(`${at}: ${st.step} is out of order or twice; the close's order is ${CLOSE_STEPS.join(', ')}`);
+    last = Math.max(last, k);
+    if (!CLOSE_STEP_STATUSES.includes(st.status)) { errors.push(`${at}.status: "${st.status}" is not one of ${CLOSE_STEP_STATUSES.join(', ')}`); return; }
+    if (st.status === 'skipped' && (typeof st.why !== 'string' || !st.why)) errors.push(`${at}.why: a step skipped says why`);
+    if ((st.status === 'done' || st.status === 'skipped' || st.status === 'working') && unfinished) errors.push(`${at}: ${st.step} is ${st.status} while ${unfinished} is not finished; the steps go one at a time, in order`);
+    if (st.status === 'pending' || st.status === 'working') unfinished = unfinished || st.step;
+    if (st.fix !== undefined && st.fix !== null) {
+      if (!Array.isArray(st.fix)) errors.push(`${at}.fix: the FIX-<n> parts its failures went to, a list`);
+      else for (const id of st.fix) if (typeof id !== 'string' || !FIX_ID_RE.test(id) || !ids.has(id)) errors.push(`${at}.fix: "${id}" is not a FIX-<n> part of the run`);
+      // A step ends, done or skipped, only once its FIX parts are done: the close waits for them (critic-9-r1 F-01).
+      if (Array.isArray(st.fix) && (st.status === 'done' || st.status === 'skipped')) {
+        const open = st.fix.filter((id) => (Array.isArray(state.parts) ? state.parts : []).find((p) => isObj(p) && p.id === id)?.status !== 'done');
+        if (open.length) errors.push(`${at}: ${st.step} is ${st.status} while ${open.join(', ')} is not done; the close waits for its FIX`);
+      }
+    }
+  });
+}
+
 /** The reopenings (`reopens`), the parts they added, and an addendum proposed on a delivered run. */
 function checkReopens(state, ids, errors) {
   const listed = new Map(); // part id → the kind of the reopening that added it
@@ -203,7 +324,15 @@ function checkReopens(state, ids, errors) {
       if (!isObj(r)) { errors.push(`${at}: must be an object`); return; }
       if (!REOPEN_KINDS.includes(r.kind)) errors.push(`${at}.kind: "${r.kind}" is not fix or addendum`);
       if (typeof r.at !== 'string') errors.push(`${at}.at: missing`);
-      if (typeof r.words !== 'string' || !r.words) errors.push(`${at}.words: the person's words, verbatim, are missing`);
+      // A close step's failures reopen with the step in place of the person's words (D-94).
+      if (r.step !== undefined) {
+        if (!CLOSE_STEPS.includes(r.step)) errors.push(`${at}.step: "${r.step}" is not a step of the close (${CLOSE_STEPS.join(', ')})`);
+        if (r.kind !== 'fix') errors.push(`${at}.step: a close step's failures are FIX-<n> parts, kind fix`);
+        if (r.words !== null && (typeof r.words !== 'string' || !r.words)) errors.push(`${at}.words: the person's words, verbatim, or null`);
+        // userReview's reopening is the person's observations: their words go with it (D-94; critic-9-r1, its note).
+        else if (r.step === 'userReview' && r.words === null) errors.push(`${at}.words: userReview's FIX comes from the person's observations, so their words, verbatim, go with it`);
+        if (r.deliveredAt && needsFinalReview(state) && !finalReviewSince(state, r.at)) errors.push(`${at}: delivered with no final review after the FIX of ${r.step}: step 0 of deliver.md runs again from its startSha before anything is published`);
+      } else if (typeof r.words !== 'string' || !r.words) errors.push(`${at}.words: the person's words, verbatim, are missing`);
       if (r.deliveredAt !== null && r.deliveredAt !== undefined && typeof r.deliveredAt !== 'string') errors.push(`${at}.deliveredAt: a time, or null while its parts work`);
       checkShaMap(r.startSha, `${at}.startSha`, errors);
       if (!Array.isArray(r.parts) || r.parts.length === 0) errors.push(`${at}.parts: must list the parts it added`);
@@ -321,6 +450,169 @@ function checkPrep(part, label, errors) {
   });
 }
 
+/**
+ * `waiting.findings` (D-86, review-1-r3 F-01): what an exit 1 of `findings.mjs log` holds. `start` and
+ * `delivery` belong to the register's own escalation (kind `blocked`); inside any other escalation of
+ * the same event (a question, a part blocked or failed, a pause) the register adds `none` and never
+ * replaces it. `delivery` only follows a final review that ended `done`, so `delivery.finalReview`
+ * holds its entry: nothing is published without one (D-78).
+ */
+function checkFindingsHold(state, errors) {
+  const { kind, findings } = state.waiting;
+  if (!FINDINGS_HOLDS.includes(findings)) {
+    errors.push(`waiting.findings: what the findings register's exit 1 holds, one of ${FINDINGS_HOLDS.join(', ')}; got ${JSON.stringify(findings)}`);
+  } else if (findings !== 'none' && kind !== 'blocked') {
+    errors.push(`waiting.findings: "${findings}" is held by the register's own escalation (kind "blocked"); inside a "${kind}" it is "none", and that escalation stays as it is`);
+  } else if (findings === 'delivery' && !(isObj(state.delivery) && Array.isArray(state.delivery.finalReview) && state.delivery.finalReview.length > 0)) {
+    errors.push('waiting.findings: "delivery" holds a delivery whose final review ended done, and delivery.finalReview has no entry: the delivery goes on as its final review\'s result says');
+  }
+}
+
+/**
+ * The review rounds a Critic round opens (L13, D-88): every review round after the part's first Critic
+ * round (the check of a FAIL's fixes or of a PASS's P3 notes, and each round a NO sends back after it)
+ * counts apart from `reviewRounds`, and `criticRoundLimit` bounds them per set of rounds (the brief's, then a replan's). The reserved round
+ * of 0.3.1 to 0.4 (43, D-76) is gone: a 0.5 state has no `reservedRound`; an earlier one keeps it.
+ */
+function criticSets(part) {
+  return part.replanned === true ? 2 : 1;
+}
+
+/**
+ * `authority.delegated` in a 0.5 state (L4, D-89): each entry `{ row, scope, at, words }`, the person's
+ * words verbatim; a standing delegation of the profile (`standingDelegations`) also carries
+ * `from: "profile"`. A row that is never delegated is refused, whoever wrote it: credentials,
+ * credential-stores and permissions always, and the profile's neverDelegate.
+ */
+const NEVER_DELEGATED = ['credentials', 'credential-stores', 'permissions'];
+
+function checkDelegated(state, errors) {
+  const a = state.authority;
+  if (a === undefined || a === null) return;
+  // A standing delegation the person took back for this run (review-4-r1 F-02): { row, scope, at, words }.
+  if (a.revokedStanding !== undefined) {
+    if (!Array.isArray(a.revokedStanding)) errors.push('authority.revokedStanding: must be a list');
+    else a.revokedStanding.forEach((r, n) => {
+      if (!isObj(r) || !['row', 'scope', 'at', 'words'].every((k) => typeof r[k] === 'string' && r[k])) errors.push(`authority.revokedStanding[${n}]: must be { row, scope, at, words }, the standing delegation taken back and the person's words`);
+      else if (Array.isArray(a.delegated) && a.delegated.some((d) => isObj(d) && d.from === 'profile' && d.row === r.row && d.scope === r.scope)) errors.push(`authority.revokedStanding[${n}]: the person took back the standing ${r.row} (${r.scope}) for this run, and authority.delegated still holds it`);
+    });
+  }
+  if (a.delegated === undefined) return;
+  if (!Array.isArray(a.delegated)) { errors.push('authority.delegated: must be a list'); return; }
+  const never = new Set([...NEVER_DELEGATED, ...(Array.isArray(a.neverDelegate) ? a.neverDelegate : [])]);
+  a.delegated.forEach((d, n) => {
+    const at = `authority.delegated[${n}]`;
+    if (!isObj(d)) { errors.push(`${at}: must be { row, scope, at, words }`); return; }
+    for (const k of ['row', 'scope', 'at', 'words']) if (typeof d[k] !== 'string' || !d[k]) errors.push(`${at}.${k}: missing (a delegation is { row, scope, at, words }, D-89)`);
+    if (d.from !== undefined && d.from !== 'profile') errors.push(`${at}.from: "profile" for a standing delegation of the profile, else left out (D-89)`);
+    if (typeof d.row === 'string' && never.has(d.row)) errors.push(`${at}.row: "${d.row}" is never delegated (supervisor.md; D-89)`);
+  });
+}
+
+function checkCriticRounds(state, part, label, errors) {
+  if (Object.prototype.hasOwnProperty.call(part, 'reservedRound')) errors.push(`${label}.reservedRound: a 0.5 state has no reserved round; the review rounds a Critic round opens count apart, in criticReviewRounds, up to criticRoundLimit (D-88)`);
+  const opened = part.criticReviewRounds;
+  if (!isCount(opened)) return;
+  if (isCount(part.rounds) && opened > part.rounds) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, more than the part's ${part.rounds} review rounds`);
+  if (isCount(state.criticRoundLimit) && opened > state.criticRoundLimit * criticSets(part)) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, past criticRoundLimit ${state.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted`);
+}
+
+/**
+ * `tabs` (L10, D-87): the Terminal tabs this chat opened and has not closed yet, each
+ * `{ id, title, part, by, openedAt }`. Whoever opens a tab closes it, since the app lets only the
+ * session that opened one stop it: a tab of a part leaves the list when that part is done, and every
+ * tab when the run is closed. A state without the field (before 0.5) has none.
+ */
+function checkTabs(state, ids, errors) {
+  if (state.tabs === undefined || state.tabs === null) return;
+  if (!Array.isArray(state.tabs)) { errors.push('tabs: must be a list of the Terminal tabs this chat opened and has not closed'); return; }
+  const seen = new Set();
+  state.tabs.forEach((t, n) => {
+    const at = `tabs[${n}]`;
+    if (!isObj(t) || typeof t.id !== 'string' || !t.id) { errors.push(`${at}: needs { id, title, part, by, openedAt }`); return; }
+    if (seen.has(t.id)) errors.push(`${at}: the tab ${t.id} is listed twice`);
+    seen.add(t.id);
+    if (typeof t.by !== 'string' || !t.by) errors.push(`${at}.by: the session that opened it is missing (only that one can close it)`);
+    if (typeof t.openedAt !== 'string') errors.push(`${at}.openedAt: missing`);
+    if (t.title !== undefined && t.title !== null && typeof t.title !== 'string') errors.push(`${at}.title: must be text`);
+    if (t.part !== null && t.part !== undefined) {
+      if (!ids.has(t.part)) errors.push(`${at}.part: "${t.part}" is not a part`);
+      else if (state.parts.find((p) => isObj(p) && p.id === t.part)?.status === 'done') errors.push(`${at}: part ${t.part} is done, so its tab ${t.id} is closed (stop_terminal_tab) and leaves the list`);
+    }
+  });
+  if (state.tabs.length && typeof state.closedAt === 'string') errors.push(`tabs: a closed run holds no tab; close ${state.tabs.map((t) => (isObj(t) ? t.id : '?')).join(', ')} first`);
+}
+
+/**
+ * The run's resources and who holds them (D11 of 0.3, D-95). `resources` is the profile's, copied by the
+ * proposal: `{ "<name>": "exclusive" | ["<item>", …] }`, a list being a pool. A part's `uses` names some
+ * of them. `locks` is `{ "<name>": [{ holder, item, at, lent }] }`: the holder a part (from its start to
+ * its done) or "worker" (the pause worker, within the coordinator's turn); `item` the pool's item it got,
+ * null for an exclusive resource; `lent` null, or `{ to: "worker", pause, at }` while the part, stopped at
+ * a pause inside it, lends it to the worker.
+ */
+function checkLocks(state, errors) {
+  const res = state.resources;
+  if (res !== undefined && res !== null) {
+    if (!isObj(res)) errors.push('resources: { "<name>": "exclusive" | ["<item>", …] }, the profile\'s (D-95)');
+    else for (const [name, kind] of Object.entries(res)) {
+      if (kind === 'exclusive') continue;
+      if (!Array.isArray(kind) || kind.length === 0 || !kind.every((x) => typeof x === 'string' && x) || new Set(kind).size !== kind.length) errors.push(`resources.${name}: "exclusive", or a pool: the list of its items, each named once (D-95)`);
+    }
+  }
+  const kinds = isObj(res) ? res : null;
+  const parts = Array.isArray(state.parts) ? state.parts.filter(isObj) : [];
+  if (kinds) for (const part of parts) {
+    if (part.uses === undefined || part.uses === null) continue;
+    if (!Array.isArray(part.uses) || !part.uses.every((x) => typeof x === 'string' && x)) { errors.push(`parts.${part.id}.uses: a list of the run's resources`); continue; }
+    for (const name of part.uses) if (!Object.prototype.hasOwnProperty.call(kinds, name)) errors.push(`parts.${part.id}.uses: "${name}" is not a resource of the run (${Object.keys(kinds).join(', ') || 'none'}; the profile's resources, D-95)`);
+    if (new Set(part.uses).size !== part.uses.length) errors.push(`parts.${part.id}.uses: a resource named twice`);
+  }
+  const locks = state.locks;
+  if (locks === undefined || locks === null) return;
+  if (!isObj(locks)) { errors.push('locks: { "<resource>": [{ holder, item, at, lent }] } (D-95)'); return; }
+  for (const [name, held] of Object.entries(locks)) {
+    const at = `locks.${name}`;
+    if (!Array.isArray(held)) { errors.push(`${at}: the list of its holders, each { holder, item, at, lent } (D-95)`); continue; }
+    if (held.length === 0) continue;
+    const kind = kinds ? kinds[name] : undefined;
+    if (kind === undefined) { errors.push(`${at}: "${name}" is not a resource of the run`); continue; }
+    if (kind === 'exclusive' && held.length > 1) errors.push(`${at}: an exclusive resource has one holder; it has ${held.length}`);
+    const items = new Set();
+    const holders = new Set();
+    held.forEach((h, k) => {
+      const hat = `${at}[${k}]`;
+      if (!isObj(h) || typeof h.holder !== 'string' || !h.holder || typeof h.at !== 'string') { errors.push(`${hat}: needs { holder, item, at, lent }`); return; }
+      if (holders.has(h.holder)) errors.push(`${hat}: ${h.holder} holds ${name} twice`);
+      holders.add(h.holder);
+      const part = h.holder === WORKER ? null : parts.find((p) => p.id === h.holder);
+      if (h.holder !== WORKER) {
+        if (!part) errors.push(`${hat}.holder: "${h.holder}" is neither a part nor "${WORKER}"`);
+        else {
+          if (part.status !== 'working' && part.status !== 'paused') errors.push(`${hat}: part ${part.id} is "${part.status}"; a part holds its resources from its start to its done`);
+          if (!(Array.isArray(part.uses) && part.uses.includes(name))) errors.push(`${hat}: part ${part.id} does not use ${name} (its uses)`);
+        }
+      }
+      if (kind === 'exclusive' && h.item !== null && h.item !== undefined) errors.push(`${hat}.item: an exclusive resource has no item (null)`);
+      if (Array.isArray(kind)) {
+        if (!kind.includes(h.item)) errors.push(`${hat}.item: one of pool ${name}'s items (${kind.join(', ')})`);
+        else if (items.has(h.item)) errors.push(`${hat}.item: ${h.item} is held twice; each holder of a pool gets an item of its own`);
+        items.add(h.item);
+      }
+      if (h.lent === null || h.lent === undefined) return;
+      const l = h.lent;
+      if (h.holder === WORKER || !part) { errors.push(`${hat}.lent: only a part lends what it holds, to the worker`); return; }
+      if (!isObj(l) || l.to !== WORKER || typeof l.pause !== 'string' || typeof l.at !== 'string') { errors.push(`${hat}.lent: { to: "${WORKER}", pause, at }`); return; }
+      if (!(Array.isArray(part.pauses) && part.pauses.some((p) => isObj(p) && p.before === l.pause))) errors.push(`${hat}.lent.pause: "${l.pause}" is not a pause inside part ${part.id}`);
+      if (state.current !== part.id || part.status !== 'working') errors.push(`${hat}.lent: lent while part ${part.id} is the part at work, stopped at its pause ${l.pause}`);
+      const w = state.waiting;
+      if (state.status === 'waiting') {
+        if (!(isObj(w) && w.kind === 'pause' && w.part === part.id && w.inside === l.pause)) errors.push(`${hat}.lent: the run waits on something other than part ${part.id}'s pause ${l.pause}; the worker's loan ends with the worker, in the turn that lent it (D-95)`);
+      } else if (state.status !== 'running' && state.status !== 'reopened') errors.push(`${hat}.lent: a run "${state.status}" lends nothing; the part recovers ${name} when the worker ends (D-95)`);
+    });
+  }
+}
+
 /** `waiting` (kind prep) or `prepAhead`: the part with a prep pause and the step asked, not done yet. */
 function checkPrepPointer(state, ptr, at, errors) {
   const part = isObj(ptr) && Array.isArray(state.parts) ? state.parts.find((p) => isObj(p) && p.id === ptr.part) : null;
@@ -372,6 +664,44 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   const v031 = Array.isArray(state.coordinators);
   const legacy = !v031;
   if (state.coordinators !== undefined && !v031) errors.push('coordinators: must be a list');
+  // `coordinatorEvents` marks a state that 0.5 started (D-86): the proposal and the launch, apart from
+  // the person's `presses`. A state of 0.4 or before goes on without it.
+  const v05 = isV05(state);
+  if (state.coordinatorEvents !== undefined && !v05) errors.push('coordinatorEvents: must be a list');
+  // The most Critic rounds a part runs per set of rounds, and so the review rounds they open (L13, D-88).
+  if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the plan\'s criticRounds=, else the profile\'s, else 3)');
+  // A part's review rounds (L15, D-90): the plan's reviewRounds=, else the profile's, else 3.
+  if (v05 && (!isCount(state.reviewRounds) || state.reviewRounds === 0)) errors.push('reviewRounds: a 0.5 state holds a part\'s review rounds, a count from 1 (the plan\'s reviewRounds=, else the profile\'s, else 3; D-90)');
+  // The sessions the launch opens ahead (40, D-92): 0 (the default) opens none. Each costs a message and a
+  // wake more than a plain start (its start at the launch and its waiting turn), so with one turn end per
+  // part the k-th of them starts at 1 + n + k messages: the n-th stays below the hold at 9 only up to 3
+  // (review-7-r1, F-01). A per-plan run has one session.
+  if (state.openAhead !== undefined && state.openAhead !== null) {
+    if (!isCount(state.openAhead) || state.openAhead > 3) errors.push('openAhead: the sessions the launch opens ahead, a count from 0 to 3 (with more, the quota would hold the start message of a part opened ahead: 1 + 2n messages for the last of them, against the hold at 9; D-92)');
+    else if (state.openAhead > 0 && state.sessions === 'per-plan') errors.push('openAhead: a per-plan run has one session for the plan, so it opens none ahead (0; D-92)');
+  }
+  // The repos the `snapshot` hook records (L15, D-90): the plan's snapshot=, or null for its default,
+  // the run's repos other than the root, whose gitlinks are what a snapshot records.
+  if (state.snapshotRepos !== undefined && state.snapshotRepos !== null) {
+    const r = state.snapshotRepos;
+    if (!Array.isArray(r) || r.length === 0 || !r.every((x) => typeof x === 'string' && x)) errors.push('snapshotRepos: the repos the snapshot hook records (the plan\'s snapshot=), a non-empty list of repo names, or null for its default (D-90)');
+    else for (const name of r) {
+      if (name === 'root') errors.push('snapshotRepos: "root" holds the gitlinks a snapshot records, never one of its repos (D-90)');
+      else if (!isObj(state.repos) || !Object.prototype.hasOwnProperty.call(state.repos, name)) errors.push(`snapshotRepos: "${name}" is not a repo of the run`);
+    }
+  }
+  if (v05) {
+    // The pause worker's approved row (L10, D-89). `worker` is the one session of a 0.2 state, never this.
+    const w = state.pauseWorker;
+    if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort } (the profile\'s roles.pauseWorker, else sonnet medium; D-89)');
+    if (state.worker !== undefined) errors.push('worker: the one session of a 0.2 state (version 1); the pause worker\'s row is pauseWorker (D-89)');
+    checkDelegated(state, errors);
+  }
+  if (v05) {
+    state.coordinatorEvents.forEach((e, n) => {
+      if (!isObj(e) || typeof e.at !== 'string' || !COORDINATOR_EVENTS.includes(e.what)) errors.push(`coordinatorEvents[${n}]: must be { at, what: ${COORDINATOR_EVENTS.join(' | ')}, turn }`);
+    });
+  }
 
   const launched = LAUNCHED.includes(state.status);
   if (launched) {
@@ -384,6 +714,13 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       if (launched && (repo.baseSha === null || repo.baseSha === undefined)) errors.push(`repos.${name}.baseSha: missing in a run "${state.status}"`);
       checkShaMap(repo.baseSha, `repos.${name}.baseSha`, errors, legacy);
       checkShaMap(repo.branchSha, `repos.${name}.branchSha`, errors, legacy);
+      // The repo's own gates (D-93), as the profile writes them: a command, or an object with `run`.
+      if (repo.gates !== undefined && repo.gates !== null) {
+        if (!Array.isArray(repo.gates)) errors.push(`repos.${name}.gates: must be a list of gates`);
+        else repo.gates.forEach((g, k) => {
+          if (!(typeof g === 'string' && g.trim()) && !(isObj(g) && typeof g.run === 'string' && g.run.trim())) errors.push(`repos.${name}.gates[${k}]: a command, or an object with "run"`);
+        });
+      }
     }
   }
 
@@ -404,8 +741,22 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!Array.isArray(part.repos)) errors.push(`${label}.repos: must be a list`);
     checkShaMap(part.startSha, `${label}.startSha`, errors, legacy);
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
-    // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43).
-    for (const k of ['rounds', 'criticRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43);
+    // `criticReviewRounds`, the review rounds among `rounds` that a Critic round opened (L13, D-88).
+    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    if (v05) checkCriticRounds(state, part, label, errors);
+    // A pause's step of the person (L4, D-89): null when its text asks none, so a plan-pause delegated
+    // for the pauses with no step of the person covers it; else the step, in a few words.
+    if (part.pauseStep !== undefined && part.pauseStep !== null && (typeof part.pauseStep !== 'string' || !part.pauseStep)) errors.push(`${label}.pauseStep: the person's step at the pause before the part, in a few words, or null when its text asks none (D-89)`);
+    if (Array.isArray(part.pauses)) part.pauses.forEach((p, k) => {
+      if (isObj(p) && p.step !== undefined && p.step !== null && (typeof p.step !== 'string' || !p.step)) errors.push(`${label}.pauses[${k}].step: the person's step at that pause, or null when its text asks none (D-89)`);
+    });
+    // A session opened ahead keeps the chat that opened it and when (D-92): both, or neither.
+    if (isObj(part.session) && (part.session.openedBy !== undefined || part.session.openedAt !== undefined)) {
+      const { openedBy, openedAt } = part.session;
+      if (typeof openedBy !== 'string' || !openedBy) errors.push(`${label}.session.openedBy: the session id of the chat that opened it ahead (D-92)`);
+      if (typeof openedAt !== 'string' || !TIME_RE.test(openedAt)) errors.push(`${label}.session.openedAt: when it was opened ahead, in UTC (D-92)`);
+    }
     if (part.replacedSessions !== undefined) {
       if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
       else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
@@ -414,8 +765,14 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     checkPrep(part, label, errors);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
       if (!isObj(part.startSha) || Object.keys(part.startSha).length === 0) errors.push(`${label}.startSha: missing in a part "${part.status}"`);
-      if (v031 && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "${part.status}"`);
+      // A part at work has no `startedAt` until its start goes out: its session, a card's session
+      // adopted, a message to its session or the subagent (D-86). A part done had one.
+      // A start by message whose `sent` went on another event of the list leaves it null (review-1-r6, F-01):
+      // `set` may not write it, so the refusal names the event that does.
+      if (v031 && part.status === 'done' && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: missing in a part "done"; apply first a "session" event for part ${part.id} with its session and "createdAt" the time its start went out (its "next" line in events.jsonl), which sets it`);
+      if (part.startedAt !== null && part.startedAt !== undefined && typeof part.startedAt !== 'string') errors.push(`${label}.startedAt: a time, or null until the part's start goes out`);
     }
+    if (part.status === 'done' && v05 && !Array.isArray(part.reviewerUsage)) errors.push(`${label}.reviewerUsage: missing in a part "done" of a 0.5 state (the result's reviewer_usage, D-86)`);
     if (part.status === 'done' && v031) {
       if (!isObj(part.endSha) || Object.keys(part.endSha).length === 0) errors.push(`${label}.endSha: missing in a part "done"`);
       if (!isObj(part.verified)) errors.push(`${label}.verified: missing in a part "done"`);
@@ -439,7 +796,13 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!isObj(state.waiting) || !WAITING_KINDS.includes(state.waiting.kind)) errors.push(`waiting.kind: a run "waiting" needs one of ${WAITING_KINDS.join(', ')}`);
     else if (state.waiting.kind === 'machine' && !ids.has(state.waiting.part)) errors.push('waiting.part: a run waiting on the machine check names the part it holds');
     else if (state.waiting.kind === 'prep') checkPrepPointer(state, state.waiting, 'waiting', errors);
+    // The sessions never wait for a resource (D-95): the parts run one at a time and the worker ends in the
+    // coordinator's turn, so a part stopped at a pause lends the worker what it holds instead.
+    else if (state.waiting.kind === 'resource' && v05) errors.push('waiting.kind: "resource" is not used: no session waits for a resource; at a pause inside a part, the part lends the worker what it holds (D-95)');
   }
+  checkLocks(state, errors);
+  if (isObj(state.waiting) && state.waiting.findings !== undefined && state.waiting.findings !== null) checkFindingsHold(state, errors);
+  checkTabs(state, ids, errors);
   // A prep pause's step asked ahead, while the parts before it run (69, D-83).
   if (state.prepAhead !== undefined && state.prepAhead !== null) checkPrepPointer(state, state.prepAhead, 'prepAhead', errors);
   checkSheet(state, ids, errors);
@@ -460,6 +823,41 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (state.status === 'closing') {
     // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
     if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
+    // `local-ci`: the replica was sent, so the state says so and names the heads it runs on.
+    else if (state.closing.phase === 'local-ci' && !(isObj(state.delivery) && isObj(state.delivery.localCi) && state.delivery.localCi.replica === 'sent' && isObj(state.delivery.localCi.heads) && Object.keys(state.delivery.localCi.heads).length)) errors.push('closing.phase: "local-ci" needs delivery.localCi with replica "sent" and the heads it runs on');
+    // `steps`: one step at work, and none of its FIX parts still to finish: the close waits for them (D-94).
+    else if (state.closing.phase === 'steps') {
+      const w = Array.isArray(state.closing.steps) ? state.closing.steps.find((st) => isObj(st) && st.status === 'working') : null;
+      if (!w) errors.push('closing.phase: "steps" needs the step at work, one "working" in closing.steps');
+      else {
+        const open = (Array.isArray(w.fix) ? w.fix : []).filter((id) => { const p = state.parts.find((q) => isObj(q) && q.id === id); return !p || p.status !== 'done'; });
+        if (open.length) errors.push(`closing.phase: "steps" while ${open.join(', ')} of ${w.step} is not done; the close waits for its FIX`);
+      }
+    }
+  }
+  // The close's end writes `delivered` with the phase back to null (probe P9-a left "steps" there).
+  if (state.status === 'delivered' && isObj(state.closing) && state.closing.phase === 'steps') errors.push('closing.phase: a delivered run is not on the close\'s steps: its end sets it to null with "delivered"');
+  // With `merge` the close comes before the merge, whichever way step 0 led to step 1 (review-9-r2 F-01).
+  if (state.status === 'delivered' && isObj(state.delivery) && state.delivery.mode === 'merge' && isObj(state.closing) && Array.isArray(state.closing.steps)) {
+    const left = state.closing.steps.filter((st) => isObj(st) && (st.status === 'pending' || st.status === 'working')).map((st) => st.step);
+    if (left.length) errors.push(`closing.steps: ${left.join(', ')} not finished, and a merge delivered: with merge the close ends before step 1 merges`);
+  }
+  checkCloseSteps(state, ids, errors);
+  // The CI after publishing (D-93): what `delivery.mjs checks` said per repo, and the replica.
+  if (isObj(state.delivery) && state.delivery.localCi !== undefined && state.delivery.localCi !== null) {
+    const l = state.delivery.localCi;
+    if (!isObj(l) || typeof l.at !== 'string') errors.push('delivery.localCi: needs { at, replica }');
+    else {
+      if (!REPLICA_STATES.includes(l.replica)) errors.push(`delivery.localCi.replica: "${l.replica}" is not one of ${REPLICA_STATES.join(', ')}`);
+      if (l.unavailable !== undefined && !(Array.isArray(l.unavailable) && l.unavailable.every((r) => isObj(state.repos) && Object.prototype.hasOwnProperty.call(state.repos, r)))) errors.push('delivery.localCi.unavailable: a list of the run\'s repos');
+      if (l.heads !== undefined && l.heads !== null) {
+        if (!isObj(l.heads)) errors.push('delivery.localCi.heads: { "<repo>": "<its published head>" }');
+        else for (const [repo, sha] of Object.entries(l.heads)) {
+          if (!isObj(state.repos) || !Object.prototype.hasOwnProperty.call(state.repos, repo)) errors.push(`delivery.localCi.heads: "${repo}" is not a repo of the run`);
+          else if (typeof sha !== 'string' || !/^[0-9a-f]{7,40}$/.test(sha)) errors.push(`delivery.localCi.heads.${repo}: a commit`);
+        }
+      }
+    }
   }
   // The delivery's size, one entry per delivery (3, D-78), the plan's scope and the final review's row.
   if (isObj(state.delivery) && state.delivery.size !== undefined) {
@@ -525,16 +923,50 @@ function findPart(state, id, event) {
   return part;
 }
 
-function addPress(state, what, now) {
+/**
+ * A `presses` entry: the person's message or button. In a 0.5 state each holds its turn
+ * (`trace.turn`), and a turn of the person holds one entry, the first event's (D-86).
+ */
+function addPress(state, what, now, turn = null) {
   if (!Array.isArray(state.presses)) state.presses = [];
-  state.presses.push({ at: now, what });
+  if (!isV05(state)) { state.presses.push({ at: now, what }); return; }
+  if (turn !== null && state.presses.some((p) => isObj(p) && p.turn === turn)) return;
+  state.presses.push({ at: now, what, turn });
 }
 
-function personSpoke(state, what, now) {
+function personSpoke(state, what, now, turn = null) {
   state.messagesSinceUser = 0;
   state.wakesSinceUser = 0;
   state.warnedAt8 = null;
-  addPress(state, what, now);
+  addPress(state, what, now, turn);
+}
+
+/**
+ * The `presses` entry an event writes, or null: `person`, or the person's yes in `words`
+ * (`approve`, `propose` with `words`, `addendum` with `words`). A `reopen`'s `words` are the
+ * person's report, written after the `update` with `person` that opens its turn: no entry.
+ */
+function pressOf(ev) {
+  if (typeof ev.person === 'string' && ev.person) return ev.person;
+  if (typeof ev.words !== 'string' || !ev.words) return null;
+  if (ev.event === 'approve' || ev.event === 'propose') return 'approve';
+  if (ev.event === 'addendum') return 'approve addendum';
+  return null;
+}
+
+/**
+ * A turn of the person (D-86), in a 0.5 state: an event with `trace.origin: "person"` names its
+ * `trace.turn`, and is taken only when that turn already has its `presses` entry or the event
+ * writes it (`person`, or the yes in `words`). A second event of the turn passes, adding nothing.
+ */
+function checkTurn(s, ev) {
+  if (!isV05(s)) return;
+  const t = isObj(ev.trace) ? ev.trace : {};
+  if (t.origin !== 'person') return;
+  if (typeof t.turn !== 'string' || !t.turn) throw new StateError('an event of the person\'s turn ("trace.origin": "person") names its turn: "trace.turn"');
+  if (pressOf(ev) !== null) return;
+  const has = (Array.isArray(s.presses) ? s.presses : []).some((p) => isObj(p) && p.turn === t.turn);
+  if (!has) throw new StateError(`turn ${t.turn} of the person has no presses entry yet: its first event carries "person" (or the person's yes in "words"), D-86`);
 }
 
 function newPartFields(part) {
@@ -575,12 +1007,18 @@ function switchCoordinator(state, coordinator, now) {
   state.coordinator = { sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null };
 }
 
-// `trace` is only for events.jsonl: it never enters the state.
-function checkTrace(trace) {
+// `trace` goes to events.jsonl, and since 0.5 also decides (D-86): `origin` and `turn` whether an
+// event of the person's turn is taken (its `turn` goes into the presses entry), `start` the part's
+// `startedAt` at a `next`. It never enters the state otherwise.
+function checkTrace(trace, now) {
   if (trace === undefined) return;
-  if (!isObj(trace)) throw new StateError('"trace" is { origin, decision, start }, each optional');
+  if (!isObj(trace)) throw new StateError('"trace" is { origin, turn, decision, start }, each optional');
   for (const k of Object.keys(trace)) {
-    if (!['origin', 'decision', 'start'].includes(k)) throw new StateError(`"trace" has no field "${k}": only origin, decision and start`);
+    if (!['origin', 'turn', 'decision', 'start'].includes(k)) throw new StateError(`"trace" has no field "${k}": only origin, turn, decision and start`);
+  }
+  if (trace.turn !== undefined && trace.turn !== null) {
+    if (typeof trace.turn !== 'string' || !TIME_RE.test(trace.turn) || Number.isNaN(Date.parse(trace.turn))) throw new StateError(`"trace.turn" is the turn's id: the UTC time the turn's first message of reads printed (date -u +%Y-%m-%dT%H:%M:%SZ); got "${trace.turn}"`);
+    if (Date.parse(trace.turn) > Date.parse(now)) throw new StateError(`"trace.turn" ${trace.turn} is in the future (now ${now})`);
   }
   if (trace.origin !== undefined && trace.origin !== null && !TRACE_ORIGINS.includes(trace.origin)) throw new StateError(`"trace.origin" must be one of ${TRACE_ORIGINS.join(', ')}; got "${trace.origin}"`);
   if (trace.start !== undefined && trace.start !== null && !TRACE_STARTS.includes(trace.start)) throw new StateError(`"trace.start" must be one of ${TRACE_STARTS.join(', ')}; got "${trace.start}"`);
@@ -591,18 +1029,20 @@ function checkTrace(trace) {
 
 /**
  * The line an applied event adds to events.jsonl (12, D-84): when, what opened the turn, the part,
- * the decision, the counters as the event left them, and how a session was reached. Without a
- * `trace.origin`, an event with `person` came from the person and one with `wake` from a session.
+ * the decision, the counters as the event left them, and how a session was reached; since 0.5 also
+ * the person's `turn` (D-86). Without a `trace.origin`, an event with `person` or the person's yes in
+ * `words` came from the person, and one with `wake` from a session.
  */
 export function traceLine(state, ev, now) {
   const t = isObj(ev.trace) ? ev.trace : {};
   const partId = typeof ev.part === 'string' ? ev.part : (state.current ?? null);
   const part = (state.parts || []).find((p) => isObj(p) && p.id === partId) || null;
-  const origin = t.origin ?? (ev.person !== undefined ? 'person' : ev.wake === true ? 'session' : null);
+  const origin = t.origin ?? (pressOf(ev) !== null || ev.person !== undefined ? 'person' : ev.wake === true ? 'session' : null);
   return {
     at: now,
     event: ev.event,
     origin,
+    turn: t.turn ?? null,
     part: partId,
     decision: t.decision ?? null,
     start: t.start ?? null,
@@ -614,6 +1054,8 @@ export function traceLine(state, ev, now) {
       part: part ? { rows: part.rows ?? 0, supervisorDecisions: part.supervisorDecisions ?? 0, rounds: part.rounds ?? 0, criticRounds: part.criticRounds ?? 0, retries: part.retries ?? 0 } : null,
     },
     coordinator: state.coordinator?.sessionId ?? null,
+    // The resources held after the event, when any is (D-95).
+    ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
   };
 }
 
@@ -625,7 +1067,8 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
   if (!isObj(rawEvent)) throw new StateError('the event must be a JSON object');
   const ev = replaceNow(rawEvent, now);
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
-  checkTrace(ev.trace);
+  checkTrace(ev.trace, now);
+  const turn = isObj(ev.trace) && typeof ev.trace.turn === 'string' ? ev.trace.turn : null;
   let s = state === null ? null : structuredClone(state);
 
   if (ev.event === 'propose') {
@@ -638,8 +1081,18 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.version = 2;
     s.status = 'proposed';
     s.proposal = { ...(isObj(s.proposal) ? s.proposal : {}), revisions: before ? (before.proposal?.revisions ?? 0) + 1 : (s.proposal?.revisions ?? 1), approvedAt: null, words: null };
-    if (before && before.authority?.delegated?.length && !s.authority?.delegated) {
-      s.authority = { ...(s.authority || {}), delegated: before.authority.delegated };
+    // The proposal's own delegations (the profile's standingDelegations, `from: "profile"`, D-89) and
+    // those the person gave an earlier proposal, kept; a standing one the profile no longer holds goes,
+    // and so does one the person took back for this run (`authority.revokedStanding`, review-4-r1 F-02).
+    const given = (before?.authority?.delegated ?? []).filter((d) => isObj(d) && d.from !== 'profile');
+    const revoked = Array.isArray(before?.authority?.revokedStanding) ? before.authority.revokedStanding.filter(isObj) : [];
+    if (given.length || revoked.length) {
+      const isRevoked = (d) => isObj(d) && d.from === 'profile' && revoked.some((r) => r.row === d.row && r.scope === d.scope);
+      const mine = (Array.isArray(s.authority?.delegated) ? s.authority.delegated : []).filter((d) => !isRevoked(d));
+      const key = (d) => JSON.stringify([d?.row, d?.scope, d?.words]);
+      const have = new Set(mine.map(key));
+      s.authority = { ...(s.authority || {}), delegated: [...mine, ...given.filter((d) => !have.has(key(d)))] };
+      if (revoked.length) s.authority.revokedStanding = revoked;
     }
     // An answer given to an earlier proposal stays with the same question (or item), same id and text (D-83).
     if (before) {
@@ -652,17 +1105,39 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       }
     }
     s.parts = (s.parts || []).map((p) => {
-      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, ...p };
+      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, ...p };
       newPartFields(part);
       return part;
     });
     s.current = null;
+    // The Critic's round limit (L13, D-88): the profile's, which the proposal writes, else 3.
+    if (s.criticRoundLimit === undefined || s.criticRoundLimit === null) s.criticRoundLimit = 3;
+    // A part's review rounds (L15, D-90): the plan's reviewRounds= or the profile's, which the proposal writes, else 3.
+    if (s.reviewRounds === undefined || s.reviewRounds === null) s.reviewRounds = 3;
+    // The repos the snapshot hook records (L15, D-90): the plan's snapshot=, else null (its default).
+    if (s.snapshotRepos === undefined) s.snapshotRepos = null;
+    // The sessions the launch opens ahead (40, D-92): the profile's openAhead, else 0, which changes nothing.
+    if (s.openAhead === undefined || s.openAhead === null) s.openAhead = 0;
+    // The pause worker's row (L10, D-89): the proposal's, from the profile's roles.pauseWorker, else sonnet medium.
+    if (!isObj(s.pauseWorker)) s.pauseWorker = { model: 'sonnet', effort: 'medium' };
+    // The Terminal tabs this chat opens (L10, D-87): none before the launch.
+    if (!Array.isArray(s.tabs)) s.tabs = [];
+    // The run's resources (D-95): the profile's, which the proposal copies, else none; no one holds any yet.
+    if (!isObj(s.resources)) s.resources = {};
+    s.locks = {};
     s.messagesSinceUser = 0;
     s.wakesSinceUser = 0;
     s.warnedAt8 = null;
     s.lastSentAt = null;
-    s.presses = before ? before.presses || [] : [];
-    addPress(s, 'proposal', now);
+    // `presses` holds the person's messages alone; the proposal and the launch are the coordinator's
+    // (D-86). A proposal of 0.4 proposed again moves its own into `coordinatorEvents`, which marks the state 0.5.
+    const kept = before ? before.presses || [] : [];
+    s.presses = kept.filter((p) => !(isObj(p) && COORDINATOR_EVENTS.includes(p.what) && p.turn === undefined));
+    s.coordinatorEvents = [
+      ...(Array.isArray(before?.coordinatorEvents) ? before.coordinatorEvents : []),
+      ...kept.filter((p) => isObj(p) && COORDINATOR_EVENTS.includes(p.what) && p.turn === undefined).map((p) => ({ at: p.at, what: p.what, turn: null })),
+      { at: now, what: 'proposal', turn },
+    ];
     s.coordinators = before?.coordinators || [];
     if (isObj(s.coordinator) && s.coordinator.sessionId) switchCoordinator(s, s.coordinator, now);
     s.startedAt = before?.startedAt || now;
@@ -670,11 +1145,12 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       // A yes to a dry run's table: the proposal is written already approved, as its first write.
       s.proposal.approvedAt = now;
       s.proposal.words = ev.words;
-      addPress(s, 'approve', now);
+      addPress(s, 'approve', now, turn);
     }
   } else {
     if (!isObj(s)) throw new StateError(`event "${ev.event}" needs an existing state`);
   }
+  checkTurn(s, ev);
   if (ev.answers !== undefined && ev.event !== 'approve') applyAnswers(s, ev.answers, now);
 
   if (ev.event === 'approve') {
@@ -686,7 +1162,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     }
     s.proposal.approvedAt = now;
     s.proposal.words = ev.words;
-    personSpoke(s, 'approve', now);
+    personSpoke(s, 'approve', now, turn);
   }
 
   if (ev.event === 'revise') {
@@ -707,8 +1183,11 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.current = part.id;
     part.status = 'working';
     part.startSha = ev.startSha;
-    part.startedAt = now;
-    addPress(s, 'launch', now);
+    // The part takes the resources it uses before it starts (D-95).
+    takeUses(s, part, ev.items, now, '"launch"');
+    // `startedAt` waits for the start to go out: the `session` event after start_session (D-86).
+    // The launch is the coordinator's event, not the person's: a state of 0.4 keeps no entry for it.
+    if (isV05(s)) s.coordinatorEvents.push({ at: now, what: 'launch', turn });
   }
 
   if (ev.event === 'next') {
@@ -718,7 +1197,19 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     newPartFields(part);
     part.status = 'working';
     part.startSha = ev.startSha;
-    if (!part.startedAt) part.startedAt = now;
+    // The part takes the resources it uses before it starts (D-95).
+    takeUses(s, part, ev.items, now, '"next"');
+    // A start by message goes out with this event when the part already has its session (a shared
+    // one, `per-plan`, or one opened earlier), and so does the subagent's (D-81), which has none.
+    // A part whose session starts after this event gets its `startedAt` from the `session` event (D-86).
+    // A `next` that names another start (`start_session`, `card`, `create_session`: a replacement of a
+    // session that is gone) sets nothing, though the part still holds the old id (critic-1-r1, F-01).
+    // A start by message goes out only when this event counts its message (`sent` ≥ 1): a start held
+    // for the quota counts none, and its `startedAt` waits for «Continuar» (review-1-r5, F-01).
+    const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
+    const counted = Number.isInteger(ev.sent) && ev.sent > 0;
+    const byMessage = counted && (start === 'message' || (start === null && sessionIdOf(part) !== null));
+    if (!part.startedAt && (byMessage || start === 'subagent')) part.startedAt = now;
     s.current = part.id;
   }
 
@@ -726,11 +1217,36 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     const part = findPart(s, ev.part, 'session');
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
+    // A card's session is adopted at its first event, after it started: `createdAt` is its creation
+    // time as get_session gives it, the moment the part's start went out (D-86).
+    if (ev.createdAt !== undefined) {
+      if (typeof ev.createdAt !== 'string' || !TIME_RE.test(ev.createdAt) || Number.isNaN(Date.parse(ev.createdAt))) throw new StateError(`"createdAt" is the session's creation time as get_session gives it, in UTC; got "${ev.createdAt}"`);
+      if (Date.parse(ev.createdAt) > Date.parse(now)) throw new StateError(`"createdAt" ${ev.createdAt} is in the future (now ${now})`);
+      const approved = s.proposal?.approvedAt;
+      if (typeof approved === 'string' && Date.parse(ev.createdAt) < Date.parse(approved)) throw new StateError(`"createdAt" ${ev.createdAt} is before the table's approval (${approved}): not this run's session`);
+    }
+    if (part.status === 'working' && !part.startedAt && given.id) part.startedAt = ev.createdAt ?? now;
+    // A session opened ahead (openAhead, 40, D-92): the launch starts it for a part still `pending`,
+    // which it keeps. The part's `startedAt` waits for the start message (`next`), and the session
+    // keeps which chat opened it and when, since it wakes that chat alone.
+    let opened = null;
+    if (ev.ahead !== undefined) {
+      if (ev.ahead !== true) throw new StateError('"ahead" is true for a session opened ahead, or left out');
+      if (s.sessions === 'per-plan') throw new StateError('a per-plan run has one session for the plan: no session is opened ahead (D-92)');
+      if (!isCount(s.openAhead) || s.openAhead === 0) throw new StateError('a session opened ahead needs the run\'s openAhead above 0 (the profile\'s, D-92)');
+      if (part.status !== 'pending') throw new StateError(`a session is opened ahead only for a part "pending"; part ${part.id} is "${part.status}"`);
+      if (typeof given.id !== 'string' || !given.id) throw new StateError('a session opened ahead has its id');
+      const by = isObj(ev.coordinator) && typeof ev.coordinator.sessionId === 'string' ? ev.coordinator.sessionId : s.coordinator?.sessionId;
+      if (typeof by !== 'string' || !by) throw new StateError('a session opened ahead names the chat that opened it: "coordinator", or the state\'s');
+      const already = s.parts.filter((p) => p !== part && isObj(p.session) && typeof p.session.openedBy === 'string' && p.status === 'pending').length;
+      if (already + 1 > s.openAhead) throw new StateError(`openAhead is ${s.openAhead}: ${already} part(s) already hold a session opened ahead (D-92)`);
+      opened = { openedBy: by, openedAt: now };
+    }
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
       const before = sessionIdOf(p);
       const was = isObj(p.session) && p.session.id === given.id ? p.session : {};
-      p.session = { archived: false, archiveTries: 0, ...was, ...given };
+      p.session = { archived: false, archiveTries: 0, ...was, ...given, ...(opened || {}) };
       retireSession(p, before);
     }
     if (ev.actual !== undefined) {
@@ -749,13 +1265,32 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (Array.isArray(s.coordinators) && isObj(part.critic) && (!isCount(ev.criticRounds) || ev.criticRounds === 0)) {
       throw new StateError(`part ${part.id} has a Critic: "done" needs "criticRounds", the number of Critic rounds`);
     }
+    // The review rounds a Critic round opened, apart from reviewRounds and up to criticRoundLimit (L13, D-88).
+    if (ev.criticReviewRounds !== undefined && !isCount(ev.criticReviewRounds)) throw new StateError('"criticReviewRounds" is the number of review rounds a Critic round opened, a count');
+    if (isV05(s)) {
+      if (isObj(part.critic) && ev.criticReviewRounds === undefined) throw new StateError(`part ${part.id} has a Critic: "done" needs "criticReviewRounds", the review rounds its Critic rounds opened (0 when none did; D-88)`);
+      const opened = ev.criticReviewRounds ?? 0;
+      if (!isObj(part.critic) && opened > 0) throw new StateError(`part ${part.id} has no Critic: no review round was opened by one`);
+      if (opened > ev.rounds) throw new StateError(`"criticReviewRounds" ${opened} is more than the part's ${ev.rounds} review rounds`);
+      const limit = isCount(s.criticRoundLimit) ? s.criticRoundLimit * criticSets(part) : null;
+      if (limit !== null && opened > limit) throw new StateError(`part ${part.id}: ${opened} review rounds opened by the Critic, past criticRoundLimit ${s.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted, not done (D-88)`);
+    }
+    // The result's reviewer_usage, in its fixed shape, one entry per round (D-86); required in a 0.5 state.
+    let usage = null;
+    if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
+    else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
     newPartFields(part);
+    // The part's done releases what it holds (D-95).
+    releaseHolder(s, part.id, '"done"');
+    if (usage !== null) part.reviewerUsage = usage;
     part.status = 'done';
     part.endSha = ev.endSha;
     part.rounds = ev.rounds;
     part.verdict = ev.verdict ?? 'OK';
     part.verified = { at: now, clean: true, reviewerModel: ev.reviewerModel ?? null, deviations: Array.isArray(ev.deviations) ? ev.deviations : [] };
     if (ev.criticRounds !== undefined) part.criticRounds = ev.criticRounds;
+    if (ev.criticReviewRounds !== undefined) part.criticReviewRounds = ev.criticReviewRounds;
+    else if (isV05(s)) part.criticReviewRounds = 0;
     part.doneAt = now;
     // The branch's head in each repo the part touched is its endSha.
     for (const [repo, sha] of Object.entries(ev.endSha)) {
@@ -765,16 +1300,23 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
 
   if (ev.event === 'addendum') applyAddendum(s, ev, now);
   if (ev.event === 'reopen') applyReopen(s, ev, now);
+  if (ev.lock !== undefined) applyLock(s, ev.lock, now);
 
   // ---- what any event may carry
   if (ev.coordinator !== undefined && ev.event !== 'propose') switchCoordinator(s, ev.coordinator, now);
   if (ev.person !== undefined) {
     if (typeof ev.person !== 'string' || !ev.person) throw new StateError('"person" is what the person said or pressed, as a short text');
-    personSpoke(s, ev.person, now);
+    personSpoke(s, ev.person, now, turn);
   }
   if (ev.wake === true) s.wakesSinceUser = (s.wakesSinceUser ?? 0) + 1;
   if (ev.sent !== undefined) {
     if (!Number.isInteger(ev.sent)) throw new StateError('"sent" is a whole number of messages or starts');
+    // A part's start by message that the app refused (`sent` < 0 with `trace.start: "refused"`) never
+    // went out: the `startedAt` its `next` set with that send is taken back (review-1-r5, F-01).
+    if (ev.sent < 0 && isObj(ev.trace) && ev.trace.start === 'refused') {
+      const part = findPart(s, ev.part, 'a refused start');
+      if (part.status === 'working' && part.startedAt && part.startedAt === s.lastSentAt) part.startedAt = null;
+    }
     s.messagesSinceUser = Math.max(0, (s.messagesSinceUser ?? 0) + ev.sent);
     if (ev.sent > 0) s.lastSentAt = now;
   }
@@ -821,12 +1363,27 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       else throw new StateError(`"push" needs a list at "${k}"`);
     }
   }
+  // After `set`, so one event can put the run in `closing` with phase "steps" and start a step (D-94).
+  if (ev.closeStep !== undefined) applyCloseStep(s, ev.closeStep, now);
   if (s.version === 2 && Array.isArray(s.parts)) s.parts.forEach(newPartFields);
+  // A message to a session goes out with nothing lent to the worker: the part recovers what it lent
+  // before «Go on past» reaches it, in this event at the latest (D-95).
+  if (Number.isInteger(ev.sent) && ev.sent > 0) {
+    const out = lentOut(s);
+    if (out) throw new StateError(`${out.name} of part ${out.h.holder} is lent to the worker at pause ${out.h.lent.pause}: it is recovered ("lock": { "recover": "${out.name}", "by": "${out.h.holder}" }) before a message goes to a session, «Go on past» included (D-95)`);
+  }
   // While a reopening is at work, the run's "running" is "reopened" (every skill that sets running
   // after a wait means it); the delivery that follows it closes the reopening (5, D-80).
   const open = openReopening(s);
   if (open && s.status === 'running') s.status = 'reopened';
   if (s.status === 'delivered') for (const r of s.reopens || []) if (isObj(r) && !r.deliveredAt) r.deliveredAt = now;
+  // When the wait began (L9, D-89, review-4-r1 F-05): stamped the first time the run waits on it and kept
+  // through the wait's own writes (a quiet wake, a waiting rewritten for the same stop), so «more than 1 h»
+  // is measured from the wait's start, never from the last write.
+  if (s.status === 'waiting' && isObj(s.waiting) && typeof s.waiting.since !== 'string') {
+    const old = state && state.status === 'waiting' && isObj(state.waiting) ? state.waiting : null;
+    s.waiting.since = old && typeof old.since === 'string' && old.kind === s.waiting.kind && old.part === s.waiting.part ? old.since : now;
+  }
   s.updatedAt = now;
   return s;
 }
@@ -882,19 +1439,224 @@ function applyPrepStep(s, ps, now) {
   if (isObj(s.prepAhead) && s.prepAhead.part === part.id && s.prepAhead.step === n) s.prepAhead = null;
 }
 
+/**
+ * `closeStep` (D-94): `{ "steps": [<the profile's closing>] }` lists the close's steps once, at its
+ * start, all pending; `{ "step", "status": "working" | "done" | "skipped", "why" }` moves the first
+ * step not finished. A step done waits for the FIX-<n> parts its failures went to (`fix`).
+ */
+function applyCloseStep(s, cs, now) {
+  if (!isObj(cs)) throw new StateError('"closeStep" is { steps } to list the close\'s steps, or { step, status, why } to move one');
+  if (s.version !== 2) throw new StateError('only a version 2 run has the close\'s steps');
+  if (!isObj(s.closing)) s.closing = { phase: null, steps: [], sessions: [] };
+  if (cs.steps !== undefined) {
+    if (Array.isArray(s.closing.steps) && s.closing.steps.length) throw new StateError('the close\'s steps are listed once, at its start, and these are listed already');
+    if (!Array.isArray(cs.steps) || cs.steps.length === 0) throw new StateError('"closeStep.steps" lists the profile\'s closing, at least one step');
+    let last = -1;
+    for (const name of cs.steps) {
+      const k = CLOSE_STEPS.indexOf(name);
+      if (k < 0) throw new StateError(`"${name}" is not a step of the close (${CLOSE_STEPS.join(', ')})`);
+      if (k <= last) throw new StateError(`"${name}" is out of order or twice; the close's order is ${CLOSE_STEPS.join(', ')}`);
+      last = k;
+    }
+    s.closing.steps = cs.steps.map((step) => ({ step, status: 'pending', at: null, why: null, fix: [] }));
+  }
+  if (cs.step === undefined) {
+    if (cs.steps === undefined) throw new StateError('"closeStep" needs "steps", or "step" with its "status"');
+    return;
+  }
+  const steps = Array.isArray(s.closing.steps) ? s.closing.steps : [];
+  const st = steps.find((x) => isObj(x) && x.step === cs.step);
+  if (!st) throw new StateError(`"${cs.step}" is not a step of this close (${steps.map((x) => x.step).join(', ') || 'none listed'})`);
+  if (!['working', 'done', 'skipped'].includes(cs.status)) throw new StateError('"closeStep.status" is working, done or skipped');
+  const first = steps.find((x) => isObj(x) && (x.status === 'pending' || x.status === 'working'));
+  if (st !== first) throw new StateError(`${first ? first.step : 'no step'} comes first: the close's steps go one at a time, in order (${cs.step} is "${st.status}")`);
+  if (cs.status === 'working' && st.status !== 'pending') throw new StateError(`${st.step} is at work already`);
+  if (cs.status === 'done' && st.status !== 'working') throw new StateError(`${st.step} is done once it was at work ("working")`);
+  // Done or skipped, a step waits for the FIX parts its failures or the person's words went to (critic-9-r1 F-01).
+  if (cs.status === 'done' || cs.status === 'skipped') {
+    const open = (Array.isArray(st.fix) ? st.fix : []).filter((id) => (s.parts || []).find((p) => p.id === id)?.status !== 'done');
+    if (open.length) throw new StateError(`${st.step} waits for ${open.join(', ')}: the close goes on once its FIX is done`);
+  }
+  if (cs.status === 'skipped') {
+    if (typeof cs.why !== 'string' || !cs.why) throw new StateError('a step skipped says why ("why")');
+    st.why = cs.why;
+  }
+  st.status = cs.status;
+  st.at = now;
+}
+
+// ---- the resources (D11 of 0.3, D-95)
+
+function resourceKind(s, name, what) {
+  const res = isObj(s.resources) ? s.resources : {};
+  if (typeof name !== 'string' || !name) throw new StateError(`${what}: names a resource of the run`);
+  if (!Object.prototype.hasOwnProperty.call(res, name)) throw new StateError(`${what}: "${name}" is not a resource of the run (${Object.keys(res).join(', ') || 'none'}; the profile's resources)`);
+  return res[name];
+}
+
+function holdingsOf(s, name) {
+  if (!isObj(s.locks)) s.locks = {};
+  if (!Array.isArray(s.locks[name])) s.locks[name] = [];
+  return s.locks[name];
+}
+
+function dropEmptyLocks(s) {
+  if (!isObj(s.locks)) return;
+  for (const [k, v] of Object.entries(s.locks)) if (Array.isArray(v) && v.length === 0) delete s.locks[k];
+}
+
+function holderText(h) {
+  return `${h.holder === WORKER ? 'the worker' : `part ${h.holder}`}${h.item ? ` (${h.item})` : ''}${isObj(h.lent) ? `, lent to the worker at pause ${h.lent.pause}` : ''}`;
+}
+
+/**
+ * `by` takes `name`: an exclusive resource when no one holds it, a pool's item no one holds (`item`, or
+ * the first free one in the pool's order). Already held by `by`: kept as it is. A holder that is in the
+ * way is refused, never waited for: the sessions do not compete (D-95), so one left means a release missed.
+ */
+function takeResource(s, name, by, item, now, what) {
+  const kind = resourceKind(s, name, what);
+  const held = holdingsOf(s, name);
+  const mine = held.find((h) => isObj(h) && h.holder === by);
+  if (mine) {
+    if (item !== undefined && item !== null && mine.item !== item) throw new StateError(`${what}: ${by} holds ${name}'s item ${mine.item} already, not ${item}`);
+    return mine;
+  }
+  if (kind === 'exclusive') {
+    if (item !== undefined && item !== null) throw new StateError(`${what}: ${name} is exclusive, with no items; "${item}" names none`);
+    if (held.length) throw new StateError(`${what}: ${name} is held by ${holderText(held[0])}; an exclusive resource has one holder. The sessions never wait for one (D-95): at a pause inside a part the part lends it to the worker ("lend"), and a holder left behind is released first ("release")`);
+    const h = { holder: by, item: null, at: now, lent: null };
+    held.push(h);
+    return h;
+  }
+  const busy = new Set(held.filter(isObj).map((h) => h.item));
+  let got = item;
+  if (got !== undefined && got !== null) {
+    if (!kind.includes(got)) throw new StateError(`${what}: "${got}" is not an item of pool ${name} (${kind.join(', ')})`);
+    if (busy.has(got)) throw new StateError(`${what}: ${name}'s item ${got} is held by ${holderText(held.find((h) => h.item === got))}; each holder gets an item of its own`);
+  } else {
+    got = kind.find((x) => !busy.has(x));
+    if (got === undefined) throw new StateError(`${what}: every item of pool ${name} (${kind.join(', ')}) is held (${held.map(holderText).join('; ')}); at a pause inside the part, the part lends the worker its own item ("lend")`);
+  }
+  const h = { holder: by, item: got, at: now, lent: null };
+  held.push(h);
+  return h;
+}
+
+/** A part takes its `uses` with its start (`launch`, `next`); `items` may name a pool's item for it. */
+function takeUses(s, part, items, now, what) {
+  if (!isObj(s.resources)) {
+    if (items !== undefined) throw new StateError(`${what}: "items" names pool items, and this run has no resources (a state before 0.5)`);
+    return;
+  }
+  const uses = Array.isArray(part.uses) ? part.uses : [];
+  if (items !== undefined) {
+    if (!isObj(items)) throw new StateError(`${what}: "items" is { "<pool>": "<item>" } for the part's pools`);
+    for (const k of Object.keys(items)) if (!uses.includes(k)) throw new StateError(`${what}: "items.${k}": part ${part.id} does not use ${k}`);
+  }
+  for (const name of uses) takeResource(s, name, part.id, items ? items[name] : undefined, now, `${what} (part ${part.id} uses ${name})`);
+  dropEmptyLocks(s);
+}
+
+/** A part's done releases what it holds; what it lent is recovered first. */
+function releaseHolder(s, holder, what) {
+  if (!isObj(s.locks)) return;
+  for (const [name, held] of Object.entries(s.locks)) {
+    if (!Array.isArray(held)) continue;
+    const lent = held.find((h) => isObj(h) && h.holder === holder && isObj(h.lent));
+    if (lent) throw new StateError(`${what}: ${name} of part ${holder} is lent to the worker at pause ${lent.lent.pause}; the part recovers it ("lock": { "recover": "${name}", "by": "${holder}" }) when the worker ends`);
+    s.locks[name] = held.filter((h) => !(isObj(h) && h.holder === holder));
+  }
+  dropEmptyLocks(s);
+}
+
+/** The first holding lent to the worker, or null. */
+function lentOut(s) {
+  if (!isObj(s.locks)) return null;
+  for (const [name, held] of Object.entries(s.locks)) {
+    const h = Array.isArray(held) ? held.find((x) => isObj(x) && isObj(x.lent)) : null;
+    if (h) return { name, h };
+  }
+  return null;
+}
+
+/**
+ * The event field `lock` (D-95): one entry or a list, applied in order.
+ *   { "take": "<name>", "by": "worker", "item": "<pool item>"? }  the worker, before its call
+ *   { "release": "<name>", "by": "worker" | "<part>" }            the worker when it ends; a holder left
+ *   { "lend": "<name>", "from": "<part>", "pause": "<id>" }       the part, stopped at a pause inside it
+ *   { "recover": "<name>", "by": "<part>" }                       when the worker ends, before «Go on past»
+ */
+function applyLock(s, ops, now) {
+  const list = Array.isArray(ops) ? ops : [ops];
+  if (list.length === 0) throw new StateError('"lock" is one entry or a list of them');
+  if (!isObj(s.resources)) throw new StateError('"lock": this run has no resources (a state before 0.5, D-95)');
+  list.forEach((op, n) => {
+    const what = `"lock"${list.length > 1 ? `[${n}]` : ''}`;
+    if (!isObj(op)) throw new StateError(`${what}: an object`);
+    const verbs = LOCK_OPS.filter((k) => op[k] !== undefined);
+    if (verbs.length !== 1) throw new StateError(`${what}: one of { take, by: "worker", item }, { release, by }, { lend, from, pause } or { recover, by }`);
+    const verb = verbs[0];
+    const name = op[verb];
+    resourceKind(s, name, what);
+    if (verb === 'take') {
+      // A part takes its uses with its start; only the worker takes one by itself.
+      if (op.by !== WORKER) throw new StateError(`${what}: a part takes its resources with its start ("launch" or "next", from its uses); "take" is the worker's ("by": "${WORKER}"), got "${op.by}"`);
+      takeResource(s, name, WORKER, op.item, now, what);
+    } else if (verb === 'release') {
+      const held = holdingsOf(s, name);
+      const h = held.find((x) => isObj(x) && x.holder === op.by);
+      if (!h) throw new StateError(`${what}: ${op.by ?? '(no "by")'} holds no ${name}`);
+      if (isObj(h.lent)) throw new StateError(`${what}: ${name} of part ${op.by} is lent to the worker at pause ${h.lent.pause}; it is recovered first`);
+      s.locks[name] = held.filter((x) => x !== h);
+    } else if (verb === 'lend') {
+      const part = findPart(s, op.from, `${what} lend`);
+      const h = holdingsOf(s, name).find((x) => isObj(x) && x.holder === part.id);
+      if (!h) throw new StateError(`${what}: part ${part.id} holds no ${name}; only what a part holds is lent`);
+      if (isObj(h.lent)) throw new StateError(`${what}: ${name} of part ${part.id} is lent already, at pause ${h.lent.pause}`);
+      if (s.current !== part.id || part.status !== 'working') throw new StateError(`${what}: part ${part.id} is not the part at work; a part lends what it holds while it is stopped at a pause inside it`);
+      const pauses = Array.isArray(part.pauses) ? part.pauses.filter(isObj) : [];
+      if (typeof op.pause !== 'string' || !pauses.some((p) => p.before === op.pause)) throw new StateError(`${what}: "pause" names a pause inside part ${part.id} (${pauses.map((p) => p.before).join(', ') || 'it has none'}): a resource is lent only while its part is stopped there`);
+      h.lent = { to: WORKER, pause: op.pause, at: now };
+    } else {
+      const h = holdingsOf(s, name).find((x) => isObj(x) && x.holder === op.by);
+      if (!h || !isObj(h.lent)) throw new StateError(`${what}: ${name} of ${op.by ?? '(no "by")'} is not lent`);
+      h.lent = null;
+    }
+  });
+  dropEmptyLocks(s);
+}
+
 function refuseExtras(ev, what) {
-  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep']) {
+  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep', 'closeStep']) {
     if (ev[k] !== undefined) throw new StateError(`${what} is written alone (47): "${k}" goes in the next event`);
   }
 }
 
-/** A part added after the delivery: the fields a proposed part gets, and who added it. */
-function addedPart(p, kind, now) {
+/**
+ * The session a `per-plan` run's parts share, while it is not archived: the one its latest part
+ * holds. Null in a `per-part` run, or when the plan's session is archived (a new one starts).
+ */
+function planSessionOf(s) {
+  if (s.sessions !== 'per-plan') return null;
+  const holder = [...s.parts].reverse().find((p) => sessionIdOf(p) !== null);
+  if (!holder || holder.session.archived === true) return null;
+  return holder.session;
+}
+
+/**
+ * A part added after the delivery: the fields a proposed part gets, and who added it. In a
+ * `per-plan` run it takes the plan's live session, as the launch gave it to every part then, so
+ * its start by message sets its `startedAt` (`next`, or the `session` event of the first one, D-86).
+ */
+function addedPart(s, p, kind, now) {
   if (!isObj(p) || typeof p.id !== 'string' || !p.id) throw new StateError('each part added needs its "id"');
   if (!Array.isArray(p.repos) || p.repos.length === 0) throw new StateError(`part ${p.id} needs "repos": the repos it works in`);
-  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
+  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
   part.status = 'pending';
   part.added = { kind, at: now };
+  const shared = planSessionOf(s);
+  if (shared && sessionIdOf(part) === null) part.session = structuredClone(shared);
   newPartFields(part);
   return part;
 }
@@ -914,7 +1676,7 @@ function applyAddendum(s, ev, now) {
     if (!ev.words) throw new StateError('"words" is the person\'s yes, verbatim');
     s.addendum.approvedAt = now;
     s.addendum.words = ev.words;
-    personSpoke(s, 'approve addendum', now);
+    personSpoke(s, 'approve addendum', now, isObj(ev.trace) && typeof ev.trace.turn === 'string' ? ev.trace.turn : null);
     return;
   }
   if (typeof ev.sheet !== 'string' || !ev.sheet) throw new StateError('"addendum" needs "sheet" (the sheet\'s path) and "addParts", or "words" for the yes');
@@ -941,20 +1703,33 @@ function applyAddendum(s, ev, now) {
 function applyReopen(s, ev, now) {
   if (s.version !== 2) throw new StateError('only a version 2 run is reopened');
   if (!REOPEN_KINDS.includes(ev.kind)) throw new StateError('"reopen" needs "kind": fix or addendum');
-  if (typeof ev.words !== 'string' || !ev.words) throw new StateError('"reopen" needs "words": the person\'s words, verbatim');
+  // A close step's failures (D-94): `step`, the step at work, in place of the person's words (which
+  // userReview still carries). From a run "closing" on its steps, delivered (pr, branch, none) or
+  // before a merge; its first FIX starts now, even with an earlier reopening of a close still open.
+  const step = ev.step !== undefined && ev.step !== null ? ev.step : null;
+  if (step === null && (typeof ev.words !== 'string' || !ev.words)) throw new StateError('"reopen" needs "words": the person\'s words, verbatim');
+  if (step !== null && ev.words !== undefined && ev.words !== null && (typeof ev.words !== 'string' || !ev.words)) throw new StateError('"words" of a close step\'s reopening are the person\'s, verbatim, or left out');
   if (s.closedAt) throw new StateError(`the run was closed at ${s.closedAt}: what was merged is a new run's`);
   const open = openReopening(s);
-  const fresh = !open;
-  if (fresh && s.status !== 'delivered') throw new StateError(`only a run "delivered" is reopened; this one is "${s.status}"`);
-  if (open && (ev.kind !== 'fix' || !['reopened', 'waiting', 'paused'].includes(s.status))) {
+  let closeStep = null;
+  if (step !== null) {
+    if (ev.kind !== 'fix') throw new StateError('a close step\'s failures go to FIX-<n> parts: "kind": "fix"');
+    if (s.status !== 'closing' || !isObj(s.closing) || s.closing.phase !== 'steps') throw new StateError(`a close step reopens the run while the close runs it ("closing", phase "steps"); this one is "${s.status}"`);
+    closeStep = (Array.isArray(s.closing.steps) ? s.closing.steps : []).find((x) => isObj(x) && x.step === step);
+    if (!closeStep || closeStep.status !== 'working') throw new StateError(`"step" is the close's step at work; ${step} is ${closeStep ? `"${closeStep.status}"` : 'not a step of this close'}`);
+  }
+  const fresh = step !== null || !open;
+  if (step === null && fresh && s.status !== 'delivered') throw new StateError(`only a run "delivered" is reopened; this one is "${s.status}"`);
+  if (step === null && open && (ev.kind !== 'fix' || !['reopened', 'waiting', 'paused'].includes(s.status))) {
     throw new StateError(`a reopening is under way (${open.at}, run "${s.status}"): only a FIX is added to it, and not while it delivers`);
   }
   let parts;
-  const entry = { at: now, kind: ev.kind, words: ev.words, from: s.status, parts: [], startSha: null, deliveredAt: null };
+  const entry = { at: now, kind: ev.kind, words: ev.words ?? null, from: s.status, parts: [], startSha: null, deliveredAt: null };
+  if (step !== null) entry.step = step;
   if (ev.kind === 'addendum') {
     if (ev.addParts !== undefined) throw new StateError('an addendum\'s parts come from the approved addendum, not from the event');
     if (!isObj(s.addendum) || !s.addendum.approvedAt) throw new StateError('no approved addendum: its table needs the person\'s yes first ("addendum" with "words")');
-    parts = s.addendum.parts.map((p) => addedPart(p, 'addendum', now));
+    parts = s.addendum.parts.map((p) => addedPart(s, p, 'addendum', now));
     Object.assign(entry, { sheet: s.addendum.sheet, hash: s.addendum.hash ?? null, approvedAt: s.addendum.approvedAt, revisions: s.addendum.revisions });
     s.addendum = null;
   } else {
@@ -963,7 +1738,7 @@ function applyReopen(s, ev, now) {
     parts = ev.addParts.map((p) => {
       n += 1;
       if (!isObj(p) || p.id !== `FIX-${n}`) throw new StateError(`the next correction is FIX-${n}; got "${isObj(p) ? p.id : p}"`);
-      return addedPart(p, 'fix', now);
+      return addedPart(s, p, 'fix', now);
     });
   }
   for (const p of parts) {
@@ -976,9 +1751,13 @@ function applyReopen(s, ev, now) {
     const first = parts[0];
     first.status = 'working';
     first.startSha = Object.fromEntries(first.repos.map((r) => [r, ev.startSha[r] ?? null]));
-    first.startedAt = now;
+    // Its `startedAt` waits for its start to go out, as a launch's first part does (D-86): the
+    // `session` event of its new session, or, sent to a `per-plan` run's live session by message,
+    // the `session` event with that session's id and `trace.start: "message"`.
     if (Object.values(first.startSha).some((sha) => !sha)) throw new StateError(`"startSha" must give a commit for each repo of ${first.id} (${first.repos.join(', ')})`);
     s.current = first.id;
+    // The part takes the resources it uses before it starts, as a launch's first part does (D-95).
+    takeUses(s, first, ev.items, now, '"reopen"');
     s.status = 'reopened';
     s.waiting = null;
     if (isObj(s.closing)) s.closing.phase = null;
@@ -986,6 +1765,8 @@ function applyReopen(s, ev, now) {
   s.parts.push(...parts);
   if (!Array.isArray(s.reopens)) s.reopens = [];
   s.reopens.push(entry);
+  // The step stays at work, and is done only once its FIX parts are (`closeStep`).
+  if (closeStep) closeStep.fix = [...(Array.isArray(closeStep.fix) ? closeStep.fix : []), ...entry.parts];
 }
 
 /** What the coordinator needs back after a write: the status and the quota (D10). */
@@ -1006,7 +1787,20 @@ export function summary(state) {
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
     ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
+    // Who holds each resource (D-95), so a part's pool item is read here for its start message.
+    ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
   };
+}
+
+/** `locks` in short, `{ "<name>": ["<holder>[:<item>][ lent at <pause>]"] }`, or null when no one holds any. */
+function heldLocks(state) {
+  if (!isObj(state.locks)) return null;
+  const out = {};
+  for (const [name, held] of Object.entries(state.locks)) {
+    if (!Array.isArray(held) || held.length === 0) continue;
+    out[name] = held.filter(isObj).map((h) => `${h.holder}${h.item ? `:${h.item}` : ''}${isObj(h.lent) ? ` lent at ${h.lent.pause}` : ''}`);
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 // ---------------------------------------------------------------- run id

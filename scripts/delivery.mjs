@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// baton's checks before a delivery publishes: its size and the e-mail addresses in it (proposals 3 and 45, D-78).
+// baton's checks around a delivery: before it publishes, its size and the e-mail addresses in it
+// (proposals 3 and 45, D-78); after, whether the repo's CI ran (D-93); at the close, the folders it
+// deleted that stay on disk (L21, D-93).
 //
 //   node delivery.mjs size --repo <name>=<path>@<base> [--repo ...] [--head <ref>]
 //                          [--state <state.json>]... [--profile <baton.json>] [--kind final|partial]
@@ -26,13 +28,30 @@
 // it stays in the branch's history, so a merge that keeps the commits keeps it, and `squash` is
 // true (exit 0).
 //
+//
+//   node delivery.mjs checks --pr <name>=<path>@<number> [--pr ...] [--wait <s>] [--fast <s>] [--gh <path>]
+//   node delivery.mjs leftovers --repo <name>=<path>@<base> [--repo ...] --head <branch>
+//
+// `checks` (D13 of 0.3, D-93) runs `gh pr checks <number> --json …` from each repo's folder, after
+// the delivery published, and says whether the repo's CI ran: an Actions job (a check with a
+// workflow) that failed without starting, or in `--fast` seconds or less (5 by default), or a
+// failed, cancelled or pending check whose text names billing, a spending limit or a missing
+// runner, **did not run**, and a repo with one such check is `unavailable` (`ciUnavailable`),
+// which is when `localCi` replicates the workflows. Otherwise `pass`, `fail`, `pending` or `none`
+// (no checks reported), the last two asked again every 10 s up to `--wait` seconds for the whole
+// call (60 by default), or `error` (gh could not answer; exit 2). `--gh`, or else the
+// environment's `BATON_GH`, names another gh (a `.mjs` or `.js` file runs with node), for the labs.
+// `leftovers` (L21) lists, for the close, the folders the delivery deleted, its **roots** (folders
+// in `<base>`'s tree that `<head>` no longer has, each under no other one), and those still on
+// disk: their files (git ignores them) and their empty folders. It deletes nothing.
+//
 // Each prints one JSON line. Exit 0: nothing to stop on; 1: an alert or a hit; 2: it could not
-// check (the usage, a repo git cannot read, a file that is not JSON).
-// Node 18 or later, no dependencies; git runs only to read.
+// check (the usage, a repo git cannot read, a file that is not JSON, gh not answering).
+// Node 18 or later, no dependencies; git and gh run only to read.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export class UsageError extends Error {}
@@ -283,11 +302,146 @@ export function emails(repos, { head = 'HEAD', testDomains = DEFAULT_TEST_DOMAIN
   return { ok: hits.length === 0, hits, history, squash: hits.length === 0 && history.length > 0, testDomains };
 }
 
+// ---------------------------------------------------------------- the CI after publishing (D-93)
+
+// The words GitHub writes for a job that never ran: billing, a spending limit, no runner.
+export const NOT_RUN_RE = /spending limit|account payments|billing|no (hosted |self-hosted |matching )?runners?\b|runners? (is |are )?(unavailable|offline|not available)|waiting for a runner|job was not started|not started because/i;
+export const FAST_SECONDS = 5;
+export const CHECK_STATES = ['unavailable', 'fail', 'pending', 'pass', 'none', 'error'];
+
+/** A time gh printed, as milliseconds; null for none (gh writes year 1 for a check never started). */
+function timeOf(t) {
+  if (typeof t !== 'string' || !t) return null;
+  const ms = Date.parse(t);
+  return Number.isNaN(ms) || new Date(ms).getUTCFullYear() < 2000 ? null : ms;
+}
+
+/** Why a check did not run, or null when it ran (or is still running). */
+export function notRunWhy(check, fast = FAST_SECONDS) {
+  // A check that passed or was skipped ran, whatever its text says (a "billing" service's tests, say).
+  if (!['fail', 'cancel', 'pending'].includes(check.bucket)) return null;
+  const text = `${check.description || ''}`;
+  if (NOT_RUN_RE.test(text)) return `«${text.trim()}»`;
+  if (check.bucket === 'pending') return null;
+  // The times say "did not run" only for an Actions job, the one thing localCi replicates: a commit
+  // status of another service (no workflow) may fail at once or have no times (critic-8-r1 F-02).
+  if (!check.workflow) return null;
+  const start = timeOf(check.startedAt);
+  const end = timeOf(check.completedAt);
+  if (start === null || end === null) return 'failed without starting';
+  const seconds = Math.max(0, Math.round((end - start) / 1000));
+  return seconds <= fast ? `failed in ${seconds} s` : null;
+}
+
+/** One `gh pr checks --json` answer, its exit code and stderr, read into the repo's CI state. */
+export function classifyChecks({ status, stdout, stderr }, fast = FAST_SECONDS) {
+  let list = null;
+  try { list = JSON.parse(stdout || ''); } catch { list = null; }
+  const words = String(stderr || '').trim().split(/\r?\n/)[0] || '';
+  if (!Array.isArray(list)) {
+    if (NOT_RUN_RE.test(stderr || '')) return { state: 'unavailable', reason: `gh: ${words}`, checks: [] };
+    if (/no checks reported/i.test(stderr || '')) return { state: 'none', reason: words, checks: [] };
+    return { state: 'error', reason: words || `gh exited ${status}`, checks: [] };
+  }
+  const checks = list.map((c) => {
+    const why = notRunWhy(c, fast);
+    return { name: c.name, workflow: c.workflow || null, bucket: c.bucket, notRun: why !== null, ...(why ? { why } : {}) };
+  });
+  if (!checks.length) return { state: 'none', reason: 'no checks reported', checks };
+  const notRun = checks.filter((c) => c.notRun);
+  if (notRun.length) return { state: 'unavailable', reason: `${notRun.length} of ${checks.length} checks did not run: ${notRun.map((c) => `${c.name} (${c.why})`).join(', ')}`, checks };
+  const failed = checks.filter((c) => c.bucket === 'fail' || c.bucket === 'cancel');
+  if (failed.length) return { state: 'fail', reason: `failed: ${failed.map((c) => c.name).join(', ')}`, checks };
+  if (checks.some((c) => c.bucket === 'pending')) return { state: 'pending', reason: 'still running', checks };
+  return { state: 'pass', reason: 'every check passed or was skipped', checks };
+}
+
+const CHECK_FIELDS = 'name,state,bucket,description,startedAt,completedAt,workflow';
+
+function runGh(gh, cwd, args) {
+  const node = /\.(mjs|cjs|js)$/i.test(gh);
+  const r = spawnSync(node ? process.execPath : gh, node ? [gh, ...args] : args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) return { status: null, stdout: '', stderr: `${r.error.code || r.error.message}` };
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
+
+/**
+ * Each pull request's CI. One deadline for the whole call, `wait` seconds (critic-8-r1 F-01): each round
+ * asks every repo still `pending`, or still `none` (a push of seconds ago whose workflows GitHub has not
+ * queued yet: critic-8-r1 F-03), and the next round comes after `interval` while time is left.
+ */
+export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_SECONDS } = {}) {
+  for (const pr of prs) {
+    if (!/^\d+$/.test(pr.ref)) throw new UsageError(`--pr ${pr.name}: the pull request is a number, not "${pr.ref}"`);
+  }
+  const started = Date.now();
+  const repos = {};
+  let open = prs;
+  for (;;) {
+    for (const pr of open) repos[pr.name] = { pr: Number(pr.ref), ...classifyChecks(runGh(gh, pr.path, ['pr', 'checks', pr.ref, '--json', CHECK_FIELDS]), fast) };
+    open = open.filter((pr) => ['pending', 'none'].includes(repos[pr.name].state));
+    if (!open.length || (Date.now() - started) / 1000 + interval > wait) break;
+    sleep(interval);
+  }
+  const unavailable = Object.keys(repos).filter((n) => repos[n].state === 'unavailable');
+  return { ciUnavailable: unavailable.length > 0, unavailable, repos };
+}
+
+/** The folders `head` deleted from `base`, each under no other one. */
+export function deletedRoots(baseDirs, headDirs) {
+  const head = new Set(headDirs);
+  const gone = new Set(baseDirs.filter((d) => !head.has(d)));
+  return [...gone].filter((d) => !gone.has(d.includes('/') ? d.slice(0, d.lastIndexOf('/')) : '')).sort();
+}
+
+/** A folder on disk: its files, and its folders that hold no file at any depth. */
+export function onDisk(dir) {
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return null;
+  let files = 0;
+  const empty = [];
+  const walk = (d, rel) => {
+    let own = 0;
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) own += walk(path.join(d, e.name), r);
+      else { own += 1; files += 1; }
+    }
+    if (own === 0) empty.push(rel || '.');
+    return own;
+  };
+  walk(dir, '');
+  // Only the outermost empty folders: one inside an empty folder says nothing more.
+  const outer = empty.filter((e) => !empty.some((o) => o !== e && (o === '.' || e.startsWith(`${o}/`))));
+  return { files, empty: outer.sort() };
+}
+
+export function leftovers(repos, { head }) {
+  const out = {};
+  for (const r of repos) {
+    const dirs = (ref) => git(r.path, ['ls-tree', '-r', '-d', '--name-only', ref]).split(/\r?\n/).filter(Boolean);
+    const roots = deletedRoots(dirs(r.ref), dirs(head));
+    // A folder the checked-out commit still holds is the base's, not a leftover: a close whose pull
+    // failed is back on a base that has it, its files versioned (review r1 of part 8, F-06).
+    const checkedOut = new Set(dirs('HEAD'));
+    const found = [];
+    for (const root of roots.filter((x) => !checkedOut.has(x))) {
+      const seen = onDisk(path.join(r.path, root));
+      if (seen) found.push({ path: root, files: seen.files, empty: seen.empty.map((e) => (e === '.' ? root : `${root}/${e}`)) });
+    }
+    out[r.name] = { roots, onDisk: found };
+  }
+  return { repos: out, any: Object.values(out).some((r) => r.onDisk.length > 0) };
+}
+
 // ---------------------------------------------------------------- the command line
 
 const USAGE = `usage:
   node delivery.mjs size --repo <name>=<path>@<base> [--repo ...] [--head <ref>] [--state <state.json>]... [--profile <baton.json>] [--kind final|partial]
-  node delivery.mjs emails --repo <name>=<path>@<base> [--repo ...] [--head <ref>] [--profile <baton.json> | --domains <a,b>]`;
+  node delivery.mjs emails --repo <name>=<path>@<base> [--repo ...] [--head <ref>] [--profile <baton.json> | --domains <a,b>]
+  node delivery.mjs checks --pr <name>=<path>@<number> [--pr ...] [--wait <s>] [--fast <s>] [--gh <path>]
+  node delivery.mjs leftovers --repo <name>=<path>@<base> [--repo ...] --head <branch>`;
 
 /** `<name>=<path>@<ref>`; the ref after the last `@`. */
 export function parseRepo(spec) {
@@ -297,12 +451,18 @@ export function parseRepo(spec) {
   return { name: spec.slice(0, eq), path: spec.slice(eq + 1, at), ref: spec.slice(at + 1) };
 }
 
-const VALUED = new Set(['--repo', '--head', '--state', '--profile', '--domains', '--kind']);
-const LISTS = new Set(['--repo', '--state']);
+const VALUED = new Set(['--repo', '--head', '--state', '--profile', '--domains', '--kind', '--pr', '--wait', '--fast', '--gh']);
+const LISTS = new Set(['--repo', '--state', '--pr']);
+
+const seconds = (v, flag) => {
+  if (v === undefined) return undefined;
+  if (!/^\d+$/.test(v)) throw new UsageError(`${flag} is a number of seconds`);
+  return Number(v);
+};
 
 export function main(argv) {
   const [cmd, ...rest] = argv;
-  const opts = { repo: [], state: [] };
+  const opts = { repo: [], state: [], pr: [] };
   try {
     for (let n = 0; n < rest.length; n += 1) {
       const a = rest[n];
@@ -310,6 +470,12 @@ export function main(argv) {
       if (rest[n + 1] === undefined) throw new UsageError(`${a} needs a value`);
       if (LISTS.has(a)) opts[a.slice(2)].push(rest[n + 1]); else opts[a.slice(2)] = rest[n + 1];
       n += 1;
+    }
+    if (cmd === 'checks') {
+      if (!opts.pr.length) throw new UsageError('--pr is needed');
+      const out = checks(opts.pr.map(parseRepo), { gh: opts.gh || process.env.BATON_GH || 'gh', wait: seconds(opts.wait, '--wait') ?? 60, fast: seconds(opts.fast, '--fast') ?? FAST_SECONDS });
+      process.stdout.write(`${JSON.stringify(out)}\n`);
+      return Object.values(out.repos).some((r) => r.state === 'error') ? 2 : 0;
     }
     if (!opts.repo.length) throw new UsageError('--repo is needed');
     const repos = opts.repo.map(parseRepo);
@@ -324,6 +490,10 @@ export function main(argv) {
     } else if (cmd === 'emails') {
       out = emails(repos, { head: opts.head || 'HEAD', testDomains: testDomainsOf(profile, opts.domains) });
       ok = out.ok;
+    } else if (cmd === 'leftovers') {
+      if (!opts.head) throw new UsageError('--head is needed: the branch the delivery deleted the folders on');
+      out = leftovers(repos, { head: opts.head });
+      ok = true;
     } else {
       throw new UsageError('wrong arguments');
     }
