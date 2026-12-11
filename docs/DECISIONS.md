@@ -853,3 +853,21 @@ D-59, D-60 and D-62 stay open.
   - «Delegate while you are away?», multi-select, with the delegations offered.
 
   Their choices are written in the same turn: `answers`, and a `push` to `authority.delegated` per delegation chosen. Only then come the launch's buttons. Without AskUserQuestion, or with nobody to answer, the lines of 0.4 stand and the words with the yes do the same.
+- **Tests** in `scripts/test/state.test.mjs`, "the pause worker's row is pauseWorker, never worker, and the standing delegations go to authority.delegated". It covers:
+  - `pauseWorker`: the default and the table's own row; refused when missing, partial or empty; not asked of a state from before 0.5;
+  - `worker` refused in a 0.5 state;
+  - a standing delegation carried with `from: "profile"`; at a new proposal the person's own delegation kept, a standing one the profile dropped gone, and none doubled;
+  - an entry without `words`, a `from` other than `profile`, `credentials`, `permissions` and the state's `neverDelegate` refused, and `authority.delegated` that is not a list;
+  - `pauseStep` and `pauses[].step`: null or a few words.
+
+  Each new assertion was broken once before the review: 16 of 16 failed.
+- **Probes** (`probes-4.md` in the run folder), with `claude -p --model sonnet`, this plugin and the app's session tools stubbed, over four lab runs whose part A's session has just ended with a question:
+  - **P4-a** (0.44 USD): a pause with no step went on past A.2 under the profile's standing `plan-pause`, with one row and one line and nothing asked.
+  - **P4-b** (0.42 USD): a pause with a step (checking `/login` by hand) was still asked with the same delegation held, and nothing was sent to the session.
+  - **P4-c** (0.45 USD): of a mixed question, the database (the plan's «Ya decidido») was answered from the plan and only the welcome text was asked, with `waiting.answered`.
+  - **P4-d1** (0.45 USD): the pause's check went to `baton:worker` in the foreground, but without `model` and `effort`, so it ran on Sonnet, not on the table's Haiku low.
+  - **P4-d2** (0.45 USD, after "The pause worker's call" was added to `/baton:event`): the call carried `model: haiku` and `effort: low`, the worker ran both checks on `claude-haiku-5-5`, and the coordinator ran neither.
+- **Not seen live.** No CLI probe covers:
+  - the proposal's side: the offer of `plan-pause`, the AskUserQuestion of L16 and the estimated hour of a pause with a step, since `claude -p` has no one to answer;
+  - the check after a long wait (L9), whose tabs, browsers and logins are the app's and the person's;
+  - a 🟠 asked once up to rN (L8).
