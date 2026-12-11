@@ -317,9 +317,11 @@ function timeOf(t) {
 
 /** Why a check did not run, or null when it ran (or is still running). */
 export function notRunWhy(check, fast = FAST_SECONDS) {
+  // A check that passed or was skipped ran, whatever its text says (a "billing" service's tests, say).
+  if (!['fail', 'cancel', 'pending'].includes(check.bucket)) return null;
   const text = `${check.description || ''}`;
   if (NOT_RUN_RE.test(text)) return `«${text.trim()}»`;
-  if (check.bucket !== 'fail' && check.bucket !== 'cancel') return null;
+  if (check.bucket === 'pending') return null;
   const start = timeOf(check.startedAt);
   const end = timeOf(check.completedAt);
   if (start === null || end === null) return 'failed without starting';
@@ -412,8 +414,11 @@ export function leftovers(repos, { head }) {
   for (const r of repos) {
     const dirs = (ref) => git(r.path, ['ls-tree', '-r', '-d', '--name-only', ref]).split(/\r?\n/).filter(Boolean);
     const roots = deletedRoots(dirs(r.ref), dirs(head));
+    // A folder the checked-out commit still holds is the base's, not a leftover: a close whose pull
+    // failed is back on a base that has it, its files versioned (review r1 of part 8, F-06).
+    const checkedOut = new Set(dirs('HEAD'));
     const found = [];
-    for (const root of roots) {
+    for (const root of roots.filter((x) => !checkedOut.has(x))) {
       const seen = onDisk(path.join(r.path, root));
       if (seen) found.push({ path: root, files: seen.files, empty: seen.empty.map((e) => (e === '.' ? root : `${root}/${e}`)) });
     }

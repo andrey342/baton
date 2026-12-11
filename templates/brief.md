@@ -27,14 +27,14 @@ Skills of this repo to load and follow: {{implementerSkills}}
 
 Gates, exactly as written: {{gates}}
 
-Run the gates of your part's repos (its **Repos:** line), and give the reviewer and the Critic those same gates, each with the folder it runs from. A gate written with another repo's folder ("run from `<path>`") runs there: `cd "<path>" && <the command>` in Bash, the one join a gate takes. The command is what is in backticks; a note in parentheses says which variables a gate needs set and whether it is the repo's CI. Each gate's tests ran, skipped and conditional (not run) go into your result, and a red your run caused is fixed, never a deviation: "The gates, honestly" in `implementer.md`. A script you write for a part checks each step's exit code and deletes or overwrites nothing after a step that failed (its rule 11).
+Run the gates of your part's repos (its **Repos:** line), and give the reviewer and the Critic those same gates, each with the folder it runs from. A gate written with another repo's folder ("run from `<path>`") runs there, in three calls as rule 5 of `implementer.md` says ("A gate from another folder"): `cd "<path>" && pwd` alone, the gate alone (or with its exit code), and `cd` back to your folder; the reviewer, whose folder does not carry from one call to the next, runs it as `cd "<path>" && <the command>`. The command is what is in backticks; a note in parentheses says which variables a gate needs set and whether it is the repo's CI. Each gate's tests ran, skipped and conditional (not run) go into your result, and a red your run caused is fixed, never a deviation: "The gates, honestly" in `implementer.md`. A script you write for a part checks each step's exit code and deletes or overwrites nothing after a step that failed (its rule 11).
 
 ## The repo's own steps
 
 {{hooks}}
 
 These are this repo's own scripts and steps, as its profile writes them. A step for every part runs in every part, and a delivery step runs only on a `baton · entrega` message. Each step names the shell it runs from: `pwsh` (the PowerShell tool) or `bash` (the Bash tool); a step that names none runs from Bash. A step run from another shell than its own can lose characters on the way (`—` and emoji, seen live), so a session without the PowerShell tool runs a `pwsh` step from Bash as `pwsh -NoProfile -Command "<the step>"` and names it in its result's `deviations`.
-A `deliver` step may hold three markers that only the delivery knows (L14): `{{mergeOrder}}`, which you fill from the `baton · entrega` message's `merge order:`, and `{{siblingPrs}}` and `{{snapshotSha}}`, which you leave as written in each pull request's body: the coordinating chat fills them once every pull request exists.
+A `deliver` step may hold three markers that only the delivery knows (L14), each a name in double braces: `mergeOrder`, which you fill from the `baton · entrega` message's `merge order:`, and `siblingPrs` and `snapshotSha`, which you leave as written in each pull request's body: the coordinating chat fills them once every pull request exists.
 
 ## Already decided (from the plan)
 

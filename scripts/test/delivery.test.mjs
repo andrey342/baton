@@ -198,6 +198,9 @@ test('notRunWhy: a check that failed without starting, in seconds, or for billin
   assert.match(notRunWhy(check('build', 'fail', 40, 'Recent account payments have failed.')), /account payments/);
   assert.match(notRunWhy(check('build', 'pending', null, 'Waiting for a runner to pick up this job...')), /Waiting for a runner/);
   assert.equal(notRunWhy(check('lint', 'fail', 40, 'Process completed with exit code 1.')), null);
+  // A check that passed or was skipped ran, whatever its text (review r1 of part 8, F-07).
+  assert.equal(notRunWhy(check('billing-tests', 'pass', 60, 'billing tests passed')), null);
+  assert.equal(notRunWhy(check('deploy', 'skipping', null, 'Skipped: no runners match the label')), null);
 });
 
 test('classifyChecks: unavailable, fail, pending, pass, none and error', () => {
@@ -288,4 +291,13 @@ test('leftovers: the folders the branch deleted, and those still on disk with th
   const noHead = run('leftovers', '--repo', `root=${dir}@${start}`);
   assert.equal(noHead.code, 2);
   assert.match(noHead.out.error, /--head is needed/);
+  // Back on a commit that still holds the folders (a close whose pull failed): their files are
+  // versioned there, so nothing is a leftover (review r1 of part 8, F-06).
+  const del = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  execFileSync('git', ['-C', dir, 'checkout', '-q', '--detach', start]);
+  const back = run('leftovers', '--repo', `root=${dir}@${start}`, '--head', del);
+  assert.equal(back.code, 0, back.err);
+  assert.deepEqual(back.out.repos.root.roots, ['old', 'src/app/features']);
+  assert.deepEqual(back.out.repos.root.onDisk, []);
+  assert.equal(back.out.any, false);
 });
