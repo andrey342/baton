@@ -911,3 +911,46 @@ D-59, D-60 and D-62 stay open.
   - the `stack` check, since the lab runs no Docker stack;
   - `/baton:setup`'s line on `@latest`;
   - `snapshot=` without a `snapshot` hook.
+
+**D-91 · A review or Critic round on an exact model runs by `claude -p`, waited for in the part's turn (0.5, part 6).** Origin: `docs/PLAN-0.5.es.md` part 6, from proposals 24, 32, 38 and option 1 of 41 in `docs/analysis/fase4a.es.md`. The Agent tool takes only an alias, and in `fase4a-fix` `fable` gave Fable 5.1. A Critic run by hand through `claude -p` on `claude-fable-5-2` cost 4.61 USD outside the session's accounts (24), and it ran at `medium` though it was approved at `high` (32). Of 14 launches that way, 3 were lost, 19.46 USD not counted (38). And a reviewer in the background let P9a's turn end and wake the coordinator ten times (41).
+
+- **When.** A reviewer or Critic row written with a model's full id runs by `claude -p`, and so does the final review's line. A row on Fable is written with its id, `claude-fable-5-2`. Any other row takes an id when the person writes one. An implementer row is not concerned: an implementer is a session of the app. All of this is in `prompts/models.md`, "A row on an exact model". The brief's **Reviewer:** or **Critic:** line gives the id, and `prompts/implementer.md` step 1 sends that round to "A round on an exact model".
+- **The command** (`prompts/implementer.md`, that section, step 2):
+  - **The agent:** `--plugin-dir <baton's root>` with `--agent baton:reviewer`, not `--agents`. Probe P6-a and the checks before it showed the root's `agents/reviewer.md` answering with baton 0.3.0 installed: the root's copy carried a marker line, and the answer ended with it. They also showed `--model` and `--effort` winning over the header's `model: sonnet` and `effort: medium`. With both flags the run went on `claude-haiku-5-5` at `low`, then on `claude-opus-5-5` at `high`; with neither, on `claude-sonnet-5-5`. So the header never sets the model or the effort here.
+  - **`--agents` is kept for the retry** on a model or an effort other than the row's. `scripts/cli-review.mjs agent` writes it from the root's `reviewer.md` with no `model` and no `effort`. A check on Haiku ran it, with the marker, at the effort asked.
+  - **Permissions:** `--permission-mode dontAsk` and `--permission-prompts none`, with `--allowedTools` limited to `reviewer.md`'s reads, read-only git, `cd`, `echo` and the brief's gates. `--disallowedTools` names `Edit`, `Write` and `NotebookEdit`.
+  - **The rule form:** a rule's wildcard in the middle works in its space form (`"Bash(git -C * log *)"`): `git -C <path> log` ran and `git -C <path> tag` was denied. The colon form (`"Bash(git -C * log:*)"`) matched nothing.
+  - **`cd` and `echo` were added after P6-b:** its Haiku reviewer joined them to `git -c core.quotepath=off grep` in one line, which was denied. The same line runs under the list as it is now (a check with no denial).
+  - **Output and limit:** `--output-format json`, the prompt by stdin (the flags with several values would swallow it), and `--add-dir` for the run folder and each repo outside the session's folder. The output goes to `<round>.json`, the errors to `<round>.err`, and the exit code to the end marker `<round>.done`. `timeout 60m` in front is the limit: it killed a real `claude -p` at 8 seconds in a check, with exit 124, an empty JSON and no `claude.exe` left.
+  - **Bash only:** the command is Bash's. Claude Code's Bash tool on Windows is Git Bash, which has `timeout`.
+- **The wait** is the wait loop of L5 (D-88) on the end marker, each call under the shell's 10 minutes, called again until the marker is there. `timeout` bounds it to seven calls. The session never ends its turn while it waits.
+- **The checks: `scripts/cli-review.mjs check`.** A script reads the JSON, because it is one line of several KB, its review must be copied verbatim, and a lost or empty one must not pass. It is a small dependency-free script of `scripts/` that reads a run's log and copies its review, like `batches.mjs` (D-11 as revised).
+  - **What it checks:** the JSON is not empty and parses; the run ended as a success; the answer opens with a verdict; the `Model:` line is the row's id; `modelUsage` names it and no other model; and the effort is the row's.
+  - **The effort** is in no field of the JSON. The script reads it from the run's own transcript, found by `session_id`, in each `api-request` line's `params.output_config.effort`. A transcript not found leaves the effort not measured, and that alone is no failure.
+  - **When it passes,** it writes the answer to the round's review file, never over one that exists. That write and the files of the command are the exception to rule 5, and the process is the exception to rule 4 (it is no session). `implementer.md` names both.
+- **The retries.** An empty JSON, a run killed at the limit or an answer without its verdict runs once more as it was. A model or effort other than the row's runs once more with `--agents`. A second failure goes to the Agent tool with the alias, with a `deviations:` entry.
+  - **The effort counts as the model does:** proposal 32 is a Critic that ran below the effort approved, so a run at another effort is not the round the person approved. The plan asked only that it be written down.
+- **Auto mode.** If its classifier denies the command, the round goes to the Agent tool with the alias, and a `deviations:` entry quotes the classifier's words. In these probes it denied nothing:
+  - P6-a was launched from this part's own session, which the app started with `start_session` in auto mode;
+  - P6-b was a `claude -p --permission-mode auto` implementer that ran the whole round itself.
+- **The cost.** The round's `reviewer_usage` entry is its JSON's USD with ` (claude -p)` after it: `r2 4.61 USD (claude -p)`, or `r2 ? (claude -p)` when no JSON gave them.
+  - **`state.mjs`** keeps the tag as `cli: true` in `parts[].reviewerUsage`, and refuses a tagged entry in tokens.
+  - **`usage.mjs`** adds the tagged USD to the reviewer's or the Critic's role and to the part, names those rounds in `claudeP`, and lists the tagged `?` rounds as not measured. Such a run's transcript has no title, so `usage.mjs` never counted it, and it does not count it now.
+  - **Why the tag:** without it, an Agent round given in USD would be added twice, since its subagent's transcript already holds it.
+  - `templates/report.md` and `skills/event/deliver.md` say where these amounts come from.
+- **Proposal 41.**
+  - **Resolved:** option 1, for the rounds on an exact model. Their reviewer runs as a command that the part's turn waits for in the foreground, so no turn ends with one of them out, and none wakes the coordinator for nothing. P6-c's wait lasted past the shell's 10 minutes in one turn.
+  - **Not resolved:** the rounds on an alias keep the Agent tool. Where it runs them in the background, rule 9 still forbids ending the turn and keeps `status: reviewing` (options 2 and 3, from 0.4). The app counts those wakes as before. Sending every round through `claude -p` would resolve it for all, but the plan keeps this path for exact models: those rounds' cost would leave the transcripts, and every round would need the classifier's yes.
+- **Tests** in `scripts/test/`:
+  - **`cli-review.test.mjs`:** a round taken, with its verdict, model, USD and effort, a Critic's verdict and a review in Spanish; a transcript not found that is no failure; the denied calls said; the failures (an empty or broken JSON, an error, no verdict, another `Model:` line, another model or one more in `modelUsage`, another effort or two); the definition for `--agents` without `model` or `effort`; the command line writing the review only when taken and never over a file.
+  - **`usage.test.mjs`:** the tagged rounds added to their role and part, an Agent round in USD not added again, `?` unmeasured.
+  - **`state.test.mjs`:** the tag kept as `cli`, refused on tokens or as another word.
+
+  Each new assertion was broken once before the review: 20 of 20 failed.
+- **Probes** (`probes-6.md` in the run folder), over a lab with one part done and a copy of baton's root whose `reviewer.md` ends answers with a marker line:
+  - **P6-a:** a real review launched from this session, on `claude-opus-5-5` at `high` against the header's `sonnet` and `medium`. It took 17 seconds and 0.21 USD in 4 turns, with `git log`, the gate and the marker. Its `Model:` line, its `modelUsage` and its transcript's effort agreed, and the script wrote its review.
+  - **P6-b:** an implementer in auto mode ran round 2 itself on `claude-haiku-5-5` at `high`. The classifier denied nothing; the outer session cost 0.20 USD and the review 0.006.
+  - **P6-c:** a stand-in for `claude -p` slept 11 minutes, then wrote its JSON. The first wait call ran out at 9 minutes with the JSON still empty, and the second returned at the marker. The script took the round.
+- **Not seen live:**
+  - a real review past 10 minutes (P6-c used a stand-in);
+  - the retries after a real failure, whose pieces were checked one by one (`timeout`'s kill, an empty JSON refused, `--agents`).
