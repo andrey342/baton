@@ -76,6 +76,6 @@ Prompt for each auditor of the final review ("The final review" in `implementer.
 
 ## How you end
 
-Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says. A turn after the part's `done` (a `final review`, an `entrega`, a `local ci`, a `close:` or an `after merge:` message) saves `result-<part>-final.md`, `result-<part>-deliver.md`, `result-<part>-ci.md`, `result-<part>-close.md` or `result-<part>-after-merge.md` instead, and never overwrites `result-<part>.md`.
+Save `{{workerRunDir}}/result-<part>.md` and end the turn with the same `baton-result` block, as `implementer.md` says. A turn after the part's `done` (a `final review`, an `entrega`, a `local ci`, a `close step: <step>`, a `close:` or an `after merge:` message) saves `result-<part>-final.md`, `result-<part>-deliver.md`, `result-<part>-ci.md`, `result-<part>-<step>.md` (`result-<part>-qaMatrix.md`), `result-<part>-close.md` or `result-<part>-after-merge.md` instead, and never overwrites `result-<part>.md`.
 
 {{extra}}
