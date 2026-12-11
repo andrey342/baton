@@ -910,6 +910,10 @@ test('a session opened ahead keeps who opened it and when, and its part starts w
   assert.throws(() => applyEvent(three(0), { event: 'session', part: 'B', session: { id: 'local_b' }, ahead: true }, { now: NOW }), /openAhead above 0/);
   assert.throws(() => applyEvent(three(0, 'per-plan'), { event: 'session', part: 'B', session: { id: 'local_b' }, ahead: true }, { now: NOW }), /per-plan/);
   assert.throws(() => applyEvent(s, { event: 'session', part: 'C', session: { id: 'local_c' }, ahead: 'yes' }, { now: NOW }), /"ahead" is true/);
+  assert.throws(() => applyEvent(three(2), { event: 'session', part: 'C', session: { id: '' }, ahead: true }, { now: NOW }), /has its id/);
+  const nobody = three(2);
+  delete nobody.coordinator;
+  assert.throws(() => applyEvent(nobody, { event: 'session', part: 'C', session: { id: 'local_c' }, ahead: true }, { now: NOW }), /names the chat that opened it/);
   // The chat that opened it is the event's coordinator, else the state's.
   const other = applyEvent(three(2), { event: 'session', part: 'C', session: { id: 'local_c', name: 'baton-demo-c' }, ahead: true, coordinator: { sessionId: 'local_coord2', model: 'opus', effort: 'high' } }, { now: NOW });
   assert.equal(other.parts[2].session.openedBy, 'local_coord2');
@@ -938,6 +942,9 @@ test('a session opened ahead keeps who opened it and when, and its part starts w
   const half = structuredClone(s);
   delete half.parts[1].session.openedAt;
   assert.match(validateState(half, { now: new Date(NOW) }).join('\n'), /session\.openedAt/);
+  const nobodyOpened = structuredClone(s);
+  delete nobodyOpened.parts[1].session.openedBy;
+  assert.match(validateState(nobodyOpened, { now: new Date(NOW) }).join('\n'), /session\.openedBy/);
 });
 
 test('startedAt is the moment a part\'s start goes out: session, card, message or subagent (D-86)', () => {
