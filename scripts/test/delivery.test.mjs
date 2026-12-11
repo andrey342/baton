@@ -291,6 +291,8 @@ test('checks: one deadline for the whole call, and none or pending asked again w
   const per = (s) => ['1', '2', '3'].map((p) => s.calls().filter((x) => x.args[2] === p).length);
   const counts = per(slow);
   assert.ok(counts[0] >= 2 && counts.every((k) => k === counts[0]), `calls per repo: ${counts}`);
+  // Round by round, not repo by repo: a deadline per repo would ask PR 1 until it ran out (review-8-r3 F-01).
+  assert.deepEqual(slow.calls().slice(0, 3).map((x) => x.args[2]), ['1', '2', '3']);
   // No checks yet, then failed in 1 s: unavailable, once GitHub has queued them.
   const late = ghStub({ 1: [none, { status: 1, stdout: JSON.stringify([check('build', 'fail', 1)]) }], 2: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) } });
   const l = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }], { gh: late.stub, wait: 5, interval: 0.2 });
