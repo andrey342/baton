@@ -104,6 +104,13 @@ test('the command line writes the review only when the run is taken, never over 
   assert.equal(f.status, 1);
   assert.equal(fs.existsSync(out2), false);
   assert.match(JSON.parse(f.stdout).problems[0], /empty/);
+  // Without --projects, the transcript is looked for under $CLAUDE_CONFIG_DIR/projects.
+  const config = tmpDir();
+  fs.renameSync(projects(['medium']), path.join(config, 'projects'));
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: config };
+  const viaEnv = spawnSync(process.execPath, [script, 'check', good, '--model', ID, '--effort', 'high'], { encoding: 'utf8', env });
+  assert.equal(viaEnv.status, 1);
+  assert.equal(JSON.parse(viaEnv.stdout).effort, 'medium');
   // The definition for --agents.
   const def = path.join(dir, 'reviewer-agent.json');
   const a = spawnSync(process.execPath, [script, 'agent', path.join(here, '..', '..', 'agents', 'reviewer.md'), '--out', def], { encoding: 'utf8' });

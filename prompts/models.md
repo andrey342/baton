@@ -30,11 +30,12 @@ Models: Opus 5.5 (`opus`, `claude-opus-5-5`), Sonnet 5.5 (`sonnet`, `claude-sonn
 
 ## A row on an exact model (24, 32, D-91)
 
-A reviewer or Critic row, and the final review's line, may name a model by its full id (`claude-fable-5-2`) instead of its alias (`fable`). Such a row runs by `claude -p` in the part's session, with `--model <id>` and `--effort <effort>` (`implementer.md`, "A round on an exact model"), because the Agent tool takes only an alias and an alias may run another version. The brief's **Reviewer:** or **Critic:** line then gives the id as the row has it.
+A part's reviewer or Critic row may name a model by its full id (`claude-fable-5-2`) instead of its alias (`fable`). Such a row runs by `claude -p` in the part's session, with `--model <id>` and `--effort <effort>` (`implementer.md`, "A round on an exact model"), because the Agent tool takes only an alias and an alias may run another version. The brief's **Reviewer:** or **Critic:** line then gives the id as the row has it.
 
 - **The table writes a row on Fable with its id**, `claude-fable-5-2`: the alias gave Fable 5.1 in `fase4a-fix`, at a price of its own. Opus, Sonnet and Haiku rows keep their alias, which has run the version listed above.
 - **Any other row takes an id when the person writes one** at the approval ("Critic de C en claude-opus-5-5"). The table shows it as written, and its line says «by `claude -p`».
 - **An implementer row is not concerned:** an implementer is a session of the app, not a process its part's session starts, and the ceiling below holds for it as before.
+- **Nor is the final review's line:** its auditors stay on the Agent tool with an alias, `fable` included, since their `reviewer_usage` goes to a result the state does not keep and a `claude -p` run's cost would be lost (D-91).
 - **The cost of such a round** is in no transcript of the run. `scripts/usage.mjs` adds it from the part's `reviewer_usage`, the entries the result tagged `(claude -p)`.
 
 ## Weight

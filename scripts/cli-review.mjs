@@ -5,7 +5,8 @@
 //   node cli-review.mjs agent <baton's root>/agents/reviewer.md --out <run folder>/reviewer-agent.json
 //
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
-// (<projects>/<folder>/<session_id>.jsonl, ~/.claude/projects by default), and exits 0 only when the round can
+// (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
+// ~/.claude), and exits 0 only when the round can
 // be taken: the JSON is not empty and parses, the run ended as a success, its answer opens with a verdict line,
 // its `Model:` line is the row's id, `modelUsage` names that id and no other model, and the effort the transcript
 // recorded (`output_config.effort`) is the row's, when the transcript holds one. Then it writes the answer,
@@ -145,7 +146,8 @@ export function main(argv) {
       const o = options(rest, ['--model', '--effort', '--out', '--projects']);
       if (!fs.existsSync(file)) throw new UsageError(`${file} does not exist`);
       if (o.out && fs.existsSync(o.out)) throw new UsageError(`${o.out} exists: a review file is never written over`);
-      const r = checkRun(fs.readFileSync(file, 'utf8'), { model: o.model, effort: o.effort ?? null, projects: o.projects ?? path.join(os.homedir(), '.claude', 'projects') });
+      const config = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+      const r = checkRun(fs.readFileSync(file, 'utf8'), { model: o.model, effort: o.effort ?? null, projects: o.projects ?? path.join(config, 'projects') });
       const { text, ...shown } = r;
       if (r.ok && o.out) fs.writeFileSync(o.out, text.endsWith('\n') ? text : `${text}\n`, { flag: 'wx' });
       process.stdout.write(`${JSON.stringify({ ...shown, written: r.ok && o.out ? o.out : null }, null, 1)}\n`);
