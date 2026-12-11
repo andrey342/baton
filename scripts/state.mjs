@@ -38,7 +38,10 @@ export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assum
 const ANSWERED_BY = ['person', 'default'];
 // Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
 export const PAUSE_REASONS = ['person', 'usage-limit'];
-export const CLOSING_PHASES = ['review', 'deliver', 'close'];
+// `local-ci` (D-93): the replica of the repo's CI was sent to the last part's session, after publishing.
+export const CLOSING_PHASES = ['review', 'deliver', 'local-ci', 'close'];
+// What came of the local CI's replica (D-93): none asked, sent, every job green, a job red, or it failed.
+export const REPLICA_STATES = ['none', 'sent', 'green', 'red', 'failed'];
 export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
 export const REOPEN_KINDS = ['fix', 'addendum'];
 // The trace (12, D-84): each event applied adds a line to events.jsonl, next to state.json, with
@@ -575,6 +578,13 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       if (launched && (repo.baseSha === null || repo.baseSha === undefined)) errors.push(`repos.${name}.baseSha: missing in a run "${state.status}"`);
       checkShaMap(repo.baseSha, `repos.${name}.baseSha`, errors, legacy);
       checkShaMap(repo.branchSha, `repos.${name}.branchSha`, errors, legacy);
+      // The repo's own gates (D-93), as the profile writes them: a command, or an object with `run`.
+      if (repo.gates !== undefined && repo.gates !== null) {
+        if (!Array.isArray(repo.gates)) errors.push(`repos.${name}.gates: must be a list of gates`);
+        else repo.gates.forEach((g, k) => {
+          if (!(typeof g === 'string' && g.trim()) && !(isObj(g) && typeof g.run === 'string' && g.run.trim())) errors.push(`repos.${name}.gates[${k}]: a command, or an object with "run"`);
+        });
+      }
     }
   }
 
@@ -671,6 +681,24 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (state.status === 'closing') {
     // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
     if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
+    // `local-ci`: the replica was sent, so the state says so and names the heads it runs on.
+    else if (state.closing.phase === 'local-ci' && !(isObj(state.delivery) && isObj(state.delivery.localCi) && state.delivery.localCi.replica === 'sent' && isObj(state.delivery.localCi.heads) && Object.keys(state.delivery.localCi.heads).length)) errors.push('closing.phase: "local-ci" needs delivery.localCi with replica "sent" and the heads it runs on');
+  }
+  // The CI after publishing (D-93): what `delivery.mjs checks` said per repo, and the replica.
+  if (isObj(state.delivery) && state.delivery.localCi !== undefined && state.delivery.localCi !== null) {
+    const l = state.delivery.localCi;
+    if (!isObj(l) || typeof l.at !== 'string') errors.push('delivery.localCi: needs { at, replica }');
+    else {
+      if (!REPLICA_STATES.includes(l.replica)) errors.push(`delivery.localCi.replica: "${l.replica}" is not one of ${REPLICA_STATES.join(', ')}`);
+      if (l.unavailable !== undefined && !(Array.isArray(l.unavailable) && l.unavailable.every((r) => isObj(state.repos) && Object.prototype.hasOwnProperty.call(state.repos, r)))) errors.push('delivery.localCi.unavailable: a list of the run\'s repos');
+      if (l.heads !== undefined && l.heads !== null) {
+        if (!isObj(l.heads)) errors.push('delivery.localCi.heads: { "<repo>": "<its published head>" }');
+        else for (const [repo, sha] of Object.entries(l.heads)) {
+          if (!isObj(state.repos) || !Object.prototype.hasOwnProperty.call(state.repos, repo)) errors.push(`delivery.localCi.heads: "${repo}" is not a repo of the run`);
+          else if (typeof sha !== 'string' || !/^[0-9a-f]{7,40}$/.test(sha)) errors.push(`delivery.localCi.heads.${repo}: a commit`);
+        }
+      }
+    }
   }
   // The delivery's size, one entry per delivery (3, D-78), the plan's scope and the final review's row.
   if (isObj(state.delivery) && state.delivery.size !== undefined) {

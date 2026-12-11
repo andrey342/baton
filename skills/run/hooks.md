@@ -26,8 +26,11 @@ Every `decisions.md` row this file names is written with ROW, `PLUGIN/scripts/de
 | `{{snapshotRepos}}` | the repos the `snapshot` hook records, comma-separated, in `deliveryOrder`: the plan's `snapshot=<repos>`, kept in `state.snapshotRepos` (L15, D-90); when the state holds `null`, the run's repos other than the root (the root holds the gitlinks a snapshot records, never one of its repos) |
 | `{{report}}` | `runDir/report.md` |
 | `{{title}}` | the plan's title |
+| `{{mergeOrder}}` | a session `deliver` hook only (L14, D-93): the order the person merges the pull requests in, the delivery's order (`backend → frontend → root`); filled by the session from the `baton · entrega` message's `merge order:` |
+| `{{siblingPrs}}` | a session `deliver` hook only (L14, D-93): in each pull request's body, the URLs of the run's other pull requests; left as written by the session, filled by the coordinator once every pull request exists (`deliver.md`, "By the session") |
+| `{{snapshotSha}}` | a session `deliver` hook only (L14, D-93): in a pull request's body, the root's snapshot commit (`deliver.md`, "The snapshot"), or "none" when the delivery made none; left by the session, filled by the coordinator as `{{siblingPrs}}` |
 
-The text that is run, sent or written into the brief never holds a `{{`: check it before. A marker not in this table stops the launch, which names it. The profile's `branch.name` takes the same markers.
+The text that is run, sent or written into the brief never holds a `{{`: check it before. **The three markers of the delivery** are the exception: `{{mergeOrder}}`, `{{siblingPrs}}` and `{{snapshotSha}}`, in a session `deliver` hook (its `run` or `text`, and the bodies its script writes), stay as written in the brief, since no part can know the pull requests' URLs or the snapshot before the delivery (N12 of `fase6`: three errata in the bodies a part prepared). The brief's check, «Filling the brief» and point 2 of batch 5 in `/baton:run` leave them out. Anywhere else (a coordinator hook, another hook) they stop the launch like any other. A marker not in this table stops the launch, which names it. The profile's `branch.name` takes the same markers, those three excepted.
 
 **Who runs which, and when:**
 
@@ -69,7 +72,7 @@ A `beforePart` may be **the machine check**: `{ "by": "coordinator", "machine": 
 
 **Not with another `beforePart`.** One key holds one hook: a repo that also needs its own command before each part puts it in the same object as `run` (`by: "coordinator"`), which runs after the check passes. A session `beforePart` and the machine check cannot share the key.
 
-**Session hooks in the brief** go under its "The repo's own steps" section, filled, each with the shell it runs from (`shell` above; "from `bash`" when the hook names none). `beforePart` and `afterPart` hold for every part. The delivery steps (`snapshot`, and `deliver` once per repo with `{{repo}}` filled, in the order) run only on a `baton · entrega` message. Without session hooks the section says "none".
+**Session hooks in the brief** go under its "The repo's own steps" section, filled, each with the shell it runs from (`shell` above; "from `bash`" when the hook names none). `beforePart` and `afterPart` hold for every part. The delivery steps (`snapshot`, and `deliver` once per repo with `{{repo}}` filled, in the order) run only on a `baton · entrega` message; the delivery's three markers stay as written, as "Markers" says. Without session hooks the section says "none".
 
 ## Who creates the branches
 
@@ -97,7 +100,7 @@ A proposal or dry run only says what would happen.
 ## The close
 
 **Which runs** it closes: a run `delivered` or `stopped` without `closedAt`. It happens:
-- for a `delivered` run, when the person says the work is merged ("merged", "ya está mergeado", "cierra", `/baton:status close`), or right after a `merge` delivery that baton made itself;
+- for a `delivered` run, when the person says the work is merged ("merged", "ya está mergeado", "cierra", `/baton:status close`), or right after a `merge` delivery that baton made itself, unless its local CI came back red, which waits for the person's word (`deliver.md`, step 4b; D-93);
 - for a `stopped` run, when the person asks to close it. Nothing was merged, so `onClose` and `afterMerge` do not run. Only steps 2 to 4 do: the repos back to their bases and the exclusions out.
 
 Until then, such a run still holds a checkout: its repos may be on its branch and its lines in the exclude files, so `/baton:run` step 10 counts it as open.
@@ -115,5 +118,6 @@ In this order:
      - `G` equal to `B`: nothing to say.
      - Different: `git -C <sub> merge-base --is-ancestor <G> <B>` (exit 0 when `G` is an ancestor) and `git -C <sub> diff --stat <G> <B>`. An ancestor with an empty diff is what a pull request merged with a merge commit leaves: the base moved one commit ahead with the same tree. It is good as it is, without a question, and the line says it: "<sub>: the root's gitlink `<G, 7 characters>` is an ancestor of <base> `<B, 7 characters>` with the same tree (a merge commit); left as it is".
      - Anything else (not an ancestor, or files in the diff): a `decisions.md` row "the root's gitlink for <sub> is not its base's head" with both commits and the `diff --stat`, said in the line. baton never commits on a base, so the close goes on, and moving the gitlink is the person's.
+   - **The folders the delivery deleted** (L21, D-93), an optional look for a `delivered` run once every repo is back on its base (in a worktree run, the checkout's repo on its base with a clean tree; a repo left on the branch skips it, since its disk is the branch's). Git deletes files, not folders: a folder the plan removed can stay on disk, empty or holding files git ignores (`bin/`, `obj/`), when a process held it at the switch (N13 of `fase6`: `features/assistant`, empty, seen only by the person). One Bash call: `node "PLUGIN/scripts/delivery.mjs" leftovers --repo <repo>=<path>@<baseSha> [--repo …] --head <branch>`. It prints each repo's **roots**, the folders of `<baseSha>`'s tree that the branch no longer has (each under no other), and those still on disk with their file count and their empty folders. With none on disk, nothing is said. Otherwise the line lists them, "left on disk after the delivery deleted them: <repo> `<path>` (empty, or <n> files git ignores)", and a `decisions.md` row `obs: leftovers` holds the list. baton deletes nothing there, and asks nothing: removing them is the person's. An exit 2 (a branch already deleted, say) is said in a few words, and the close goes on.
 3. Each `state.excluded` line is removed from its exclude file with Edit, exactly that line, and `state.excluded` empties. Each tab still in `state.tabs` is closed, one `stop_terminal_tab` call with `close: true` per tab, in a message of its own, as "Terminal tabs" in `/baton:event` says (L10, D-87): one this chat cannot close leaves the list with its row, and the line asks the person to close it.
 4. One STATE (`PLUGIN/scripts/state.mjs`, "Writing the state" in `/baton:run`) for steps 3 and 4: `set` with `excluded: []`, `tabs: []`, `closedAt: "$now"`, the status back to what it was (`delivered` or `stopped`) and `closing.phase: null`. The script validates the state before it writes it, so a `closedAt` is never written twice (42). Then a `decisions.md` row "closed", and one line.

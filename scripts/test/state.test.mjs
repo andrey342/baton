@@ -331,6 +331,45 @@ test('the final review is a closing phase, and the delivery keeps one size entry
   assert.ok(validateState(fr).some((e) => e.startsWith('finalReview.firstRound.effort')));
 });
 
+test('the local CI is a closing phase, with its replica and the heads it runs on, and each repo keeps its gates (D-93)', () => {
+  const s = applyEvent(runningState(), { event: 'update', set: { 'repos.root.gates': ['npm run lint', { run: 'npm test', ci: true }] } }, { now: NOW });
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  // The replica sent: the run is closing on it, and the state names the heads.
+  const sent = applyEvent(s, { event: 'update', set: { status: 'closing', 'closing.phase': 'local-ci', 'delivery.localCi': { at: '$now', unavailable: ['root'], replica: 'sent', heads: { root: SHA('c') } } } }, { now: NOW });
+  assert.equal(sent.closing.phase, 'local-ci');
+  assert.equal(sent.delivery.localCi.at, NOW);
+  assert.deepEqual(validateState(sent, { now: new Date(NOW) }), []);
+  // Back from the replica: red, and no longer closing.
+  const red = applyEvent(sent, { event: 'update', set: { status: 'running', 'closing.phase': null, 'delivery.localCi.replica': 'red' } }, { now: NOW });
+  assert.deepEqual(validateState(red, { now: new Date(NOW) }), []);
+  // "local-ci" without a replica sent, or without heads, says nothing true.
+  const none = structuredClone(sent);
+  none.delivery.localCi.replica = 'none';
+  assert.ok(validateState(none).some((e) => e.startsWith('closing.phase: "local-ci"')));
+  const headless = structuredClone(sent);
+  headless.delivery.localCi.heads = {};
+  assert.ok(validateState(headless).some((e) => e.startsWith('closing.phase: "local-ci"')));
+  const unknown = structuredClone(sent);
+  unknown.closing.phase = 'ci';
+  assert.ok(validateState(unknown).some((e) => e.startsWith('closing.phase: a run "closing"')));
+  const bad = structuredClone(red);
+  bad.delivery.localCi.replica = 'maybe';
+  bad.delivery.localCi.unavailable = ['backend'];
+  bad.delivery.localCi.heads = { backend: SHA('c'), root: 'main' };
+  bad.repos.root.gates = ['npm test', { ci: true }, ''];
+  const errors = validateState(bad);
+  assert.ok(errors.some((e) => e.startsWith('delivery.localCi.replica')));
+  assert.ok(errors.some((e) => e.startsWith('delivery.localCi.unavailable')));
+  assert.ok(errors.some((e) => e.startsWith('delivery.localCi.heads: "backend"')));
+  assert.ok(errors.some((e) => e.startsWith('delivery.localCi.heads.root')));
+  assert.ok(errors.some((e) => e.startsWith('repos.root.gates[1]')));
+  assert.ok(errors.some((e) => e.startsWith('repos.root.gates[2]')));
+  assert.ok(!errors.some((e) => e.startsWith('repos.root.gates[0]')));
+  const notList = structuredClone(red);
+  notList.repos.root.gates = 'npm test';
+  assert.ok(validateState(notList).some((e) => e.startsWith('repos.root.gates: must be a list')));
+});
+
 test('the approval is written alone, first, and no launch goes without it (47)', () => {
   const s = proposedState();
   assert.throws(() => applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') } }, { now: NOW }), /not approved/);

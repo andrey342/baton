@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { globToRegExp, kindOf, parseNumstat, isTestDomain, addressesIn, addedLines, growth, previousOf, sizeAlertOf } from '../delivery.mjs';
+import { globToRegExp, kindOf, parseNumstat, isTestDomain, addressesIn, addedLines, growth, previousOf, sizeAlertOf, notRunWhy, classifyChecks, deletedRoots } from '../delivery.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'delivery.mjs');
@@ -177,4 +177,115 @@ test('delivery.mjs emails: an address in the diff stops, one only in the history
   assert.deepEqual(fixed.out.hits, []);
   assert.equal(fixed.out.squash, true);
   assert.deepEqual(fixed.out.history, [{ repo: 'root', commit: leak, file: 'src/b.js', address: 'jane.doe@acme.invalid' }]);
+});
+
+// ---------------------------------------------------------------- the CI after publishing (D-93)
+
+const at = (s) => new Date(Date.UTC(2026, 11, 10, 12, 0, s)).toISOString();
+const check = (name, bucket, secs, description = '') => ({ name, workflow: 'ci', bucket, state: bucket.toUpperCase(), description, startedAt: secs === null ? '0001-01-01T00:00:00Z' : at(0), completedAt: secs === null ? '0001-01-01T00:00:00Z' : at(secs) });
+
+test('notRunWhy: a check that failed without starting, in seconds, or for billing or a runner did not run', () => {
+  assert.equal(notRunWhy(check('build', 'fail', null)), 'failed without starting');
+  assert.equal(notRunWhy(check('build', 'fail', 3)), 'failed in 3 s');
+  assert.equal(notRunWhy(check('build', 'fail', 5)), 'failed in 5 s');
+  assert.equal(notRunWhy(check('build', 'fail', 6)), null);
+  assert.equal(notRunWhy(check('build', 'fail', 6), 10), 'failed in 6 s');
+  assert.equal(notRunWhy(check('build', 'cancel', 1)), 'failed in 1 s');
+  assert.equal(notRunWhy(check('build', 'pass', 1)), null);
+  assert.equal(notRunWhy(check('build', 'pending', null)), null);
+  assert.match(notRunWhy(check('build', 'fail', 40, 'The job was not started because your spending limit needs to be increased.')), /spending limit/);
+  assert.match(notRunWhy(check('build', 'fail', 40, 'You have reached your spending limit for Actions.')), /spending limit/);
+  assert.match(notRunWhy(check('build', 'fail', 40, 'Recent account payments have failed.')), /account payments/);
+  assert.match(notRunWhy(check('build', 'pending', null, 'Waiting for a runner to pick up this job...')), /Waiting for a runner/);
+  assert.equal(notRunWhy(check('lint', 'fail', 40, 'Process completed with exit code 1.')), null);
+});
+
+test('classifyChecks: unavailable, fail, pending, pass, none and error', () => {
+  const answer = (list, status = 1, stderr = '') => ({ status, stdout: list === null ? '' : JSON.stringify(list), stderr });
+  const billing = classifyChecks(answer([check('build', 'fail', 2), check('test', 'fail', null)]));
+  assert.equal(billing.state, 'unavailable');
+  assert.match(billing.reason, /^2 of 2 checks did not run: build \(failed in 2 s\), test \(failed without starting\)$/);
+  // One check that ran and one that did not: the CI did not run whole.
+  assert.equal(classifyChecks(answer([check('lint', 'pass', 30), check('test', 'fail', 0)])).state, 'unavailable');
+  assert.equal(classifyChecks(answer([check('lint', 'pass', 30), check('test', 'fail', 90)])).state, 'fail');
+  assert.equal(classifyChecks(answer([check('lint', 'pass', 30), check('test', 'pending', null)], 8)).state, 'pending');
+  assert.equal(classifyChecks(answer([check('lint', 'pass', 30), check('docs', 'skipping', null)], 0)).state, 'pass');
+  assert.equal(classifyChecks(answer([], 0)).state, 'none');
+  assert.equal(classifyChecks(answer(null, 1, "no checks reported on the 'baton/x' branch\n")).state, 'none');
+  const gh = classifyChecks(answer(null, 1, 'HTTP 403: The account is locked due to a billing issue.\n'));
+  assert.deepEqual([gh.state, gh.reason], ['unavailable', 'gh: HTTP 403: The account is locked due to a billing issue.']);
+  assert.deepEqual(classifyChecks(answer(null, 4, 'To get started with GitHub CLI, please run:  gh auth login\n')).state, 'error');
+});
+
+/** A gh that answers `pr checks <n>` from answers.json next to it, and logs each call. */
+function ghStub(answers) {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'answers.json'), JSON.stringify(answers));
+  const stub = path.join(dir, 'gh.mjs');
+  fs.writeFileSync(stub, [
+    "import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';",
+    'const here = path.dirname(fileURLToPath(import.meta.url));',
+    "fs.appendFileSync(path.join(here, 'calls.log'), JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }) + '\\n');",
+    "const a = JSON.parse(fs.readFileSync(path.join(here, 'answers.json'), 'utf8'))[process.argv[4]];",
+    "process.stdout.write(a.stdout || ''); process.stderr.write(a.stderr || ''); process.exit(a.status);",
+  ].join('\n'));
+  return { stub, calls: () => fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+}
+
+test('checks: each pull request from its repo folder, ciUnavailable for the repos whose CI did not run', () => {
+  const backend = tmpDir();
+  const root = tmpDir();
+  const { stub, calls } = ghStub({
+    7: { status: 1, stdout: JSON.stringify([check('build', 'fail', 1), check('test', 'fail', 2)]) },
+    9: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) },
+  });
+  const r = run('checks', '--pr', `backend=${backend}@7`, '--pr', `root=${root}@9`, '--gh', stub, '--wait', '0');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out.ciUnavailable, true);
+  assert.deepEqual(r.out.unavailable, ['backend']);
+  assert.equal(r.out.repos.backend.pr, 7);
+  assert.equal(r.out.repos.backend.state, 'unavailable');
+  assert.equal(r.out.repos.root.state, 'pass');
+  const seen = calls();
+  assert.deepEqual(seen.map((c) => [fs.realpathSync(c.cwd), c.args.slice(0, 4).join(' ')]), [[fs.realpathSync(backend), 'pr checks 7 --json'], [fs.realpathSync(root), 'pr checks 9 --json']]);
+  // Every CI ran: nothing to replicate.
+  const fine = ghStub({ 9: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) } });
+  const ok = run('checks', '--pr', `root=${root}@9`, '--gh', fine.stub, '--wait', '0');
+  assert.deepEqual([ok.code, ok.out.ciUnavailable, ok.out.unavailable], [0, false, []]);
+  // BATON_GH names the gh when --gh does not (a lab's coordinator runs the command as written).
+  const viaEnv = spawnSync(process.execPath, [script, 'checks', '--pr', `root=${root}@9`, '--wait', '0'], { encoding: 'utf8', env: { ...process.env, BATON_GH: fine.stub } });
+  assert.equal(viaEnv.status, 0, viaEnv.stderr);
+  assert.equal(JSON.parse(viaEnv.stdout).repos.root.state, 'pass');
+  // gh that cannot answer is exit 2; a pull request that is not a number is the usage.
+  const broken = ghStub({ 9: { status: 4, stderr: 'gh auth login\n' } });
+  assert.equal(run('checks', '--pr', `root=${root}@9`, '--gh', broken.stub, '--wait', '0').code, 2);
+  const word = run('checks', '--pr', `root=${root}@main`, '--gh', broken.stub);
+  assert.equal(word.code, 2);
+  assert.match(word.out.error, /the pull request is a number, not "main"/);
+  assert.equal(run('checks', '--pr', `root=${root}@9`, '--wait', 'soon').code, 2);
+});
+
+test('leftovers: the folders the branch deleted, and those still on disk with their empty folders', () => {
+  assert.deepEqual(deletedRoots(['a', 'a/b', 'a/b/c', 'd', 'e', 'e/f'], ['d', 'e']), ['a', 'e/f']);
+  const { dir, base, commit } = labRepo();
+  commit({ 'src/app/features/assistant/drawer/x.ts': 'x\n', 'src/app/keep/y.ts': 'y\n', 'old/z.ts': 'z\n' }, 'start');
+  const start = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  commit({ 'src/app/features/assistant/drawer/x.ts': null, 'old/z.ts': null }, 'delete');
+  // git deleted the files; the disk keeps an empty folder (N13 of fase6) and one with an ignored file.
+  fs.mkdirSync(path.join(dir, 'src/app/features/assistant/drawer'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'old/bin'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'old/bin/z.js'), 'built\n');
+  const r = run('leftovers', '--repo', `root=${dir}@${start}`, '--head', 'HEAD');
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.out.repos.root.roots, ['old', 'src/app/features']);
+  assert.deepEqual(r.out.repos.root.onDisk, [
+    { path: 'old', files: 1, empty: [] },
+    { path: 'src/app/features', files: 0, empty: ['src/app/features'] },
+  ]);
+  assert.equal(r.out.any, true);
+  // Nothing deleted since the base: no roots.
+  assert.deepEqual(run('leftovers', '--repo', `root=${dir}@${base}`, '--head', 'HEAD').out.repos.root, { roots: [], onDisk: [] });
+  const noHead = run('leftovers', '--repo', `root=${dir}@${start}`);
+  assert.equal(noHead.code, 2);
+  assert.match(noHead.out.error, /--head is needed/);
 });

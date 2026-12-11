@@ -97,6 +97,14 @@ The rows themselves: [decisions.md](<runDir>/decisions.md)
 
 E-mail addresses outside the test domains: <none | the hits that stopped a delivery and how they were settled | only in the history: merge with squash, above>.
 
+## Local CI
+
+<What `node PLUGIN/scripts/delivery.mjs checks` said of each pull request's CI, and, when the replica ran (`deliver.md` step 4b, D-93), its table from `result-<part>-ci.md` with its outcome and whether it went on the pull requests as a comment. "None: <why>" when the profile has no `localCi.workflows`, the CI ran, or nothing was published.>
+
+| Repo | Checks | Workflow | Job | Command | Exit |
+|---|---|---|---|---|---|
+| backend | unavailable: 2 of 2 checks did not run (failed in 1 s) | ci.yml | build | `dotnet build` | 0 |
+
 ## Repeated findings
 
 <Computed, never counted by hand: `node PLUGIN/scripts/findings.mjs repeated <runsDir>/findings.jsonl .claude/runs/findings.jsonl` (the second for runs of 0.3.0 and before) lists each finding category found in two or more plans of this repo, review and Critic findings alike. For each, propose here one rule for CLAUDE.md, in the repo's language, so the implementer stops failing on it. An empty list: "None yet.">
