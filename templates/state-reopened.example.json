@@ -72,8 +72,8 @@
     {
       "id": "FIX-1", "title": "The total does not round to two decimals", "repos": ["backend"], "status": "working",
       "added": { "kind": "fix", "at": "2026-11-02T09:00:00Z" },
-      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "P2's row: the last part done in backend", "actual": { "model": "claude-opus-5-5", "effort": "medium", "at": "2026-11-02T09:01:00Z" } },
-      "reviewer": { "model": "opus", "effort": "high", "skills": ["backend-review"], "reason": "P2's row" },
+      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "A rounding fix in one backend function that a unit test proves; Opus medium, within the rows approved in the run", "actual": { "model": "claude-opus-5-5", "effort": "medium", "at": "2026-11-02T09:01:00Z" } },
+      "reviewer": { "model": "opus", "effort": "high", "skills": ["backend-review"], "reason": "The fix touches the order totals that P2's contract returns: checking it is where the risk is" },
       "critic": null, "weight": "S", "uses": [], "pauses": [],
       "session": { "id": "local_…", "name": "baton-example-f1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc" }, "endSha": null,

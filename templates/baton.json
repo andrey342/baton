@@ -55,16 +55,17 @@
   "$criticRoundLimit": "The most Critic rounds a part runs (per set of rounds: the brief's, then a replan's), 3 by default. The review rounds after a part's first Critic round (the check of a FAIL's fixes or of a PASS's P3 notes, and each round a NO sends back after it) count apart from reviewRounds, against this limit (L13, D-88). prompts/implementer.md, The review loop, step 5.",
   "models": {
     "start": {
-      "implementer": { "model": "inherit", "effort": "medium" },
-      "reviewer": { "model": "sonnet", "effort": "medium" },
+      "implementer": { "model": null, "effort": null },
+      "reviewer": { "model": null, "effort": null },
       "critic": null
     }
   },
+  "$models": "Rows written here, and in roles.finalReview, roles.pauseWorker and modes, are compared with the table baton recommends for each part's work, in its «Differs from» line, never used to make it (D-97); null writes none. modes.cheap and modes.thorough are compared only when the plan's baton: line says mode=cheap or mode=thorough. inherit means the chat's model.",
   "roles": {
     "implementer": { "skills": [] },
     "reviewer": { "skills": [] },
-    "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": [], "skills": [] },
-    "pauseWorker": { "model": "sonnet", "effort": "medium" }
+    "finalReview": { "model": null, "effort": null, "firstRound": null, "axes": [], "skills": [] },
+    "pauseWorker": { "model": null, "effort": null }
   },
   "modes": {
     "cheap": { "implementer": { "model": "sonnet", "effort": "medium" }, "reviewer": { "model": "sonnet", "effort": "low" } },

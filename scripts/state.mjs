@@ -693,7 +693,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (v05) {
     // The pause worker's approved row (L10, D-89). `worker` is the one session of a 0.2 state, never this.
     const w = state.pauseWorker;
-    if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort } (the profile\'s roles.pauseWorker, else sonnet medium; D-89)');
+    if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort }, the one the table recommended and the proposal wrote (D-89, D-97)');
     if (state.worker !== undefined) errors.push('worker: the one session of a 0.2 state (version 1); the pause worker\'s row is pauseWorker (D-89)');
     checkDelegated(state, errors);
   }
@@ -1118,8 +1118,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (s.snapshotRepos === undefined) s.snapshotRepos = null;
     // The sessions the launch opens ahead (40, D-92): the profile's openAhead, else 0, which changes nothing.
     if (s.openAhead === undefined || s.openAhead === null) s.openAhead = 0;
-    // The pause worker's row (L10, D-89): the proposal's, from the profile's roles.pauseWorker, else sonnet medium.
-    if (!isObj(s.pauseWorker)) s.pauseWorker = { model: 'sonnet', effort: 'medium' };
+    // The pause worker's row (L10, D-89) is the table's recommendation, always in the proposal (D-97): the validation refuses a propose without it.
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
     if (!Array.isArray(s.tabs)) s.tabs = [];
     // The run's resources (D-95): the profile's, which the proposal copies, else none; no one holds any yet.

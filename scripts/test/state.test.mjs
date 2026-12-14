@@ -23,6 +23,7 @@ function proposedState() {
       checkout: 'C:/repo', runDir: 'C:/repo/.baton/runs/demo', iteration: 1, gates: [], install: '', reviewRounds: 3,
       coordinator: { sessionId: 'local_coord1', model: 'opus', effort: 'high' },
       repos: { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: null } },
+      pauseWorker: { model: 'opus', effort: 'medium' },
       parts: [
         { id: 'A', title: 'One', repos: ['root'], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
         { id: 'B', title: 'Two', repos: ['root'], implementer: { model: 'opus', effort: 'high', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
@@ -974,6 +975,7 @@ function resourceRun({ bUses = ['browser'] } = {}) {
       coordinator: { sessionId: 'local_coord1', model: 'opus', effort: 'high' },
       repos: { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: null } },
       resources: { 'docker-stack': 'exclusive', browser: ['playwright', 'builtin'] },
+      pauseWorker: { model: 'sonnet', effort: 'low' },
       parts: [
         { id: 'A', title: 'One', repos: ['root'], uses: ['docker-stack', 'browser'], pauses: [{ before: 'A.2', text: 'Parada antes de A.2', step: null }], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
         { id: 'B', title: 'Two', repos: ['root'], uses: bUses, implementer: { model: 'opus', effort: 'high', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
@@ -1713,8 +1715,19 @@ test('state.tabs: whoever opens a Terminal tab closes it, at its part\'s done or
 
 test('the pause worker\'s row is pauseWorker, never worker, and the standing delegations go to authority.delegated (L4, L10, D-89)', () => {
   const v = (st) => validateState(st, { now: new Date(NOW) });
-  // The proposal stores the table's row; without one the script sets sonnet medium.
-  assert.deepEqual(proposedState().pauseWorker, { model: 'sonnet', effort: 'medium' });
+  // The proposal stores the table's row; a 0.5 propose without one is refused, with no default filled in (D-97).
+  assert.deepEqual(proposedState().pauseWorker, { model: 'opus', effort: 'medium' });
+  const { pauseWorker: _pw, ...withoutRow } = proposedState();
+  const noRow = applyEvent(null, { event: 'propose', state: { ...withoutRow, status: undefined } }, { now: '2026-12-03T10:00:00Z' });
+  assert.equal(noRow.pauseWorker, undefined);
+  assert.ok(v(noRow).some((e) => /^pauseWorker: a 0\.5 state holds the pause worker's approved row/.test(e)));
+  const file = path.join(tmpDir(), 'state.json');
+  for (const pw of [undefined, { model: 'sonnet' }]) {
+    const state = { ...withoutRow, status: undefined };
+    if (pw) state.pauseWorker = pw;
+    assert.throws(() => applyFile(file, { event: 'propose', state }, { now: new Date(NOW) }), (e) => e.errors.some((x) => x.startsWith('pauseWorker: a 0.5 state')));
+    assert.equal(fs.existsSync(file), false);
+  }
   const haiku = applyEvent(null, { event: 'propose', state: { ...proposedState(), pauseWorker: { model: 'haiku', effort: 'low' } } }, { now: NOW });
   assert.deepEqual(haiku.pauseWorker, { model: 'haiku', effort: 'low' });
   assert.deepEqual(v(runningState()), []);
