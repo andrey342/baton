@@ -36,7 +36,7 @@
 // with no `--after`; an annotated file that those commits added (not in the part's diff at `<sha>`)
 // and the inventory has no row for does not count as missing, while a file the round had in its
 // diff still needs its row; and the rows at random are read at `<sha>`, where the round read
-// them, not at HEAD.
+// them, not at HEAD (at HEAD when `<sha>` is not on the part's line, which is a reason itself).
 //
 // Each prints one JSON line. Exit 0: it holds (or does not apply); 1: it does not hold;
 // 2: it could not check (the usage, a repo git cannot read, no review file).
@@ -555,11 +555,13 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
   const afterReasons = [];
   const changedAfter = [];
   const reviewedDiff = new Set(); // the part's files as the last round read them, at reviewedHead
+  const readAt = {}; // only a sha on the part's line, between its start and HEAD, is read
   for (const [name, sha] of Object.entries(after)) {
     const r = byName[name];
     if (!isAncestor(r.path, r.ref, sha)) afterReasons.push(`--after ${name}=${sha} is not at or after the part's start ${r.ref}`);
     else if (!isAncestor(r.path, sha, 'HEAD')) afterReasons.push(`--after ${name}=${sha} is not HEAD or an ancestor of it`);
     else {
+      readAt[name] = sha;
       for (const p of diffFiles(r.path, sha)) changedAfter.push(`${name}:${p}`);
       for (const p of diffFiles(r.path, r.ref, sha)) reviewedDiff.add(`${name}:${p}`);
     }
@@ -573,8 +575,8 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
   const rowKeys = new Set(inv.found ? inv.rows.map(key) : []);
   const excused = (k) => annotated.includes(k) && changedAfter.includes(k) && !reviewedDiff.has(k) && !rowKeys.has(k);
   diff = diff.filter((f) => !excused(key(f)));
-  // The rows at random are read where the round read them.
-  const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p, after[repo] || 'HEAD') : null);
+  // The rows at random are read where the round read them (at HEAD when that sha does not hold).
+  const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p, readAt[repo] || 'HEAD') : null);
   const verdict = checkInventory(inv, diff, { readAtHead, skills, sample, random });
   const reasons = [...verdict.reasons, ...afterReasons];
   return {

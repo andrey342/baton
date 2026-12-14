@@ -464,6 +464,8 @@ test('inventory --after refuses a commit that is not on the part\'s line, and a 
   const notOnLine = lab.inv('--after', '0000000000000000000000000000000000000000');
   assert.equal(notOnLine.code, 1);
   assert.ok(notOnLine.out.reasons.some((r) => r.includes('is not at or after the part\'s start')), JSON.stringify(notOnLine.out));
+  // A sha that does not hold is not read: the rows at random are read at HEAD, where they hold.
+  assert.ok(!notOnLine.out.reasons.some((r) => r.startsWith('row ')), JSON.stringify(notOnLine.out));
   // A commit after the start on another line, not HEAD or an ancestor of it, is refused too.
   const g = (...a) => execFileSync('git', ['-C', lab.dir, '-c', 'user.name=baton test', '-c', 'user.email=test@example.com', ...a], { encoding: 'utf8' }).trim();
   g('switch', '-q', '-c', 'side');
