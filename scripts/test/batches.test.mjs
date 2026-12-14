@@ -362,6 +362,9 @@ test('parseAnnotations reads each file of the annotations line, with its repo wh
   assert.throws(() => parseAnnotations('annotations: docs/qa.md ← x', ['root', 'backend']), /names no repo/);
   assert.deepEqual(parseAnnotations('status: done\n', ['root']), []);
   assert.deepEqual(parseAnnotations('annotations: none', ['root']), []);
+  // A path written with `\` (Windows) is read as git writes it, with `/`, with or without its repo.
+  assert.deepEqual(parseAnnotations('annotations: docs\\qa.md ← out\\e2e.trx', ['root']), ['root:docs/qa.md']);
+  assert.deepEqual(parseAnnotations('annotations: backend:`docs\\qa.md` ← x', ['root', 'backend']), ['backend:docs/qa.md']);
 });
 
 /** The lab of labRepo, with the last round's review and a result; returns what the tests need. */

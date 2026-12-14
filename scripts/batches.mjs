@@ -497,7 +497,7 @@ export function parseAnnotations(text, repoNames) {
   if (!line) return [];
   const keys = [];
   for (const entry of line.replace(/^\s*annotations:\s*/i, '').split(';')) {
-    const name = unquote(entry.split(/←|<-/)[0]);
+    const name = unquote(entry.split(/←|<-/)[0]).replace(/\\/g, '/');
     if (!name || /^none$/i.test(name)) continue;
     const colon = name.indexOf(':');
     if (colon > 0 && repoNames.includes(name.slice(0, colon))) keys.push(`${name.slice(0, colon)}:${unquote(name.slice(colon + 1))}`);
