@@ -1917,6 +1917,12 @@ test('the usage limit\'s scheduled wake: only with usage-limit-wake delegated by
   assert.deepEqual(v(cancelled), []);
   cancelled.scheduledWake.why = null;
   assert.ok(wakeErrors(cancelled).some((e) => e.startsWith('scheduledWake.why')));
+  // A reset already past when it is seen schedules nothing: a wake at or before the time it was scheduled is refused.
+  const late = delegate(pausedForLimit('2026-12-03T10:00:00Z'), 'usage-limit-wake');
+  late.scheduledWake = WAKE({ resumeAt: '2026-12-03T10:00:00Z', wakeAt: '2026-12-03T10:05:00Z', scheduledAt: '2026-12-03T11:00:00Z' });
+  assert.ok(wakeErrors(late).some((e) => e.startsWith('scheduledWake.wakeAt: later than scheduledAt')), JSON.stringify(v(late)));
+  late.scheduledWake.scheduledAt = '2026-12-03T10:01:00Z';
+  assert.deepEqual(wakeErrors(late), []);
   const noId = delegate(pausedForLimit(), 'usage-limit-wake');
   noId.scheduledWake = WAKE({ id: '' });
   assert.ok(wakeErrors(noId).some((e) => e.startsWith('scheduledWake.id')));
@@ -1964,6 +1970,10 @@ test('the scheduled wake\'s turn counts as a wake, resets no count, writes no pr
   const before = fs.readFileSync(file, 'utf8');
   assert.throws(() => applyFile(file, { event: 'update', wake: true, person: 'sigue', trace: { origin: 'scheduled' } }), /not the person's/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
+  // In a state of 0.4 too (no coordinatorEvents), the scheduled turn is never the person's.
+  const old = runningState();
+  delete old.coordinatorEvents;
+  assert.throws(() => applyEvent(old, { event: 'update', wake: true, person: 'sigue', trace: { origin: 'scheduled' } }, { now: NOW }), /not the person's/);
   // The person's word, later, resets the counts as always.
   assert.equal(applyFile(file, { event: 'update', person: 'sigue' }).wakesSinceUser, 0);
 });

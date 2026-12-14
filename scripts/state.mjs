@@ -548,6 +548,8 @@ function checkScheduledWake(state, errors) {
     if (state.status !== 'paused' || !isObj(p) || p.reason !== 'usage-limit') errors.push('scheduledWake: a wake is scheduled only while the run is paused for the usage limit (D-99)');
     else if (p.resumeAt !== w.resumeAt) errors.push('scheduledWake.resumeAt: the paused run\'s resumeAt; with none (null) no wake is scheduled (D-99)');
     if (w.endedAt !== null && w.endedAt !== undefined) errors.push('scheduledWake.endedAt: null while the wake is scheduled');
+    // A reset seen late (the limit stops this chat too) leaves nothing to schedule: a wake already past never fires (review-3-r1, F-01).
+    if (typeof w.wakeAt === 'string' && typeof w.scheduledAt === 'string' && !(Date.parse(w.wakeAt) > Date.parse(w.scheduledAt))) errors.push('scheduledWake.wakeAt: later than scheduledAt; a reset already past schedules no wake (D-99)');
   } else {
     if (typeof w.endedAt !== 'string' || !TIME_RE.test(w.endedAt)) errors.push(`scheduledWake.endedAt: when it ${w.status === 'fired' ? 'fired' : 'was cancelled'}`);
     if (w.status === 'cancelled' && (typeof w.why !== 'string' || !w.why)) errors.push('scheduledWake.why: what cancelled it (the person\'s word, a stop or a pause)');
@@ -1009,10 +1011,10 @@ function pressOf(ev) {
  * writes it (`person`, or the yes in `words`). A second event of the turn passes, adding nothing.
  */
 function checkTurn(s, ev) {
-  if (!isV05(s)) return;
   const t = isObj(ev.trace) ? ev.trace : {};
-  // The scheduled wake's turn (L2, D-99) is not the person's: it resets no count and writes no presses entry.
+  // The scheduled wake's turn (L2, D-99) is not the person's, in a state of any version: it resets no count and writes no presses entry.
   if (t.origin === 'scheduled' && pressOf(ev) !== null) throw new StateError('the scheduled wake\'s turn ("trace.origin": "scheduled") is not the person\'s: no "person" or yes in "words" (D-99)');
+  if (!isV05(s)) return;
   if (t.origin !== 'person') return;
   if (typeof t.turn !== 'string' || !t.turn) throw new StateError('an event of the person\'s turn ("trace.origin": "person") names its turn: "trace.turn"');
   if (pressOf(ev) !== null) return;
