@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine } from '../state.mjs';
+import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -1861,4 +1861,149 @@ test('the plan\'s reviewRounds=, criticRounds= and snapshot= reach the state, an
   const badList = structuredClone(sheet);
   badList.sheetReview[0].list = 'latest';
   assert.ok(v(badList).some((e) => /^sheetReview.*\.list: "latest" is not one of .*unpinned/.test(e)));
+});
+
+// A run paused for the usage limit (36, D-82), and a delegation of a row by name (D-89).
+function pausedForLimit(resumeAt = '2999-01-01T03:00:00Z') {
+  const s = runningState();
+  s.status = 'paused';
+  s.parts.find((p) => p.id === 'A').status = 'paused';
+  s.paused = { at: '2026-12-03T11:00:00Z', from: 'running', parts: ['A'], next: null, held: [], waiting: null, reason: 'usage-limit', resumeAt };
+  return s;
+}
+function delegate(s, row, scope = 'this run') {
+  s.authority = { ...(s.authority || {}), delegated: [...(s.authority?.delegated || []), { row, scope, at: '2026-12-03T10:01:00Z', words: `delego ${row}` }] };
+  return s;
+}
+const WAKE = (over = {}) => ({ id: 'cron_1', resumeAt: '2999-01-01T03:00:00Z', wakeAt: '2999-01-01T03:05:00Z', scheduledAt: '2026-12-03T11:00:00Z', status: 'scheduled', endedAt: null, why: null, ...over });
+
+test('the usage limit\'s scheduled wake: only with usage-limit-wake delegated by name, five minutes after a known reset, at a run paused for the limit (L2, D-99)', () => {
+  const v = (s) => validateState(s);
+  const wakeErrors = (s) => v(s).filter((e) => e.startsWith('scheduledWake'));
+  // Without the row delegated, a wake is refused.
+  const none = pausedForLimit();
+  none.scheduledWake = WAKE();
+  assert.ok(wakeErrors(none).some((e) => e.includes('only with the row "usage-limit-wake" delegated')), JSON.stringify(v(none)));
+  // A delegation of every row does not cover it: it is taken by name.
+  const star = delegate(pausedForLimit(), '*', 'every delegable row');
+  star.scheduledWake = WAKE();
+  assert.ok(wakeErrors(star).some((e) => e.includes('"usage-limit-wake" delegated')));
+  // Delegated, or in the repo's allow, it holds; wakeAt may be in the future.
+  const ok = delegate(pausedForLimit(), 'usage-limit-wake');
+  ok.scheduledWake = WAKE();
+  assert.deepEqual(v(ok), []);
+  const allowed = pausedForLimit();
+  allowed.authority = { ...(allowed.authority || {}), allow: ['usage-limit-wake'] };
+  allowed.scheduledWake = WAKE();
+  assert.deepEqual(v(allowed), []);
+  // Five minutes after the reset, and the reset is the paused run's.
+  const early = delegate(pausedForLimit(), 'usage-limit-wake');
+  early.scheduledWake = WAKE({ wakeAt: '2999-01-01T03:00:00Z' });
+  assert.ok(wakeErrors(early).some((e) => e.startsWith('scheduledWake.wakeAt: five minutes after resumeAt')));
+  // With no reset known (null), nothing is scheduled.
+  const unknown = delegate(pausedForLimit(null), 'usage-limit-wake');
+  unknown.scheduledWake = WAKE();
+  assert.ok(wakeErrors(unknown).some((e) => e.startsWith('scheduledWake.resumeAt')));
+  // Only while the run is paused for the limit.
+  const running = delegate(runningState(), 'usage-limit-wake');
+  running.scheduledWake = WAKE();
+  assert.ok(wakeErrors(running).some((e) => e.includes('only while the run is paused for the usage limit')));
+  // Fired or cancelled, it says when, and a cancelled one why; neither needs the row any more.
+  const fired = runningState();
+  fired.scheduledWake = WAKE({ status: 'fired', endedAt: '2026-12-03T11:30:00Z' });
+  assert.deepEqual(v(fired), []);
+  const cancelled = runningState();
+  cancelled.scheduledWake = WAKE({ status: 'cancelled', endedAt: '2026-12-03T11:30:00Z', why: 'the person\'s word: «sigue»' });
+  assert.deepEqual(v(cancelled), []);
+  cancelled.scheduledWake.why = null;
+  assert.ok(wakeErrors(cancelled).some((e) => e.startsWith('scheduledWake.why')));
+  const noId = delegate(pausedForLimit(), 'usage-limit-wake');
+  noId.scheduledWake = WAKE({ id: '' });
+  assert.ok(wakeErrors(noId).some((e) => e.startsWith('scheduledWake.id')));
+  const badStatus = delegate(pausedForLimit(), 'usage-limit-wake');
+  badStatus.scheduledWake = WAKE({ status: 'pending' });
+  assert.ok(wakeErrors(badStatus).some((e) => e.startsWith('scheduledWake.status')));
+  const badTime = delegate(pausedForLimit(), 'usage-limit-wake');
+  badTime.scheduledWake = WAKE({ scheduledAt: 'now' });
+  assert.ok(wakeErrors(badTime).some((e) => e.startsWith('scheduledWake.scheduledAt')));
+  const notObj = delegate(pausedForLimit(), 'usage-limit-wake');
+  notObj.scheduledWake = 'cron_1';
+  assert.ok(wakeErrors(notObj).some((e) => e.startsWith('scheduledWake: null, or')));
+  // The summary names a scheduled wake, and no longer once it fired.
+  assert.deepEqual(summary(ok).scheduledWake, { id: 'cron_1', wakeAt: '2999-01-01T03:05:00Z' });
+  assert.equal(summary(fired).scheduledWake, undefined);
+  const scheduledEnded = delegate(pausedForLimit(), 'usage-limit-wake');
+  scheduledEnded.scheduledWake = WAKE({ endedAt: '2026-12-03T11:30:00Z' });
+  assert.ok(wakeErrors(scheduledEnded).some((e) => e.startsWith('scheduledWake.endedAt: null')));
+  // A new run starts with none.
+  assert.equal(proposedState().scheduledWake, null);
+  // The person's word cancels it in the same event, or is refused.
+  const spoken = delegate(pausedForLimit(), 'usage-limit-wake');
+  spoken.scheduledWake = WAKE();
+  assert.throws(() => applyEvent(spoken, { event: 'update', person: '¿cómo va?' }, { now: NOW }), /CronDelete it/);
+  const after = applyEvent(spoken, { event: 'update', person: '¿cómo va?', set: { 'scheduledWake.status': 'cancelled', 'scheduledWake.endedAt': '$now', 'scheduledWake.why': 'the person\'s word: ¿cómo va?' } }, { now: NOW });
+  assert.equal(after.scheduledWake.status, 'cancelled');
+  assert.equal(after.status, 'paused');
+});
+
+test('the scheduled wake\'s turn counts as a wake, resets no count, writes no presses entry and is traced as scheduled (L2, D-99)', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  const s = runningState();
+  s.messagesSinceUser = 2;
+  s.wakesSinceUser = 4;
+  fs.writeFileSync(file, JSON.stringify(s));
+  const presses = s.presses.length;
+  const out = applyFile(file, { event: 'update', wake: true, trace: { origin: 'scheduled', decision: 'scheduled wake after the usage limit' } }, { now: new Date(NOW) });
+  assert.equal(out.wakesSinceUser, 5);
+  assert.equal(out.messagesSinceUser, 2);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).presses.length, presses);
+  const line = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  assert.equal(line.origin, 'scheduled');
+  // It is never the person's: an event of that turn with "person" is refused, and nothing is written.
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => applyFile(file, { event: 'update', wake: true, person: 'sigue', trace: { origin: 'scheduled' } }), /not the person's/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  // The person's word, later, resets the counts as always.
+  assert.equal(applyFile(file, { event: 'update', person: 'sigue' }).wakesSinceUser, 0);
+});
+
+test('the wake count does not hold at 9 with wake-cap delegated, and does without it; the messages hold at 9 always (L7, D-99)', () => {
+  const at = (s, msgs, wakes, extra = {}) => quotaOf({ ...s, messagesSinceUser: msgs, wakesSinceUser: wakes, warnedAt8: null, wakePushedAt: null, ...extra });
+  const plain = runningState();
+  assert.equal(at(plain, 0, 8), 'warn');
+  assert.equal(at(plain, 0, 9), 'hold');
+  assert.equal(at(plain, 9, 0), 'hold');
+  const capped = delegate(runningState(), 'wake-cap', 'the run');
+  // With the row: a push at 8 and every 5 after, once per count, and never a hold for the wakes.
+  assert.equal(at(capped, 0, 8), 'push');
+  assert.equal(at(capped, 0, 8, { wakePushedAt: 8 }), null);
+  for (const n of [9, 10, 12, 14, 40]) assert.equal(at(capped, 0, n), null, `${n} wakes`);
+  for (const n of [13, 18, 23]) assert.equal(at(capped, 0, n), 'push', `${n} wakes`);
+  // The messages still warn at 8 and hold at 9.
+  assert.equal(at(capped, 8, 20), 'warn');
+  assert.equal(at(capped, 9, 20), 'hold');
+  assert.equal(at(capped, 9, 0), 'hold');
+  // A delegation of every row does not lift the cap: it is taken by name.
+  assert.equal(at(delegate(runningState(), '*', 'every delegable row'), 0, 9), 'hold');
+  // Through apply: past 9 wakes with a push at 13; the person's word clears the push and the counts.
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify({ ...capped, wakesSinceUser: 7 }));
+  let out = applyFile(file, { event: 'update', wake: true });
+  assert.equal(out.quota, 'push');
+  assert.equal(out.wakeCap, true);
+  assert.equal(applyFile(file, { event: 'update', set: { wakePushedAt: 8 } }).quota, null);
+  for (let n = 9; n <= 12; n += 1) assert.equal(applyFile(file, { event: 'update', wake: true }).quota, null, `${n} wakes`);
+  out = applyFile(file, { event: 'update', wake: true });
+  assert.equal(out.wakesSinceUser, 13);
+  assert.equal(out.quota, 'push');
+  applyFile(file, { event: 'update', set: { wakePushedAt: 13 } });
+  out = applyFile(file, { event: 'update', person: 'sigue' });
+  assert.equal(out.wakesSinceUser, 0);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).wakePushedAt, null);
+  // wakePushedAt is a count, or null.
+  const bad = runningState();
+  bad.wakePushedAt = 'eight';
+  assert.ok(validateState(bad).some((e) => e.startsWith('wakePushedAt')));
 });

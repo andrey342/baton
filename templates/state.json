@@ -123,6 +123,8 @@
   "messagesSinceUser": 1,
   "wakesSinceUser": 3,
   "warnedAt8": null,
+  "wakePushedAt": null,
+  "scheduledWake": null,
   "lastSentAt": "2026-11-01T11:00:00Z",
   "waiting": null,
   "presses": [
