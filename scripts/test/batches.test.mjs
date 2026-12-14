@@ -365,14 +365,9 @@ test('parseAnnotations reads each file of the annotations line, with its repo wh
 });
 
 /** The lab of labRepo, with the last round's review and a result; returns what the tests need. */
-function annotatedLab() {
+function annotatedLab({ reviewedToo } = {}) {
   const { dir, base } = labRepo();
   const g = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=baton test', '-c', 'user.email=test@example.com', ...a], { encoding: 'utf8' });
-  const reviewed = g('rev-parse', 'HEAD').trim();
-  const runFolder = tmpDir();
-  fs.writeFileSync(path.join(runFolder, 'reviewer.md'), 'Open with ### Inventory\n');
-  fs.writeFileSync(path.join(runFolder, 'review-9-r2.md'), INVENTORY_OK());
-  const result = (annotations) => fs.writeFileSync(path.join(runFolder, 'result-9.md'), `\`\`\`baton-result\nstatus: done\npart: 9\nannotations: ${annotations}\nreviewedHead: ${reviewed}\n\`\`\`\n`);
   const commit = (files, msg) => {
     for (const [p, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
@@ -381,6 +376,13 @@ function annotatedLab() {
     g('add', '-A');
     g('commit', '-q', '-m', msg);
   };
+  // A file the last round had in its diff, and its inventory no row for.
+  if (reviewedToo) commit(reviewedToo, 'a file of the part, before the last round');
+  const reviewed = g('rev-parse', 'HEAD').trim();
+  const runFolder = tmpDir();
+  fs.writeFileSync(path.join(runFolder, 'reviewer.md'), 'Open with ### Inventory\n');
+  fs.writeFileSync(path.join(runFolder, 'review-9-r2.md'), INVENTORY_OK());
+  const result = (annotations) => fs.writeFileSync(path.join(runFolder, 'result-9.md'), `\`\`\`baton-result\nstatus: done\npart: 9\nannotations: ${annotations}\nreviewedHead: ${reviewed}\n\`\`\`\n`);
   const inv = (...extra) => run('inventory', runFolder, '9', '--repo', `root=${dir}@${base}`, '--sample', '4', ...extra);
   return { dir, base, reviewed, runFolder, result, commit, inv };
 }
@@ -425,6 +427,31 @@ test('inventory --after refuses a commit after the last round that edits an inve
   // No annotations line at all: every file changed after the round is unannotated.
   added.result('none');
   assert.deepEqual(added.inv('--after', added.reviewed).out.after.unannotated, ['root:docs/qa-results.md', 'root:src/d.mjs']);
+});
+
+test('inventory --after still wants a row for a file the last round had in its diff, annotated or not, and refuses an annotated repo with no --after (L8, D-98)', () => {
+  // The part wrote docs/qa-results.md before its last round, whose inventory has no row for it; the annotations then fill it.
+  const lab = annotatedLab({ reviewedToo: { 'docs/qa-results.md': 'pending\n' } });
+  lab.commit({ 'docs/qa-results.md': '412 passed\n' }, 'annotate the repetitions');
+  lab.result('docs/qa-results.md ← out/e2e.trx');
+  const r = lab.inv('--after', lab.reviewed);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.out.after.unannotated, []);
+  assert.ok(r.out.missing.includes('root:docs/qa-results.md'), JSON.stringify(r.out));
+  // Annotated with no change after the round, it is still missing.
+  const still = annotatedLab({ reviewedToo: { 'docs/qa-results.md': 'pending\n' } });
+  still.result('docs/qa-results.md ← out/e2e.trx');
+  assert.ok(still.inv('--after', still.reviewed).out.missing.includes('root:docs/qa-results.md'));
+  // Two repos, the annotations name one that --after does not give.
+  const two = annotatedLab();
+  two.commit({ 'docs/qa-results.md': '412 passed\n' }, 'annotate the repetitions');
+  two.result('root:docs/qa-results.md ← out/e2e.trx; other:docs/qa-results.md ← out/e2e.trx');
+  const t = run('inventory', two.runFolder, '9', '--repo', `root=${two.dir}@${two.base}`, '--repo', `other=${two.dir}@${two.base}`, '--sample', '4', '--after', `root=${two.reviewed}`);
+  assert.equal(t.code, 1);
+  assert.ok(t.out.reasons.some((x) => x === 'annotated in a repo with no --after: other:docs/qa-results.md'), JSON.stringify(t.out));
+  // And that repo's annotated file is not taken out of its diff: it is a file with no row.
+  assert.ok(t.out.missing.includes('other:docs/qa-results.md'), JSON.stringify(t.out));
+  assert.ok(!t.out.missing.includes('root:docs/qa-results.md'), JSON.stringify(t.out));
 });
 
 test('inventory --after refuses a commit that is not on the part\'s line, and a bare sha with several repos (L8, D-98)', () => {

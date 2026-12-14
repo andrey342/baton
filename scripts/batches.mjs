@@ -32,9 +32,11 @@
 // With `--after <sha>` (the result's `reviewedHead`, the HEAD the last round reviewed; one per
 // repo as `<repo>=<sha>` when the part has several), the commits after that round may only
 // annotate results (L8, D-98): every file changed in `<sha>..HEAD` must be in the `annotations:`
-// line of `result-<part>.md` in the run folder, else exit 1; an annotated file the inventory has
-// no row for does not count as missing; and the rows at random are read at `<sha>`, where the
-// round read them, not at HEAD.
+// line of `result-<part>.md` in the run folder, else exit 1, as is an annotated file of a repo
+// with no `--after`; an annotated file that those commits added (not in the part's diff at `<sha>`)
+// and the inventory has no row for does not count as missing, while a file the round had in its
+// diff still needs its row; and the rows at random are read at `<sha>`, where the round read
+// them, not at HEAD.
 //
 // Each prints one JSON line. Exit 0: it holds (or does not apply); 1: it does not hold;
 // 2: it could not check (the usage, a repo git cannot read, no review file).
@@ -552,17 +554,25 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
   const annotated = fs.existsSync(resultFile) ? parseAnnotations(fs.readFileSync(resultFile, 'utf8'), repos.map((r) => r.name)) : [];
   const afterReasons = [];
   const changedAfter = [];
+  const reviewedDiff = new Set(); // the part's files as the last round read them, at reviewedHead
   for (const [name, sha] of Object.entries(after)) {
     const r = byName[name];
     if (!isAncestor(r.path, r.ref, sha)) afterReasons.push(`--after ${name}=${sha} is not at or after the part's start ${r.ref}`);
     else if (!isAncestor(r.path, sha, 'HEAD')) afterReasons.push(`--after ${name}=${sha} is not HEAD or an ancestor of it`);
-    else for (const p of diffFiles(r.path, sha)) changedAfter.push(`${name}:${p}`);
+    else {
+      for (const p of diffFiles(r.path, sha)) changedAfter.push(`${name}:${p}`);
+      for (const p of diffFiles(r.path, r.ref, sha)) reviewedDiff.add(`${name}:${p}`);
+    }
   }
   const unannotated = changedAfter.filter((k) => !annotated.includes(k));
   if (unannotated.length) afterReasons.push(`changed after the last round and not in annotations: ${unannotated.join(', ')}`);
-  // An annotated file with no row of the inventory (one the annotations added) is not missing.
+  const noAfter = annotated.filter((k) => !(k.slice(0, k.indexOf(':')) in after));
+  if (noAfter.length) afterReasons.push(`annotated in a repo with no --after: ${noAfter.join(', ')}`);
+  // Only a file the annotations added after the last round, with no row, is not missing: one the
+  // round had in its diff keeps needing its row, annotated or not.
   const rowKeys = new Set(inv.found ? inv.rows.map(key) : []);
-  diff = diff.filter((f) => !(annotated.includes(key(f)) && !rowKeys.has(key(f))));
+  const excused = (k) => annotated.includes(k) && changedAfter.includes(k) && !reviewedDiff.has(k) && !rowKeys.has(k);
+  diff = diff.filter((f) => !excused(key(f)));
   // The rows at random are read where the round read them.
   const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p, after[repo] || 'HEAD') : null);
   const verdict = checkInventory(inv, diff, { readAtHead, skills, sample, random });
