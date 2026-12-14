@@ -217,7 +217,7 @@ Note: C's first turn will run at high (this chat's effort), the turns after it a
 Weight: B is ~60 % of the plan; Sonnet high on B would save ~30 %.
 Differs from: B `models=B:sonnet/medium` (plan) · the table recommends Opus medium: B's risk is in the authorization it writes; sonnet/medium would save ~30 % · the final review `roles.finalReview` Sonnet high (profile) · the table recommends Opus high: a P2 missed in B is published.
 Coordinator: this chat (Opus 5.5, high). It can launch every row.
-Pause worker: Sonnet low: the plan's one pause runs a `docker ps` and reads its output, which a mistake only repeats; the work this chat leaves at a pause runs in it, never in this chat.
+Pause worker: Sonnet low: the pause before B runs a `docker ps` and reads its output, which a mistake only repeats; the work this chat leaves at a pause runs in it, never in this chat.
 Options: delivery pr · publish without asking (the repo asks for a PR) · archive verified sessions: yes (profile) · machine check before B (Docker; host 4096 MB, VM 2048 MB) · iteration 1 on baton/x from main
 Offered for delegation: machine-environment with the recommended option · plan-pause for the pauses that ask nothing of you (the pause before B); the pause before C asks you a step and is always asked.
 ```
