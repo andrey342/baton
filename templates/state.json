@@ -2,7 +2,7 @@
   "version": 2,
   "pluginVersion": "0.6.0",
   "upgrades": [
-    { "at": "2026-11-01T12:30:00Z", "from": "0.5.0", "to": "0.6.0", "by": "person", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
+    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.6.0", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
   ],
   "run": "example",
   "plan": "docs/plans/example.md",
