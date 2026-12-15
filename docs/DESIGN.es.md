@@ -89,12 +89,12 @@ La 0.6 cierra las filas L1…L14 de `docs/analysis/backlog-0.6.es.md`: lo que de
   - **El montaje de la ronda.** El laboratorio de varios repos, con las skills de la 0.6, cinco partes en modelos distintos (Haiku y Sonnet, una Critic en Sonnet) y la app simulada. Esa app rechazaba los arranques y las tarjetas de los turnos automáticos.
   - **Lo que se vio:**
     - el despertar tras el límite de uso, que retomó B;
-    - el aviso a los 8 despertares, y a los 9 nada se retuvo;
+    - STATE pidió el aviso a los 8 despertares (el push no se pudo mandar en `claude -p`), y a los 9 nada se retuvo;
     - el archivo a la segunda llamada;
     - tres partes mandadas a la sesión viva de B, cada una vaciada antes con `clear_session`;
     - la comprobación de la máquina y el hook de sesión en la misma lista;
     - el commit de E que solo anota sus tres pasadas, sin otra ronda;
-    - el registro de hallazgos en cada `done`;
+    - el registro de hallazgos en cada `done`; en los dos envíos de vuelta el coordinador se lo saltó, y una sonda posterior, con un `done` devuelto en un laboratorio nuevo, lo registró en ese mismo evento;
     - la tabla con la columna de cada parte y la línea «Differs from» para `models=B:haiku/low`.
   - **El coste.** El coordinador costó el 75 % de 6,18 USD.
   - **Queda abierto.** Cambiar el gate del perfil por el que lleva la ruta de la carpeta (D-82, Q5), porque `.claude/baton.json` lo escribe la persona.
