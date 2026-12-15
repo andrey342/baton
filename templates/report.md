@@ -54,6 +54,7 @@ Every row, observations included: [decisions.md](<runDir>/decisions.md)
 
 - `obs: start_session` × 3 (parts B, C, D): refused in an automatic turn; the card started it
 - `obs: <file> taken from <path>` × 1 (part A): the app put the result in its notes folder
+- `obs: archive_session` × 1 (part A): «still has live work», not tried again; not archived at the close: archive it from the sidebar, [baton · <title> · A](<its link>) (D-100)
 
 The rows themselves: [decisions.md](<runDir>/decisions.md)
 
