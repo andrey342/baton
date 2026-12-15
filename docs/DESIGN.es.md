@@ -54,6 +54,51 @@ La 0.5 cierra las filas L1…L21 de `docs/analysis/backlog-0.5.es.md` (lo que la
 - **Recursos exclusivos** (D-95; D11 de la 0.3): `resources` del perfil (`"exclusive"` o una lista, que es un pool), los `uses` de una parte (su línea `**Uses:**` o `**Usa:**`), y `state.locks`, que solo escribe `state.mjs` desde los eventos: la parte los toma al arrancar y los suelta en su `done`; en una pausa dentro de la parte se los presta al trabajador de pausas y los recupera antes de «Go on past». El ítem de un pool va en el mensaje de arranque, nunca en el brief.
 - **La ronda de la 0.5** (D-96): en el laboratorio de varios repos de la 0.4, con las skills de la 0.5. Cuatro partes, cada una en su modelo (A y C en Haiku, B y D en Sonnet, el revisor de C en `claude-haiku-5-5` por `claude -p`), con `openAhead: 1`, `plan-pause` permanente, el recurso `docker-stack`, gates por repo, tres PR y `closing: ["userReview"]`. Se vieron los ocho puntos: `archive_session` a la primera, una pausa sin paso de la persona que siguió sola con el trabajador sobre la pila prestada, una pregunta mixta, la review por `claude -p` en el modelo exacto, la sesión abierta por adelantado y arrancada por mensaje, los gates de cada repo, el cierre con `userReview` y el recurso exclusivo tomado, prestado, recuperado y soltado. El coordinador costó el 70 % de 6,08 USD. Encontró un fallo: la review de C por `claude -p` tuvo denegado un `git -C frontend status` sin argumentos, porque la regla `Bash(git -C * status *)` pide algo después de `status`, y no corrió su gate; la lista de permisos tiene ahora una regla por cada lectura sin argumentos, y el revisor corre sus gates aunque le hayan denegado una lectura.
 
+## La 0.6: lo que dejaron abierto la retro de elicitation y el run de 0.5
+
+La 0.6 cierra las filas L1…L14 de `docs/analysis/backlog-0.6.es.md`: lo que dejó abierto la retro del run `elicitation` de MSG (§1) y lo que enseñó el run de la 0.5 en este repo (§2). Además, la tabla de modelos pasa a ser una recomendación de verdad (`RM`). Lo que depende de una sonda de la app sin medir entra apagado, como `openAhead` en la 0.5: son tres filas delegables nuevas que la persona enciende por su nombre, y cada una es una apuesta hasta que se mida su sonda.
+
+- **Las sondas de la app y la tabla de modelos** (D-97; L1, `RM`):
+  - `docs/probes/0.6-app.md` es el kit de la 0.6. La persona lo corre en un chat propio: S2, S4 y S5 vienen del kit de la 0.4, y S7, S8 y S9 son nuevas.
+  - `docs/probes/0.6-app-results.md` recoge, por sonda, el indicio que hay y lo que vio en vivo el coordinador de este run.
+  - Cada fila de la tabla (implementador, revisor, Critic, review final y trabajador de pausas) es lo que el coordinador recomienda para el trabajo de esa parte, con un motivo que lo nombra. Una columna dice qué hace la parte.
+  - Los valores escritos (`models=` y `mode=` del plan; `models.start`, `modes` y los modelos de `roles` del perfil; las preferencias de la persona) se comparan en una línea «Differs from» y nunca construyen una fila.
+  - Una `FIX-<n>` recibe filas para su arreglo.
+  - El trabajador de pausas ya no tiene modelo por defecto.
+- **El registro, las rondas y el shell** (D-98; L3, L8, L9, L14):
+  - `findings.mjs log` corre en cada evento que lee los archivos de la parte, así que el registro está completo en el `done`.
+  - En una parte de cierre, un commit que solo anota los resultados de las repeticiones no abre ronda. El resultado nombra cada archivo y su fuente en `annotations:` y la HEAD que leyó la última ronda en `reviewedHead:`, y el coordinador lo comprueba con `batches.mjs inventory --after`.
+  - Un hallazgo de una afirmación falsa se busca con tres variantes de sus palabras, y la búsqueda se repite tras el arreglo.
+  - Los comandos que solo leen pueden ir con una tubería o detrás de un `cd <ruta> &&`.
+- **Despertarse solo** (D-99; L2, L7):
+  - Con la fila `usage-limit-wake`, una pausa por el límite de uso con una hora de reinicio conocida programa un solo despertar, 5 minutos después del reinicio (`CronCreate`, `state.scheduledWake`), y cualquier palabra de la persona antes lo cancela.
+  - Con `wake-cap`, los despertares no se paran en 9: un aviso a los 8 y cada 5 después. Los mensajes siguen parándose en 9.
+  - Las dos son apuestas hasta medir S5 y S8.
+- **Las llamadas a la app y las sesiones** (D-100; L4, L10, L13):
+  - `archive_session` deja fuera `session` en su primera llamada.
+  - Una sesión rechazada por estar en uso no se intenta más hasta un cierre en el turno de la persona.
+  - Con `live-session-clear` (una apuesta hasta medir S4 y S9), una sesión viva que toma una parte se vacía antes con `clear_session` y recibe el arranque completo.
+  - Al cierre, tras el último archivo, se quita la carpeta del worktree solo si está vacía.
+- **El perfil, las delegaciones y la actualización** (D-101; L5, L6, L11, L12):
+  - `hooks.beforePart` es una lista. Las entradas del coordinador corren antes de arrancar, en su orden, y las de sesión son los primeros pasos de la sesión, en el suyo. La comprobación de la máquina es una entrada del coordinador.
+  - `standingDelegations` las escribe la persona, con `/baton:setup` o a mano.
+  - Una fila de `neverDelegate` solo se delega como excepción de un caso, y nunca `credentials`, `credential-stores` ni `permissions`.
+  - El estado guarda `pluginVersion`, y una actualización de baton con el run vivo queda en `upgrades`.
+- **Lo visto en vivo y la ronda de la 0.6** (D-102):
+  - **En el run de este plan.** Su coordinador corría la 0.5.0 en la app y apuntó cada llamada de la app. Un arranque con el worktree como `cwd` pasó en el turno de la persona y se rechazó en un turno automático. El reintento sin `cwd` arrancó en el checkout, donde la app le negó escribir en el worktree, así que las partes 2 a 5 fueron por mensaje a la sesión viva de la parte 1. El primer `archive_session`, con el id en `session`, lo denegó el hook de la app.
+  - **El montaje de la ronda.** El laboratorio de varios repos, con las skills de la 0.6, cinco partes en modelos distintos (Haiku y Sonnet, una Critic en Sonnet) y la app simulada. Esa app rechazaba los arranques y las tarjetas de los turnos automáticos.
+  - **Lo que se vio:**
+    - el despertar tras el límite de uso, que retomó B;
+    - el aviso a los 8 despertares, y a los 9 nada se retuvo;
+    - el archivo a la segunda llamada;
+    - tres partes mandadas a la sesión viva de B, cada una vaciada antes con `clear_session`;
+    - la comprobación de la máquina y el hook de sesión en la misma lista;
+    - el commit de E que solo anota sus tres pasadas, sin otra ronda;
+    - el registro de hallazgos en cada `done`;
+    - la tabla con la columna de cada parte y la línea «Differs from» para `models=B:haiku/low`.
+  - **El coste.** El coordinador costó el 75 % de 6,18 USD.
+  - **Queda abierto.** Cambiar el gate del perfil por el que lleva la ruta de la carpeta (D-82, Q5), porque `.claude/baton.json` lo escribe la persona.
+
 ## El estado de una pausa
 
 `state.paused` existe solo mientras el run está `paused` y tiene esta forma:

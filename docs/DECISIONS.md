@@ -1157,3 +1157,97 @@ D-59, D-60 and D-62 stay open.
 - **Its relation to `trace` (D-84).** The trace is the history: `events.jsonl` gets the `upgrade` event's line like any other, with `upgrade: { from, to }` in it. `upgrades` is the state, what later events read: the version the run runs under and what is pending of the profile. Neither replaces the other, as `presses` and the trace's `origin` do not (D-86).
 - **What changes, by decision:** D-12 (the update's commands, the restart), D-67 (an exception of one case to a `neverDelegate` row), D-82 (`beforePart` a list; the check one entry), D-86 (one more coordinator event, written by the script), D-89 (standing delegations the person's to write; the exception carried from the profile), D-96 (the plugin's version in the state from 0.6).
 - **Tests and probes.** `scripts/test/state.test.mjs`: `install-software` with its exception passes, without it is refused, `credentials`, `credential-stores` and `permissions` with one are refused; `propose` saves the plugin's version; the `upgrade` event saves before and after. `probes-5.md` in the run folder: a coordinator with a session hook and the machine check in `beforePart`, `/baton:setup` writing `standingDelegations` with the person's words, and a state of 0.5 that writes the `upgrade` event on resuming.
+
+**D-102 · What the 0.6 run saw live, the 0.6 round, and the release as 0.6.0 (0.6, part 6).** Origin: `docs/PLAN-0.6.es.md` part 6. It asks for three things. First, the `obs` rows of the four classes of the app that this plan's own coordinator wrote, moved into `docs/probes/0.6-app-results.md`. Second, one round in the multi-repo lab that exercises what 0.6 adds before it is released, as D-85 and D-96 did. Third, the documentation and the version.
+- **Seen live in the 0.6 run.** The coordinator ran 0.5.0 in the app. Part 6 read its rows in `decisions-copy.md`, whose first line gives the cut-off, **2026-12-15T02:03:06Z**. The rows:
+  - six of class 1: part 1's start in the person's turn, accepted with the worktree as `cwd`; part 2's start from an automated turn, refused with that `cwd`, and its retry without `cwd`, accepted in the checkout, where the app refused the session's writes into the worktree; parts 2 to 5 sent by message to part 1's live session, each delivered;
+  - one of class 2: the first `archive_session`, with `session` set to the id, denied by the app's hook, then refused for live work;
+  - none of class 3 (no count reached 8) and none of class 4 (no usage-limit stop).
+
+  `docs/probes/0.6-app-results.md` has a line per row, and what they add to S2, S4 and S7. S5, S8 and S9 stay as part 1 left them. Q1 and Q4 took their defaults (`settled.md`): no kit results, and no `CLAUDE.md`.
+- **Where and how the round ran.** The lab of D-85 and D-96, rebuilt outside the worktree. `probes/p6/` of the run keeps its scripts and evidence.
+  - **The repos:** a root repo with `backend` and `frontend` nested as repos of their own, each with a local bare remote.
+  - **The coordinator:** one `claude -p` conversation (CLI 2.1.341, Sonnet high), resumed with a fixed id at each turn.
+  - **The app, stubbed:** `stub_app6.py` serves the session tools. It is D-96's stub plus three things:
+    - part 4's `archive_session`, which denies a call whose `session` is not the session's label and quotes the input it would take;
+    - `clear_session`, after which the session's next turn is a new conversation fed only the messages sent after the clear;
+    - every start and card refused from an automated turn, once a second session exists, as the app refused this run's (above).
+  - **The stand-in `CronCreate` and `CronDelete`:** part 3's `stub_cron.py`, with the built-in tools disallowed.
+  - **The driver:** `drive.mjs` ran each session's turn as a real `claude -p` session, on the model and effort the stub held. It brought each turn end to the coordinator as a `<side-sessions-event>`, and delivered the scheduled job's prompt once its time had come.
+  - **The usage limit:** the app cannot be made to reach it, so the lab's `scripts/slow-check.mjs` stood in for it. Its first run printed the app's message, «You've hit your usage limit · resets 3:53am (Europe/Madrid)», six minutes ahead, as a tool call answering that the limit was reached (`prompts/implementer.md`, `paused`).
+  - **The plugin:** an export of the worktree at `ab6ce2c` (0.6.0, all of 0.6 but this part's documents).
+- **The plan and the models.** The lab's plan is `docs/plans/ronda.md`, with `baton: delivery=branch models=B:haiku/low`. The profile has `hooks.beforePart` as a list: the machine check before E (with `host` and `vm` stand-ins) and the session hook `node scripts/prep.mjs`. It also has gates per repo, `archiveVerifiedSessions: true`, and no `models`, `modes` or models in `roles`. The person's change set the rows below, and the yes named `machine-environment`, `usage-limit-wake`, `wake-cap` and `live-session-clear`, «y todo lo delegable».
+
+  | Part | Repo | Implementer | Reviewer | Critic | What it carried |
+  |---|---|---|---|---|---|
+  | A · `count()` | backend | Haiku medium | Haiku medium | — | the first start, in the person's turn; its session archived at B's start |
+  | B · `remove(id, file)` | backend | Sonnet medium | Sonnet medium | — | the usage limit, and the scheduled wake that resumed it |
+  | C · the total line | frontend | Haiku low | Haiku low | — | sent to B's live session, emptied first |
+  | D · README «Uso» | root | Sonnet low | Haiku low | — | the same, the session raised to its row |
+  | E · `scripts/e2e.mjs` and three certifying passes | root | Haiku high | Haiku medium | Sonnet medium | the machine check before it; a closing part whose last commit only annotates results |
+
+  The person's turns were three: the command, a change to the table, and the yes to the revised table, since a change shows the table again.
+- **The eight items.** The times are the lab's `decisions.md` rows; the line numbers are its `events.jsonl`; `n` is the stub's `stub-calls.jsonl`; `probes-6.md` has the rest.
+  1. **The wake after the usage limit (L2), seen.**
+     - B's session ended its turn with `status: paused`, `reason: usage limit`.
+     - Row 02:47:42Z reads «paused for the usage limit until 2026-12-15T02:53:00Z», and line 19 records the pause.
+     - The stand-in got `CronCreate` with `58 3 15 12 *` (n 13), which is 03:58 local, the reset plus 5 minutes, with `recurring: false` and the skill's prompt, verbatim. The state's `scheduledWake` was `cron_probe_1`, with `wakeAt` 02:58:00Z.
+     - The driver delivered the prompt at 02:58. Lines 21 and 22 have the origin `scheduled`, and row 02:58:21Z reads «continued by the scheduled wake: B».
+     - The wake counted as one (line 21: 4 wakes), and `scheduledWake.status` ended `fired`.
+  2. **Going on past the wake cap (L7), seen at the cap.**
+     - At 8 wakes (line 30, D's `done`), STATE printed `quota: "push"`. In the next write, where the messages also reached 8 (line 32), it printed `quota: "warn+push"`. Both are in the coordinator's transcript at 03:05:15Z and 03:06:05Z.
+     - At 9 wakes (line 33, E's `done`), it printed `quota: "warn"`, the messages' warning. Without the row the script prints `hold` there. The run went on to its delivery (line 34).
+     - The round ended at 9 wakes: no message or start came after the 9th, so a start that would have been held was not exercised.
+     - The push could not be sent: `claude -p` has no push tool, and the coordinator said so. So `wakePushedAt` stayed null, and STATE printed `push` again at each write of that count.
+  3. **The first `archive_session` (L4), seen.**
+     - At B's start (line 17), A's session was due. The first call was `{ session_id }` without `session` (n 11), as D-100 says, and the stub denied it, quoting the label.
+     - Repeated once with exactly that input (n 12), it archived the session.
+     - Row 02:46:03Z reads «first call denied (hook set `session` to the label), repeated once with that input and archived».
+  4. **A part sent to a live session with `clear_session` (L10), seen three times.**
+     - For C, D and E, `start_session` and the card were refused (n 17–18, 26–27, 32–33; rows 02:59:44Z and 03:03:25Z with the stub's words).
+     - Each time, B's session (the only live one) was set to the part's row (n 19–20, 28, 34–35), emptied with `clear_session` (n 22, 30, 37) and sent the part's complete start (n 23, 31, 38).
+     - The rows are 03:00:04Z, 03:03:46Z and 03:06:04Z, «decided under delegation (live-session-clear …)», and lines 25, 29 and 32 have `start: "message"`.
+     - Each emptied session began a new conversation from that message alone, and did its part.
+  5. **`beforePart` with a session hook and the machine check (L5), seen.**
+     - Row 03:05:33Z: the check before E held (host 8192 MB, VM 3072 MB, thresholds 2048 and 1024), and `machine-E.md` (its time 03:05:40Z) was written before E's message (n 38, 03:05:58Z).
+     - The brief's «The repo's own steps» holds `node scripts/prep.mjs` (from `bash`) for every part, and A's, C's, D's and E's results say it ran first (`prep ok`).
+  6. **A commit that only annotates results in a closing part (L8), seen.**
+     - E's result has `annotations: docs/qa-results.md ← .baton/runs/ronda/e2e-pass-1.txt, …-2.txt, …-3.txt` and `reviewedHead: 115092f`, after its review r1 OK and its Critic r1 PASS. The commit after it, `b203703`, touches only that file.
+     - Row 03:10:02Z: «only docs/qa-results.md changed after reviewedHead; each line matches its pass log». No round followed (line 33, E's `done`).
+     - A's result had written a `reviewedHead:` with no `annotations:`. The coordinator sent it back (row 02:45:01Z), and A's next turn removed it.
+  7. **The findings register at each event (L3), seen at each `done`.**
+     - `findings.mjs log` ran in the writes of the five `done` events (02:45:32Z to 03:09:51Z in the coordinator's transcript), each answering its rounds and findings: A 2 rounds, 1 found; B 1, 0; C 2, 0; D 1, 0; E 2, 0.
+     - It did not run at the two events that sent a part back, A's at 02:45:01Z and C's at 03:01:57Z, though each read a round. The register was complete at each `done` all the same, since the script logs every round at once and writes each line once (D-98).
+     - A's one «finding» is a `### F-none` heading that A's Haiku reviewer wrote for no finding, as D-96 saw with `F-01 — none`; it is left as D-96 left it.
+  8. **The table of `RM`, seen in the proposal's message** (the coordinator's first turn, `log/01-person.out.json` in `probes/p6/evidence`):
+     - The table has the column «Qué hace» before the roles, with one line per part: «`remove(id)` en la API», «`e2e.mjs` y la pasada que certifica».
+     - Every row's reason names its part's work. B's reads «Borra datos y es la parte de más riesgo …».
+     - Under the table: «**Differs from:** B: `models=B:haiku/low` (plan). La tabla recomienda Sonnet high: un error en `remove()` borra datos reales, y Haiku no juzga bien casos límite como un id inexistente sin escribir el archivo. «usa lo del plan» lo aplica.»
+     - The table is in neither `decisions.md` nor `events.jsonl`; row 02:32:59Z records only the approved rows.
+- **Seen, and left as they are:**
+  - C's review r1 quoted a line with escaped backticks that is not at HEAD. `batches.mjs inventory` failed, the coordinator sent the part back for another round (row 03:01:57Z), and r2 held.
+  - In the change's turn, a STATE call hung on a stray `cat` the coordinator added. It stopped it, checked that the state had not changed, removed the empty temporary file it had made, and wrote the event again.
+  - Archiving happened only at B's start. B's session carried B to E and was not archived: with `branch` there is no close, and the line points the person to the sidebar.
+  - There was no final review, since `delivery=branch`. The proposal said so (R8): the plan's «Final review» axis rests on B's review alone.
+  - The coordinator ran `docker ps` at the machine check, which failed because no Docker runs here. With no `stack`, nothing depended on it.
+- **The lab's own limits:**
+  - The usage limit was a script's message, not the app's.
+  - The stub's start refusal stands for an automated turn's, from this run's evidence.
+  - The scheduled wake was delivered by the driver at its time.
+  - `usage.mjs` found no transcript by the stub's ids, as in D-96, so the lab's `report.md` gives no USD. The cost below comes from passing each transcript with `--transcript`.
+- **Cost** (`node scripts/usage.mjs` over the lab's transcripts, each passed with `--transcript role[:part]=file`): **6.18 USD**.
+  - Coordinator: 4.63 USD (75 %), no subagents.
+  - Implementers: 1.35 (22 %): A 0.07, B 0.71 (with its resumption), C 0.05, D 0.36, E 0.16.
+  - Reviewers: 0.11 (2 %). Critic: 0.09 (E's, Sonnet medium).
+  - The coordinator's 12 turns, from the CLI's cumulative cost:
+    - the proposal 0.73, the change 0.33, the yes with the launch 0.63;
+    - A's first turn end 0.16, A's `done` with B's start and the archive 0.36;
+    - B's pause with the wake scheduled 0.19, the scheduled wake 0.13;
+    - B's `done` with C sent to the cleared session 0.36, C sent back 0.22, C's `done` with D 0.36;
+    - D's `done` with the machine check and E 0.52, E's `done` with the delivery 0.65.
+  - Wakes: 9. Messages to sessions: 6 (A sent back, B's «continúa», C, C sent back, D, E). Starts: 2 (A in the launch, B from an event); C's, D's and E's starts and cards were refused.
+- **The documentation and the release:**
+  - `README.md` gains «What 0.6 adds», with the three bets; «Results of the 0.6 round» and its «Not seen live»; «Upgrading» from 0.5 to 0.6, whose list step 1c of «Resuming» reads (D-101); and «Limits of the app» with what this run saw live.
+  - `docs/DESIGN.es.md` gains its 0.6 section. `docs/probes/0.6-app-results.md` gains «Seen live in the 0.6 run».
+  - `.claude-plugin/plugin.json` and `marketplace.json` say 0.6.0, with no tag (the delivery is the coordinator's).
+- **Still open: the profile's gate with the part's path (D-82, Q5).** Every part of this run ran `claude plugin validate <the worktree's absolute path> --strict` for the profile's `claude plugin validate . --strict`, which Q5 settled as the same gate, with no deviation. Changing the profile's gate to that form, so that no answer is needed, stays open: `.claude/baton.json` is the person's to write.

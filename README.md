@@ -25,7 +25,7 @@ you ──«Sí, lanza cada parte…»───────▶ │ 2. launch: br
 - **Node 18 or later** on the `PATH`: the chat writes the run's state through `scripts/state.mjs` (D-73). Without it, `/baton:run` shows its proposal but does not launch.
 - For pull requests: an `origin` remote and `gh` signed in, in each repo.
 
-Tested on Windows 10: in the Claude desktop app for 0.2, and with the Claude Code CLI for 0.3 (2.1.296), 0.4 (2.1.334) and 0.5 (2.1.341). See "Results of the 0.5 round", "Results of the 0.4 round" and "Results of the 0.3 round".
+Tested on Windows 10: in the Claude desktop app for 0.2, and with the Claude Code CLI for 0.3 (2.1.296), 0.4 (2.1.334), 0.5 (2.1.341) and 0.6 (2.1.341). See "Results of the 0.6 round", "Results of the 0.5 round", "Results of the 0.4 round" and "Results of the 0.3 round". 0.5.0 also coordinated the run that built 0.6, in the app ("Limits of the app").
 
 ## Install
 
@@ -69,7 +69,13 @@ claude plugin marketplace remove baton --scope user
 
 ## Upgrading
 
-From 0.3 or 0.4 to 0.5. Every key below is optional, and a profile or plan that leaves them out runs as before; these are the changes that the MSG runs, which used 0.3 and 0.4, did by hand before each run. A run started by an earlier version goes on under 0.5 (its state is read as its own version's), and its runs stay where they were.
+**From 0.5 to 0.6.** A 0.5 profile runs unchanged under 0.6: nothing below is required. A run of 0.5 that is alive during the update goes on under 0.6 (below). These are the profile changes 0.6 makes possible, the ones the coordinator lists as applied or pending when it writes the update to a live run's state:
+- **`hooks.beforePart` as a list** (L5, D-101): the machine check and your own session hook together, `[ { "by": "coordinator", "machine": { … } }, { "by": "session", "run": "…" } ]`. The coordinator entries run before the part starts, the session entries as its first steps. A single object still works.
+- **`standingDelegations` written by you** (L6, D-101), with `/baton:setup` or by hand. A coordinator never writes it. A `neverDelegate` row goes in only as an exception of one case (L12): `exception` and `scope` the same text, e.g. `{ "row": "install-software", "exception": "updating the baton plugin", "scope": "updating the baton plugin", "words": "…", "at": "…" }`. `credentials`, `credential-stores` and `permissions` never.
+- **The three rows that are off unless you name them** (D-99, D-100): `usage-limit-wake`, `wake-cap` and `live-session-clear`. The launch offers them in a question of their own, and you can keep any of them in `standingDelegations`. Turning one on is **a bet until its app probe is measured** ("What 0.6 adds").
+- **`models.start`, `modes`, and the models in `roles.finalReview` and `roles.pauseWorker`** (D-97) no longer build the table: each row is recommended for its part's work, and a value you wrote is shown in a «Differs from» line under the table, where «usa lo del plan» or «usa mis preferencias» applies it. Leave them, or remove them to see the recommendation alone. `roles.finalReview: null` still turns the final review off.
+
+**From 0.3 or 0.4 to 0.5.** Every key below is optional, and a profile or plan that leaves them out runs as before; these are the changes that the MSG runs, which used 0.3 and 0.4, did by hand before each run. A run started by an earlier version goes on under 0.5 (its state is read as its own version's), and its runs stay where they were.
 
 **The plugin goes at user level**, as "Install" says, and one update holds for every repo: there is nothing to update per repo, and a repo's profile is not touched by it.
 
@@ -208,8 +214,77 @@ How to choose:
 - **From 0.4** (D-84): implementers start at `medium` effort; a closing part that fixes code goes on Opus, or is split into «evidence» and «fixes»; Critics and audits start on Opus high, with Fable 5.2 (`fable`, 8/40 USD per million tokens) only as an option for round 1 of the Critic of the most concurrent part; and a raise goes in order: a check that proves the failing criterion, one level more of effort, then the next model with less effort. Implementers look things up with `baton:explorer` on Haiku, never `Explore` on their own model. (History: from 0.6, D-97, the table recommends every row for its part's work, and these are evidence it weighs, not where a row starts.)
 - **0.4 round** (four parts and a `FIX-1`, CLI, Sonnet coordinator): 9.78 USD, from `scripts/usage.mjs`. Coordinator 7.62 USD (78 %), implementers 1.29 (13 %), reviewers and the final review's auditors 0.78 (8 %), Critics 0.10 (1 %). The coordinator's turn cost 0.31 to 0.49 USD for most events, 0.97 for the first delivery of three pull requests and 0.80 for the redelivery.
 - **0.5 round** (four parts across three repos, CLI, Sonnet coordinator): 6.08 USD, from `scripts/usage.mjs`. Coordinator 4.23 USD (70 %), implementers 1.45 (24 %), reviewers and the final review's auditors 0.40 (7 %, a Haiku round by `claude -p` 0.01), no Critic. The coordinator's turn cost 0.07 to 0.30 USD for most events, 0.66 for the proposal and for the launch, and 0.67 for the delivery of three pull requests.
+- **0.6 round** (five parts across three repos, CLI, Sonnet coordinator): 6.18 USD, from `scripts/usage.mjs`. Coordinator 4.63 USD (75 %), implementers 1.35 (22 %), reviewers 0.11 (2 %), the one Critic 0.09. The coordinator's turn cost 0.13 to 0.52 USD for most events, 0.73 for the proposal, 0.63 for the launch and 0.65 for the delivery.
 - **A review on an exact model** (from 0.5, D-91): the Agent tool takes only an alias, and `fable` once gave Fable 5.1. So a reviewer or Critic row written with a model's full id (`claude-fable-5-2`; the table writes Fable rows so) runs as `claude -p` in the part's session, with that model and effort, the root's `agents/reviewer.md`, no permission asked, and a limit of 60 minutes that the session waits for without ending its turn. `scripts/cli-review.mjs` checks the run (its `Model:` line, `modelUsage`, the effort) and writes the review; a failure runs once more, then falls back to the Agent tool with the alias.
 - **What a run cost** (from 0.4, D-84): the report gives the cost per role (coordinator, implementers, their work subagents and the explorer apart, reviewers, Critics), from `node scripts/usage.mjs` over the sessions' transcripts (plus the rounds run by `claude -p`, from the results' `reviewer_usage`), and the run's trace, `events.jsonl`, has one line per event (what opened it, the part, the decision, the counters, the start or card). The app's `get_usage` gives only the account's plan limits, which the report adds.
+
+## What 0.6 adds
+
+0.6 closes what MSG's `elicitation` run and the run of 0.5 left open (`docs/analysis/backlog-0.6.es.md`), and makes the model table a real recommendation. Each change has its entry in [`docs/DECISIONS.md`](docs/DECISIONS.md), D-97 to D-102.
+
+- **The model table recommends every row for its part's work** (D-97). A column says what each part does. Each row (implementer, reviewer, Critic, final review, pause worker) has a reason that names that work. What you or the profile wrote (`models=`, `mode=`, `models.start`, `modes`, the models in `roles`) goes in a «Differs from» line under the table, and «usa lo del plan» applies it. A `FIX-<n>` gets rows for its own fix. The pause worker has no default.
+- **The app's probes** (D-97): `docs/probes/0.6-app.md`, a kit to run in a chat of your own: S2, S4 and S5 from 0.4's kit, and S7, S8 and S9 (new). `docs/probes/0.6-app-results.md` holds the evidence there is for each, and what the coordinator of the run that built 0.6 saw live.
+- **The register, the rounds and the shell** (D-98):
+  - the findings register is written at every event that reads a part, so it is complete at its `done`;
+  - a closing part's commit that only annotates its repetitions' results opens no round. Its result names each file and its source in `annotations:`, and the round's HEAD in `reviewedHead:`, which the chat checks;
+  - a false statement is searched in three wordings, and the search is repeated after the fix;
+  - reads may be piped, or run after a `cd`.
+- **Waking alone** (D-99), two rows off unless you name them:
+  - `usage-limit-wake` schedules one wake 5 minutes after the usage limit's reset. A word of yours before then cancels it.
+  - `wake-cap` lets the wakes go past 9, with a push at 8 and every 5 after. The messages still stop at 9.
+- **The app's calls and the sessions** (D-100):
+  - `archive_session` without `session` at its first call;
+  - a session the app refuses as in use is not tried again until a close in your turn;
+  - `live-session-clear` (named only) empties a live session before it takes a part, then sends it the part's complete start;
+  - the close removes the worktree's folder, only if it is empty, after the last archive.
+- **The profile, the delegations and the update** (D-101):
+  - `hooks.beforePart` is a list, so the machine check and your own session hook can be there together;
+  - `standingDelegations` are yours to write, with `/baton:setup`;
+  - a `neverDelegate` row can be delegated as an exception of one case;
+  - the state keeps the plugin's version, and an update with the run alive goes to `upgrades`.
+
+**Three bets.** Turning on `usage-limit-wake`, `wake-cap` or `live-session-clear` is **a bet until its probe of the app is measured**: S5 (whether a scheduled wake can be cancelled) for the first, S8 (how many turn ends the app delivers in a row) for the second, S9 and S4 (a cleared session answering a message from an automated turn) for the third. None has been measured (`docs/probes/0.6-app-results.md`). Each is off unless you name it at the launch or in `standingDelegations`; «todo lo delegable» does not include them.
+
+### Results of the 0.6 round
+
+The lab of 0.4 and 0.5, run with 0.6's skills (D-102, `probes-6.md` in the plan's run folder):
+- three repos with local bare remotes;
+- a `claude -p` coordinator on Sonnet high, with the app's session tools stubbed;
+- real `claude -p` sessions for the parts;
+- a stand-in `CronCreate` and `CronDelete`;
+- the stub refusing starts and cards from automated turns, as the app did in the run that built 0.6.
+
+The profile had `hooks.beforePart` as a list (the machine check before E, and a session hook) and gates per repo. The plan delivered by `branch`, with `models=B:haiku/low`. Your yes named `usage-limit-wake`, `wake-cap` and `live-session-clear`.
+
+| Part | Model | What it exercised |
+|---|---|---|
+| A · `count()` (backend) | Haiku medium | its session archived at the second call: the first, without `session`, denied by the stub's hook, then repeated with the label it quoted |
+| B · `remove(id, file)` (backend) | Sonnet medium | the usage limit (a lab script printing the app's message): the run paused, one wake scheduled 5 minutes after the reset, and that wake resumed it |
+| C · the total line (frontend) | Haiku low | start and card refused, so B's live session was emptied with `clear_session` and given C's complete start |
+| D · the README (root) | Sonnet low | the same, the session raised to D's row first |
+| E · `scripts/e2e.mjs` (root) | Haiku high, Critic Sonnet medium | the machine check before it; a closing part whose last commit only wrote its three passes down, checked against `reviewedHead` with no further round |
+
+- **The table** showed what each part does and a «Differs from» line for `models=B:haiku/low`: «La tabla recomienda Sonnet high: un error en `remove()` borra datos reales…».
+- **The wake cap:** at 8 wakes STATE asked for a push and went on. At 9 it did not hold, and the run went on to its delivery.
+- **The register** was logged at each `done`, though not at the two events that sent a part back.
+- **Your presses:** 3 (the command, a change, the yes to the changed table). **Wakes:** 9. **Messages to sessions:** 6. **Starts:** 2, plus three refused.
+- **Cost:** 6.18 USD (see "Cost, and which model where").
+
+**Not seen live.** The app was a stub, so none of this has been seen in the app:
+- a real usage limit, and a `CronCreate` wake that fires after one (S5);
+- the app delivering turn ends past 9 or 10 in a row (S8);
+- `clear_session` from an automated turn, and the emptied session then answering a message (S9 and S4);
+- the first `archive_session` without `session` (S7);
+- a push notification.
+
+The round did not reach:
+- a start held at 9 wakes. It ended at 9, with nothing to start after;
+- an `upgrade` event (probed in part 5);
+- `standingDelegations` written by `/baton:setup` (probed in part 5), and an exception of one case;
+- a worktree run's close and its folder's removal (probed in part 4);
+- a final review (`branch` has none).
+
+The CLI probes of each part (D-97 to D-101) cover most of them with stubs.
 
 ## What 0.5 adds
 
@@ -404,8 +479,13 @@ Seen in real use (`docs/analysis/fase4a.es.md`, F6 and F13), and what baton does
 
 - **Remote Control.** A chat you drive through Remote Control was refused both `start_session` and cards (`fase4a`, 05-11, and a demo on 02-11). Another Remote Control coordinator had no `start_session` at all but a `create_session` tool, which started its three parts (`post4c-idem`); baton uses that tool when it is all the chat has. A session started that way does not wake the chat at its turn ends, so its prompt asks it to send the first lines of its result to the chat at each turn end; when that cannot be asked, baton says so with a push, and «sigue» picks the part up. When nothing starts, baton sends the part to a live session of the run that it started, the one of the part just done, set to the part's approved model and effort, as a `per-plan` run would; a session it cannot lower to the row does not take it. With no such session, it asks you, with a push: start it from the desktop app, or say yes to running the part, and its reviews, as subagents of the chat, which it never does without your yes.
 - **Turns opened by another session.** A turn of the chat opened by another session's message (not its turn end), by the end of a background task or by a subagent cannot start a session either. The order is then: `start_session`, a card you click, the part sent to a live session of the run, and your answer last. A card that starts outside the plan's folder writes a `.write-check` first, so a folder the session cannot write stops the part at once.
+- **Seen live in the 0.6 run** (this plan's own run, with 0.5.0 installed; `docs/probes/0.6-app-results.md`, «Seen live in the 0.6 run»):
+  - from the person's turn, a start with the worktree as `cwd` written with `\` passed;
+  - from an automated turn, the same start was refused: «Nothing started: that folder is a worktree or lies inside a folder this session works in…». The retry without `cwd` started a session in the checkout, and the app then refused that session's writes into the worktree («Do not write to other sessions' worktrees from this session»). So in a worktree run, every later part went by message to the live session of the part before (D-81 step 3): four times, each delivered;
+  - a part sent that way runs at most at the chat's own effort;
+  - the first `archive_session`, with `session` set to the id, was denied because the app's hook changed it to the session's label. Repeated with the label, it was refused, because the session had live work (its Remote Control link). 0.6 sends the first call without `session` (D-100).
 - **A card at night** (B6). Each part after the first starts from an automated turn, and the app may refuse that start and leave a card that waits for your click; at night that is a wait of hours. The proposal says so in every run.
-- **Sessions opened ahead (`openAhead`) are a bet** (0.5, D-92). With `openAhead: n` in the profile, the launch opens the next `n` parts' sessions in your turn, where the app lets a chat start them, and each part then starts with a message, which an automated turn may send. It stays a bet until the app's probe S4 is measured (`docs/probes/0.4-app-results.md`: `no medida`), because nothing has yet shown how a waiting session behaves: what it costs while it waits (each holds 0.5 to 1 GB of memory, D-82), whether it expires or stops answering after hours, and whether a message from an automated turn wakes it and how it counts in the app's quota. baton covers what it can: a session that no longer answers, or one another chat opened, is stopped and its part starts as without the key; a part beyond the `n` starts as before. Its costs at the launch are known: `n` wakes of the chat (the waiting turns end at once) and `n` starts more in the messages since your last word, so the quota's «Continuar» comes `n` parts sooner; hence at most 3. Off by default.
+- **Sessions opened ahead (`openAhead`) are a bet** (0.5, D-92). With `openAhead: n` in the profile, the launch opens the next `n` parts' sessions in your turn, where the app lets a chat start them, and each part then starts with a message, which an automated turn may send. It stays a bet until the app's probe S4 is measured (`docs/probes/0.4-app-results.md` and `docs/probes/0.6-app-results.md`: `no medida`), because nothing has yet shown how a waiting session behaves: what it costs while it waits (each holds 0.5 to 1 GB of memory, D-82), whether it expires or stops answering after hours, and whether a message from an automated turn wakes it and how it counts in the app's quota. baton covers what it can: a session that no longer answers, or one another chat opened, is stopped and its part starts as without the key; a part beyond the `n` starts as before. Its costs at the launch are known: `n` wakes of the chat (the waiting turns end at once) and `n` starts more in the messages since your last word, so the quota's «Continuar» comes `n` parts sooner; hence at most 3. Off by default.
 - **The account's usage limit** (D-82). When the limit is reached, every session of the run stops until the reset the app names. baton takes it as a pause with that time, never as a failure: the part's session says so in its result (or baton reads it in the session's last lines), the run is `paused` with `resumeAt`, and a push tells you when. Without the row `usage-limit-wake`, nothing wakes the chat at the reset (whether a scheduled wake can be cancelled was not measured), so say «continúa» after it. With it (0.6, D-99, a bet until S5 is measured), the chat schedules one wake 5 minutes after the reset and resumes the run itself; any word of yours before then, a stop or a pause cancels it (`CronDelete`), and the state says so. The wake lives only while the app runs: after a restart, say «continúa». With no reset time known, or a reset more than 5 minutes past when baton sees the limit, nothing is scheduled.
 - **Messages «queued».** The app may answer a message to a session with «queued» (7 of 77 in `fase4a`): it is not lost, but nothing in that turn shows that the session took it. baton counts it as sent, notes it, and checks at the next event that the session took it; one that never opened a turn is the watchdog's stopped part, with one «continue» and then a question to you.
 
