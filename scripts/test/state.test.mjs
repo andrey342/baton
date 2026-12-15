@@ -1990,8 +1990,11 @@ test('the wake count does not hold at 9 with wake-cap delegated, and does withou
   assert.equal(at(capped, 0, 8, { wakePushedAt: 8 }), null);
   for (const n of [9, 10, 12, 14, 40]) assert.equal(at(capped, 0, n), null, `${n} wakes`);
   for (const n of [13, 18, 23]) assert.equal(at(capped, 0, n), 'push', `${n} wakes`);
-  // The messages still warn at 8 and hold at 9.
+  // The messages still warn at 8 and hold at 9; a warning and a push due together are one push with both.
   assert.equal(at(capped, 8, 20), 'warn');
+  assert.equal(at(capped, 8, 8), 'warn+push');
+  assert.equal(at(capped, 8, 13, { wakePushedAt: 13 }), 'warn');
+  assert.equal(at(capped, 8, 13, { warnedAt8: '2026-12-03T10:00:00Z' }), 'push');
   assert.equal(at(capped, 9, 20), 'hold');
   assert.equal(at(capped, 9, 0), 'hold');
   // A delegation of every row does not lift the cap: it is taken by name.

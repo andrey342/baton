@@ -549,7 +549,7 @@ function checkScheduledWake(state, errors) {
     else if (p.resumeAt !== w.resumeAt) errors.push('scheduledWake.resumeAt: the paused run\'s resumeAt; with none (null) no wake is scheduled (D-99)');
     if (w.endedAt !== null && w.endedAt !== undefined) errors.push('scheduledWake.endedAt: null while the wake is scheduled');
     // A reset seen late (the limit stops this chat too) leaves nothing to schedule: a wake already past never fires (review-3-r1, F-01).
-    if (typeof w.wakeAt === 'string' && typeof w.scheduledAt === 'string' && !(Date.parse(w.wakeAt) > Date.parse(w.scheduledAt))) errors.push('scheduledWake.wakeAt: later than scheduledAt; a reset already past schedules no wake (D-99)');
+    if (typeof w.wakeAt === 'string' && typeof w.scheduledAt === 'string' && !(Date.parse(w.wakeAt) > Date.parse(w.scheduledAt))) errors.push('scheduledWake.wakeAt: later than scheduledAt; a reset more than 5 minutes past schedules no wake (D-99)');
   } else {
     if (typeof w.endedAt !== 'string' || !TIME_RE.test(w.endedAt)) errors.push(`scheduledWake.endedAt: when it ${w.status === 'fired' ? 'fired' : 'was cancelled'}`);
     if (w.status === 'cancelled' && (typeof w.why !== 'string' || !w.why)) errors.push('scheduledWake.why: what cancelled it (the person\'s word, a stop or a pause)');
@@ -1839,9 +1839,10 @@ export function quotaOf(state) {
   const wakes = state.wakesSinceUser ?? 0;
   const capped = rowDelegated(state, WAKE_CAP);
   if (msgs >= 9 || (!capped && wakes >= 9)) return 'hold';
-  if ((msgs === 8 || (!capped && wakes === 8)) && !state.warnedAt8) return 'warn';
-  if (capped && wakes >= 8 && (wakes - 8) % 5 === 0 && state.wakePushedAt !== wakes) return 'push';
-  return null;
+  const push = capped && wakes >= 8 && (wakes - 8) % 5 === 0 && state.wakePushedAt !== wakes;
+  // Both due in the same write: one push carries both, so neither is lost (critic-3-r1, F-02).
+  if ((msgs === 8 || (!capped && wakes === 8)) && !state.warnedAt8) return push ? 'warn+push' : 'warn';
+  return push ? 'push' : null;
 }
 
 /** What the coordinator needs back after a write: the status and the quota (D10). */
