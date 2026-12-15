@@ -6,16 +6,16 @@ baton: mode=normal
 
 <!--
 Options on the `baton:` line, all optional, space-separated `key=value`:
-  mode=cheap|normal|thorough   where baton's model proposal starts (the profile's models.start otherwise); you approve the table
-  models=B:opus/high,C:sonnet  starting points for the implementer of the parts named; you approve the table
+  mode=cheap|normal|thorough   cheap or thorough: the profile's modes.<mode>, which the table compares with its recommendation in «Differs from»; normal changes nothing. You approve the table
+  models=B:opus/high,C:sonnet  your own rows for the implementer of the parts named, compared with baton's recommendation in «Differs from»; you approve the table
   delivery=branch|pr|merge|none   overrides the profile for this plan
   branch=<name>   work on this branch (an existing one, for a second iteration on an open pull request)
   base=<ref>      base branch for the worktree and the pull request (default: the profile's, else the current branch)
   branchCreatedBy=baton|hook|part:<id>|part:first   who makes this plan's branches (default: the profile's branch.createdBy)
   partHeading=<regex>   headings that are parts, with a named group id, for a plan numbered its own way (e.g. ^(?:\d+(?:\.\d+)*\s+)?(?<id>P\d+|CA)\b)
   decided=§5,§13   numbered sections that count as "Already decided"
-  finalReview=opus/high|off   the final review of the pull request before it is published (the profile's roles.finalReview otherwise)
-  finalReviewFirst=opus/xhigh  the model of that review's first round alone (only when the plan sets it; baton never proposes one)
+  finalReview=opus/high|off   the final review of the pull request before it is published: a row compared with baton's recommendation, or off
+  finalReviewFirst=opus/xhigh  that review's first round alone, compared with the first round baton recommends (or that it recommends none)
   scope=40 | scope=backend:300,frontend:30   the files you expect to deliver, per repo: a first delivery that grows past it asks before publishing
   reviewRounds=4   the review rounds of each part (the profile's reviewRounds otherwise, 3 by default)
   criticRounds=2   the Critic rounds of a part and the review rounds they open (the profile's criticRoundLimit otherwise, 3 by default)

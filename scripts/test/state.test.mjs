@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine } from '../state.mjs';
+import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -23,6 +23,7 @@ function proposedState() {
       checkout: 'C:/repo', runDir: 'C:/repo/.baton/runs/demo', iteration: 1, gates: [], install: '', reviewRounds: 3,
       coordinator: { sessionId: 'local_coord1', model: 'opus', effort: 'high' },
       repos: { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: null } },
+      pauseWorker: { model: 'opus', effort: 'medium' },
       parts: [
         { id: 'A', title: 'One', repos: ['root'], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
         { id: 'B', title: 'Two', repos: ['root'], implementer: { model: 'opus', effort: 'high', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
@@ -974,6 +975,7 @@ function resourceRun({ bUses = ['browser'] } = {}) {
       coordinator: { sessionId: 'local_coord1', model: 'opus', effort: 'high' },
       repos: { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: null } },
       resources: { 'docker-stack': 'exclusive', browser: ['playwright', 'builtin'] },
+      pauseWorker: { model: 'sonnet', effort: 'low' },
       parts: [
         { id: 'A', title: 'One', repos: ['root'], uses: ['docker-stack', 'browser'], pauses: [{ before: 'A.2', text: 'Parada antes de A.2', step: null }], implementer: { model: 'sonnet', effort: 'medium', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
         { id: 'B', title: 'Two', repos: ['root'], uses: bUses, implementer: { model: 'opus', effort: 'high', skills: [] }, reviewer: { model: 'opus', effort: 'high', skills: [] }, critic: null },
@@ -1713,8 +1715,19 @@ test('state.tabs: whoever opens a Terminal tab closes it, at its part\'s done or
 
 test('the pause worker\'s row is pauseWorker, never worker, and the standing delegations go to authority.delegated (L4, L10, D-89)', () => {
   const v = (st) => validateState(st, { now: new Date(NOW) });
-  // The proposal stores the table's row; without one the script sets sonnet medium.
-  assert.deepEqual(proposedState().pauseWorker, { model: 'sonnet', effort: 'medium' });
+  // The proposal stores the table's row; a 0.5 propose without one is refused, with no default filled in (D-97).
+  assert.deepEqual(proposedState().pauseWorker, { model: 'opus', effort: 'medium' });
+  const { pauseWorker: _pw, ...withoutRow } = proposedState();
+  const noRow = applyEvent(null, { event: 'propose', state: { ...withoutRow, status: undefined } }, { now: '2026-12-03T10:00:00Z' });
+  assert.equal(noRow.pauseWorker, undefined);
+  assert.ok(v(noRow).some((e) => /^pauseWorker: a 0\.5 state holds the pause worker's approved row/.test(e)));
+  const file = path.join(tmpDir(), 'state.json');
+  for (const pw of [undefined, { model: 'sonnet' }]) {
+    const state = { ...withoutRow, status: undefined };
+    if (pw) state.pauseWorker = pw;
+    assert.throws(() => applyFile(file, { event: 'propose', state }, { now: new Date(NOW) }), (e) => e.errors.some((x) => x.startsWith('pauseWorker: a 0.5 state')));
+    assert.equal(fs.existsSync(file), false);
+  }
   const haiku = applyEvent(null, { event: 'propose', state: { ...proposedState(), pauseWorker: { model: 'haiku', effort: 'low' } } }, { now: NOW });
   assert.deepEqual(haiku.pauseWorker, { model: 'haiku', effort: 'low' });
   assert.deepEqual(v(runningState()), []);
@@ -1801,6 +1814,77 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
   }
 });
 
+test('a row of neverDelegate is delegated only as an exception of one case, and credentials, credential-stores and permissions never (L12, D-101)', () => {
+  const v = (st) => validateState(st, { now: new Date(NOW) });
+  const never = ['ui-design', 'install-software'];
+  const plugin = { row: 'install-software', exception: 'updating the baton plugin', scope: 'updating the baton plugin', at: NOW, words: 'instala solo la actualización de baton' };
+  const withDelegated = (d) => applyEvent(runningState(), { event: 'update', set: { 'authority.neverDelegate': never, 'authority.delegated': [d] } }, { now: NOW });
+  // install-software with its exception passes, in a run and from the profile at the proposal.
+  assert.deepEqual(v(withDelegated(plugin)), []);
+  const atProposal = applyEvent(null, { event: 'propose', state: { ...proposedState(), authority: { neverDelegate: never, delegated: [{ ...plugin, from: 'profile' }] } } }, { now: NOW });
+  assert.deepEqual(v(atProposal), []);
+  // Without the exception it is refused; so is an empty one, and a scope wider than its one case.
+  const { exception: _e, ...noException } = plugin;
+  assert.ok(v(withDelegated(noException)).some((e) => /"install-software" is never delegated \(the profile's neverDelegate\) but as an exception/.test(e)));
+  assert.ok(v(withDelegated({ ...plugin, exception: ' ' })).some((e) => /delegated\[0\]\.exception: the one case/.test(e)));
+  assert.ok(v(withDelegated({ ...plugin, scope: 'any install' })).some((e) => /delegated\[0\]\.scope: an exception's scope is its one case/.test(e)));
+  // A row outside neverDelegate takes no exception.
+  assert.ok(v(withDelegated({ ...plugin, row: 'plan-pause' })).some((e) => /only a row of neverDelegate takes an exception/.test(e)));
+  // credentials, credential-stores and permissions with the exception are refused, even when the profile lists them in neverDelegate.
+  for (const row of ['credentials', 'credential-stores', 'permissions']) {
+    const st = applyEvent(runningState(), { event: 'update', set: { 'authority.neverDelegate': [...never, row], 'authority.delegated': [{ ...plugin, row }] } }, { now: NOW });
+    assert.ok(v(st).some((e) => e.includes(`"${row}" is never delegated, not even as an exception`)), row);
+  }
+});
+
+test('propose saves the version of the plugin that loads state.mjs, and the upgrade event writes an update of baton with the run alive (L11, D-101)', () => {
+  const v = (st) => validateState(st, { now: new Date(NOW) });
+  const pluginJson = JSON.parse(fs.readFileSync(path.join(here, '..', '..', '.claude-plugin', 'plugin.json'), 'utf8'));
+  // propose reads PLUGIN/.claude-plugin/plugin.json: the run starts with no update.
+  const proposed = proposedState();
+  assert.equal(proposed.pluginVersion, pluginJson.version);
+  assert.deepEqual(proposed.upgrades, []);
+  assert.equal(applyEvent(null, { event: 'propose', state: { ...proposedState() } }, { now: NOW, pluginVersion: '0.6.0' }).pluginVersion, '0.6.0');
+  // The same plugin: summary names no update, and an upgrade is refused.
+  const s = runningState();
+  assert.equal(summary(s, { pluginVersion: s.pluginVersion }).upgrade, undefined);
+  assert.throws(() => applyEvent(s, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: s.pluginVersion }), /still/);
+  // Another plugin loads it: summary says so, and the event saves before, after, time, who saw it and the profile changes.
+  const old = { ...s, pluginVersion: '0.5.0' };
+  assert.deepEqual(summary(old, { pluginVersion: '0.6.0' }).upgrade, { state: '0.5.0', loaded: '0.6.0' });
+  const up = applyEvent(old, { event: 'upgrade', by: 'version', applied: ['hooks.beforePart as a list'], pending: ['standingDelegations: the person writes them'] }, { now: NOW, pluginVersion: '0.6.0' });
+  assert.deepEqual(up.upgrades, [{ at: NOW, from: '0.5.0', to: '0.6.0', by: 'version', applied: ['hooks.beforePart as a list'], pending: ['standingDelegations: the person writes them'] }]);
+  assert.equal(up.pluginVersion, '0.6.0');
+  assert.deepEqual(v(up), []);
+  assert.equal(summary(up, { pluginVersion: '0.6.0' }).upgrade, undefined);
+  // The trace line says from and to (D-84).
+  assert.deepEqual(traceLine(up, { event: 'upgrade', by: 'version' }, NOW).upgrade, { from: '0.5.0', to: '0.6.0' });
+  // A state of 0.5 holds no pluginVersion: the person's word gives the version before, else null.
+  const v05 = structuredClone(s);
+  delete v05.pluginVersion; delete v05.upgrades;
+  assert.deepEqual(summary(v05, { pluginVersion: '0.6.0' }).upgrade, { state: null, loaded: '0.6.0' });
+  const fromWord = applyEvent(v05, { event: 'upgrade', by: 'person', from: '0.5.0' }, { now: NOW, pluginVersion: '0.6.0' });
+  assert.deepEqual(fromWord.upgrades[0], { at: NOW, from: '0.5.0', to: '0.6.0', by: 'person', applied: [], pending: [] });
+  assert.equal(applyEvent(v05, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: '0.6.0' }).upgrades[0].from, null);
+  // A run of 0.2 (version 1) is never upgraded in flight: no upgrade printed, the event refused.
+  const v1 = { ...v05, version: 1 };
+  assert.equal(summary(v1, { pluginVersion: '0.6.0' }).upgrade, undefined);
+  assert.throws(() => applyEvent(v1, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: '0.6.0' }), /only a version 2 run/);
+  // Refused: no "by", a "from" that is not the state's, a change that is not text; the fields are the event's alone.
+  assert.throws(() => applyEvent(old, { event: 'upgrade' }, { now: NOW, pluginVersion: '0.6.0' }), /needs "by"/);
+  assert.throws(() => applyEvent(old, { event: 'upgrade', by: 'person', from: '0.4.0' }, { now: NOW, pluginVersion: '0.6.0' }), /is not the state's pluginVersion/);
+  assert.throws(() => applyEvent(old, { event: 'upgrade', by: 'person', pending: [3] }, { now: NOW, pluginVersion: '0.6.0' }), /"pending" is a list/);
+  for (const k of ['pluginVersion', 'upgrades']) assert.throws(() => applyEvent(s, { event: 'update', set: { [k]: '0.9.0' } }, { now: NOW }), StateError, k);
+  // The validation: the last update's "to" is the state's pluginVersion, and each entry has its fields.
+  const off = structuredClone(up);
+  off.pluginVersion = '0.5.0';
+  assert.ok(v(off).some((e) => e.startsWith('pluginVersion: 0.5.0, but the last upgrade went to 0.6.0')));
+  const badEntry = structuredClone(up);
+  badEntry.upgrades[0] = { at: 'yesterday', from: '0.6.0', to: '0.6.0', by: 'chat', applied: 'x' };
+  const errs = v(badEntry);
+  for (const re of [/upgrades\[0\]\.at/, /upgrades\[0\]: from and to are the same/, /upgrades\[0\]\.by/, /upgrades\[0\]\.applied/, /upgrades\[0\]\.pending/]) assert.ok(errs.some((e) => re.test(e)), String(re));
+});
+
 test('the plan\'s reviewRounds=, criticRounds= and snapshot= reach the state, and an unpinned tool is a sheet review item (L15, 11, D-90)', () => {
   const v = (st) => validateState(st, { now: new Date(NOW) });
   const base = () => proposedState();
@@ -1848,4 +1932,162 @@ test('the plan\'s reviewRounds=, criticRounds= and snapshot= reach the state, an
   const badList = structuredClone(sheet);
   badList.sheetReview[0].list = 'latest';
   assert.ok(v(badList).some((e) => /^sheetReview.*\.list: "latest" is not one of .*unpinned/.test(e)));
+});
+
+// A run paused for the usage limit (36, D-82), and a delegation of a row by name (D-89).
+function pausedForLimit(resumeAt = '2999-01-01T03:00:00Z') {
+  const s = runningState();
+  s.status = 'paused';
+  s.parts.find((p) => p.id === 'A').status = 'paused';
+  s.paused = { at: '2026-12-03T11:00:00Z', from: 'running', parts: ['A'], next: null, held: [], waiting: null, reason: 'usage-limit', resumeAt };
+  return s;
+}
+function delegate(s, row, scope = 'this run') {
+  s.authority = { ...(s.authority || {}), delegated: [...(s.authority?.delegated || []), { row, scope, at: '2026-12-03T10:01:00Z', words: `delego ${row}` }] };
+  return s;
+}
+const WAKE = (over = {}) => ({ id: 'cron_1', resumeAt: '2999-01-01T03:00:00Z', wakeAt: '2999-01-01T03:05:00Z', scheduledAt: '2026-12-03T11:00:00Z', status: 'scheduled', endedAt: null, why: null, ...over });
+
+test('the usage limit\'s scheduled wake: only with usage-limit-wake delegated by name, five minutes after a known reset, at a run paused for the limit (L2, D-99)', () => {
+  const v = (s) => validateState(s);
+  const wakeErrors = (s) => v(s).filter((e) => e.startsWith('scheduledWake'));
+  // Without the row delegated, a wake is refused.
+  const none = pausedForLimit();
+  none.scheduledWake = WAKE();
+  assert.ok(wakeErrors(none).some((e) => e.includes('only with the row "usage-limit-wake" delegated')), JSON.stringify(v(none)));
+  // A delegation of every row does not cover it: it is taken by name.
+  const star = delegate(pausedForLimit(), '*', 'every delegable row');
+  star.scheduledWake = WAKE();
+  assert.ok(wakeErrors(star).some((e) => e.includes('"usage-limit-wake" delegated')));
+  // Delegated, or in the repo's allow, it holds; wakeAt may be in the future.
+  const ok = delegate(pausedForLimit(), 'usage-limit-wake');
+  ok.scheduledWake = WAKE();
+  assert.deepEqual(v(ok), []);
+  const allowed = pausedForLimit();
+  allowed.authority = { ...(allowed.authority || {}), allow: ['usage-limit-wake'] };
+  allowed.scheduledWake = WAKE();
+  assert.deepEqual(v(allowed), []);
+  // Five minutes after the reset, and the reset is the paused run's.
+  const early = delegate(pausedForLimit(), 'usage-limit-wake');
+  early.scheduledWake = WAKE({ wakeAt: '2999-01-01T03:00:00Z' });
+  assert.ok(wakeErrors(early).some((e) => e.startsWith('scheduledWake.wakeAt: five minutes after resumeAt')));
+  // With no reset known (null), nothing is scheduled.
+  const unknown = delegate(pausedForLimit(null), 'usage-limit-wake');
+  unknown.scheduledWake = WAKE();
+  assert.ok(wakeErrors(unknown).some((e) => e.startsWith('scheduledWake.resumeAt')));
+  // Only while the run is paused for the limit.
+  const running = delegate(runningState(), 'usage-limit-wake');
+  running.scheduledWake = WAKE();
+  assert.ok(wakeErrors(running).some((e) => e.includes('only while the run is paused for the usage limit')));
+  // Fired or cancelled, it says when, and a cancelled one why; neither needs the row any more.
+  const fired = runningState();
+  fired.scheduledWake = WAKE({ status: 'fired', endedAt: '2026-12-03T11:30:00Z' });
+  assert.deepEqual(v(fired), []);
+  const cancelled = runningState();
+  cancelled.scheduledWake = WAKE({ status: 'cancelled', endedAt: '2026-12-03T11:30:00Z', why: 'the person\'s word: «sigue»' });
+  assert.deepEqual(v(cancelled), []);
+  cancelled.scheduledWake.why = null;
+  assert.ok(wakeErrors(cancelled).some((e) => e.startsWith('scheduledWake.why')));
+  // A reset already past when it is seen schedules nothing: a wake at or before the time it was scheduled is refused.
+  const late = delegate(pausedForLimit('2026-12-03T10:00:00Z'), 'usage-limit-wake');
+  late.scheduledWake = WAKE({ resumeAt: '2026-12-03T10:00:00Z', wakeAt: '2026-12-03T10:05:00Z', scheduledAt: '2026-12-03T11:00:00Z' });
+  assert.ok(wakeErrors(late).some((e) => e.startsWith('scheduledWake.wakeAt: later than scheduledAt')), JSON.stringify(v(late)));
+  late.scheduledWake.scheduledAt = '2026-12-03T10:01:00Z';
+  assert.deepEqual(wakeErrors(late), []);
+  const noId = delegate(pausedForLimit(), 'usage-limit-wake');
+  noId.scheduledWake = WAKE({ id: '' });
+  assert.ok(wakeErrors(noId).some((e) => e.startsWith('scheduledWake.id')));
+  const badStatus = delegate(pausedForLimit(), 'usage-limit-wake');
+  badStatus.scheduledWake = WAKE({ status: 'pending' });
+  assert.ok(wakeErrors(badStatus).some((e) => e.startsWith('scheduledWake.status')));
+  const badTime = delegate(pausedForLimit(), 'usage-limit-wake');
+  badTime.scheduledWake = WAKE({ scheduledAt: 'now' });
+  assert.ok(wakeErrors(badTime).some((e) => e.startsWith('scheduledWake.scheduledAt')));
+  const notObj = delegate(pausedForLimit(), 'usage-limit-wake');
+  notObj.scheduledWake = 'cron_1';
+  assert.ok(wakeErrors(notObj).some((e) => e.startsWith('scheduledWake: null, or')));
+  // The summary names a scheduled wake, and no longer once it fired.
+  assert.deepEqual(summary(ok).scheduledWake, { id: 'cron_1', wakeAt: '2999-01-01T03:05:00Z' });
+  assert.equal(summary(fired).scheduledWake, undefined);
+  const scheduledEnded = delegate(pausedForLimit(), 'usage-limit-wake');
+  scheduledEnded.scheduledWake = WAKE({ endedAt: '2026-12-03T11:30:00Z' });
+  assert.ok(wakeErrors(scheduledEnded).some((e) => e.startsWith('scheduledWake.endedAt: null')));
+  // A new run starts with none.
+  assert.equal(proposedState().scheduledWake, null);
+  // The person's word cancels it in the same event, or is refused.
+  const spoken = delegate(pausedForLimit(), 'usage-limit-wake');
+  spoken.scheduledWake = WAKE();
+  assert.throws(() => applyEvent(spoken, { event: 'update', person: '¿cómo va?' }, { now: NOW }), /CronDelete it/);
+  const after = applyEvent(spoken, { event: 'update', person: '¿cómo va?', set: { 'scheduledWake.status': 'cancelled', 'scheduledWake.endedAt': '$now', 'scheduledWake.why': 'the person\'s word: ¿cómo va?' } }, { now: NOW });
+  assert.equal(after.scheduledWake.status, 'cancelled');
+  assert.equal(after.status, 'paused');
+});
+
+test('the scheduled wake\'s turn counts as a wake, resets no count, writes no presses entry and is traced as scheduled (L2, D-99)', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  const s = runningState();
+  s.messagesSinceUser = 2;
+  s.wakesSinceUser = 4;
+  fs.writeFileSync(file, JSON.stringify(s));
+  const presses = s.presses.length;
+  const out = applyFile(file, { event: 'update', wake: true, trace: { origin: 'scheduled', decision: 'scheduled wake after the usage limit' } }, { now: new Date(NOW) });
+  assert.equal(out.wakesSinceUser, 5);
+  assert.equal(out.messagesSinceUser, 2);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).presses.length, presses);
+  const line = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1);
+  assert.equal(line.origin, 'scheduled');
+  // It is never the person's: an event of that turn with "person" is refused, and nothing is written.
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => applyFile(file, { event: 'update', wake: true, person: 'sigue', trace: { origin: 'scheduled' } }), /not the person's/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  // In a state of 0.4 too (no coordinatorEvents), the scheduled turn is never the person's.
+  const old = runningState();
+  delete old.coordinatorEvents;
+  assert.throws(() => applyEvent(old, { event: 'update', wake: true, person: 'sigue', trace: { origin: 'scheduled' } }, { now: NOW }), /not the person's/);
+  // The person's word, later, resets the counts as always.
+  assert.equal(applyFile(file, { event: 'update', person: 'sigue' }).wakesSinceUser, 0);
+});
+
+test('the wake count does not hold at 9 with wake-cap delegated, and does without it; the messages hold at 9 always (L7, D-99)', () => {
+  const at = (s, msgs, wakes, extra = {}) => quotaOf({ ...s, messagesSinceUser: msgs, wakesSinceUser: wakes, warnedAt8: null, wakePushedAt: null, ...extra });
+  const plain = runningState();
+  assert.equal(at(plain, 0, 8), 'warn');
+  assert.equal(at(plain, 0, 9), 'hold');
+  assert.equal(at(plain, 9, 0), 'hold');
+  const capped = delegate(runningState(), 'wake-cap', 'the run');
+  // With the row: a push at 8 and every 5 after, once per count, and never a hold for the wakes.
+  assert.equal(at(capped, 0, 8), 'push');
+  assert.equal(at(capped, 0, 8, { wakePushedAt: 8 }), null);
+  for (const n of [9, 10, 12, 14, 40]) assert.equal(at(capped, 0, n), null, `${n} wakes`);
+  for (const n of [13, 18, 23]) assert.equal(at(capped, 0, n), 'push', `${n} wakes`);
+  // The messages still warn at 8 and hold at 9; a warning and a push due together are one push with both.
+  assert.equal(at(capped, 8, 20), 'warn');
+  assert.equal(at(capped, 8, 8), 'warn+push');
+  assert.equal(at(capped, 8, 13, { wakePushedAt: 13 }), 'warn');
+  assert.equal(at(capped, 8, 13, { warnedAt8: '2026-12-03T10:00:00Z' }), 'push');
+  assert.equal(at(capped, 9, 20), 'hold');
+  assert.equal(at(capped, 9, 0), 'hold');
+  // A delegation of every row does not lift the cap: it is taken by name.
+  assert.equal(at(delegate(runningState(), '*', 'every delegable row'), 0, 9), 'hold');
+  // Through apply: past 9 wakes with a push at 13; the person's word clears the push and the counts.
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, JSON.stringify({ ...capped, wakesSinceUser: 7 }));
+  let out = applyFile(file, { event: 'update', wake: true });
+  assert.equal(out.quota, 'push');
+  assert.equal(out.wakeCap, true);
+  assert.equal(applyFile(file, { event: 'update', set: { wakePushedAt: 8 } }).quota, null);
+  for (let n = 9; n <= 12; n += 1) assert.equal(applyFile(file, { event: 'update', wake: true }).quota, null, `${n} wakes`);
+  out = applyFile(file, { event: 'update', wake: true });
+  assert.equal(out.wakesSinceUser, 13);
+  assert.equal(out.quota, 'push');
+  applyFile(file, { event: 'update', set: { wakePushedAt: 13 } });
+  out = applyFile(file, { event: 'update', person: 'sigue' });
+  assert.equal(out.wakesSinceUser, 0);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).wakePushedAt, null);
+  // wakePushedAt is a count, or null.
+  const bad = runningState();
+  bad.wakePushedAt = 'eight';
+  assert.ok(validateState(bad).some((e) => e.startsWith('wakePushedAt')));
 });

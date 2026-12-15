@@ -5,7 +5,7 @@
 //   node batches.mjs check <batches.json> [--repo <name>=<path>] [--at-split]
 //   node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...]
 //                              [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review file>]
-//                              [--batch <batches.json>:<n>]
+//                              [--batch <batches.json>:<n>] [--after <sha> | --after <repo>=<sha> ...]
 //
 // `split` lists the files of `git diff --name-only <base>...HEAD` in each repo and deals them
 // into batches of at most `--size` files (25 by default), in path order, so a folder stays
@@ -29,6 +29,14 @@
 // scope is that batch of a batches file instead of the whole diff (an auditor's or the final
 // review's round, D-78). A run whose copy of `reviewer.md` asks for no inventory (launched
 // before 0.4) does not apply.
+// With `--after <sha>` (the result's `reviewedHead`, the HEAD the last round reviewed; one per
+// repo as `<repo>=<sha>` when the part has several), the commits after that round may only
+// annotate results (L8, D-98): every file changed in `<sha>..HEAD` must be in the `annotations:`
+// line of `result-<part>.md` in the run folder, else exit 1, as is an annotated file of a repo
+// with no `--after`; an annotated file that those commits added (not in the part's diff at `<sha>`)
+// and the inventory has no row for does not count as missing, while a file the round had in its
+// diff still needs its row; and the rows at random are read at `<sha>`, where the round read
+// them, not at HEAD (at HEAD when `<sha>` is not on the part's line, which is a reason itself).
 //
 // Each prints one JSON line. Exit 0: it holds (or does not apply); 1: it does not hold;
 // 2: it could not check (the usage, a repo git cannot read, no review file).
@@ -68,9 +76,14 @@ export function diffFiles(repoPath, from, to = 'HEAD') {
 
 const headOf = (repoPath) => git(repoPath, ['rev-parse', 'HEAD']).trim();
 
-/** A file's text at HEAD, or null when HEAD has no such file. */
-function fileAtHead(repoPath, file) {
-  return git(repoPath, ['show', `HEAD:${file}`], { allowFail: true });
+/** A file's text at HEAD (or at `ref`), or null when that commit has no such file. */
+function fileAtHead(repoPath, file, ref = 'HEAD') {
+  return git(repoPath, ['show', `${ref}:${file}`], { allowFail: true });
+}
+
+/** Whether `older` is `newer` or one of its ancestors. */
+function isAncestor(repoPath, older, newer) {
+  return git(repoPath, ['merge-base', '--is-ancestor', older, newer], { allowFail: true }) !== null;
 }
 
 // ---------------------------------------------------------------- batches
@@ -473,11 +486,52 @@ export function batchFiles(spec) {
   return (b.files || []).map((f) => ({ repo: f.repo, path: f.path }));
 }
 
-export function inventory(runFolder, part, repos, { file, skills = [], sample = 2, seed, batch } = {}) {
+/**
+ * The keys (`repo:path`) of a result's `annotations:` line (L8, D-98): entries split by `;`,
+ * each `<file> ← <source>[, <source>…]` (`<-` too), the file `<repo>:<path>` when the prefix
+ * before its first `:` names a repo, else the path of the only repo; backticks are taken off.
+ * No such line: an empty list.
+ */
+export function parseAnnotations(text, repoNames) {
+  const line = String(text).split(/\r?\n/).find((l) => /^\s*annotations:/i.test(l));
+  if (!line) return [];
+  const keys = [];
+  for (const entry of line.replace(/^\s*annotations:\s*/i, '').split(';')) {
+    const name = unquote(entry.split(/←|<-/)[0]).replace(/\\/g, '/');
+    if (!name || /^none$/i.test(name)) continue;
+    const colon = name.indexOf(':');
+    if (colon > 0 && repoNames.includes(name.slice(0, colon))) keys.push(`${name.slice(0, colon)}:${unquote(name.slice(colon + 1))}`);
+    else if (repoNames.length === 1) keys.push(`${repoNames[0]}:${name}`);
+    else throw new UsageError(`annotations: ${name} names no repo of the part (write it <repo>:<path>)`);
+  }
+  return keys;
+}
+
+/** `--after` values: one bare sha for a part of one repo, else `<repo>=<sha>` for each repo. */
+export function parseAfter(specs, repos) {
+  const out = {};
+  for (const spec of specs) {
+    const eq = spec.indexOf('=');
+    if (eq > 0) {
+      const name = spec.slice(0, eq);
+      if (!repos.some((r) => r.name === name)) throw new UsageError(`--after ${spec}: ${name} is not a --repo`);
+      out[name] = spec.slice(eq + 1);
+    } else if (repos.length === 1) {
+      out[repos[0].name] = spec;
+    } else {
+      throw new UsageError(`--after ${spec}: with several repos write it <repo>=<sha>`);
+    }
+  }
+  for (const [name, sha] of Object.entries(out)) if (!sha) throw new UsageError(`--after ${name}=: the commit is missing`);
+  return out;
+}
+
+export function inventory(runFolder, part, repos, { file, skills = [], sample = 2, seed, batch, after = {} } = {}) {
   const copy = path.join(runFolder, 'reviewer.md');
   if (fs.existsSync(copy) && !/###\s+Inventory\b/.test(fs.readFileSync(copy, 'utf8'))) {
     return { applies: false, why: `${copy} asks for no inventory (a run launched before 0.4)` };
   }
+  if (Object.keys(after).length && batch) throw new UsageError('--after and --batch do not go together');
   let target = file;
   if (!target) {
     const rounds = reviewFiles(runFolder, part);
@@ -488,11 +542,51 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
   }
   if (!fs.existsSync(target)) throw new UsageError(`no ${target}`);
   const byName = Object.fromEntries(repos.map((r) => [r.name, r]));
-  const diff = batch ? batchFiles(batch) : filesOf(repos, 'ref');
-  const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p) : null);
+  let diff = batch ? batchFiles(batch) : filesOf(repos, 'ref');
   const inv = parseInventory(fs.readFileSync(target, 'utf8'));
   const random = seed === undefined ? Math.random : rng(seed);
-  return { applies: true, file: path.basename(target), ...(batch ? { batch } : {}), ...checkInventory(inv, diff, { readAtHead, skills, sample, random }) };
+  if (!Object.keys(after).length) {
+    const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p) : null);
+    return { applies: true, file: path.basename(target), ...(batch ? { batch } : {}), ...checkInventory(inv, diff, { readAtHead, skills, sample, random }) };
+  }
+  // --after (L8, D-98): the commits after the last round touch only the files of `annotations:`.
+  const resultFile = path.join(runFolder, `result-${part}.md`);
+  const annotated = fs.existsSync(resultFile) ? parseAnnotations(fs.readFileSync(resultFile, 'utf8'), repos.map((r) => r.name)) : [];
+  const afterReasons = [];
+  const changedAfter = [];
+  const reviewedDiff = new Set(); // the part's files as the last round read them, at reviewedHead
+  const readAt = {}; // only a sha on the part's line, between its start and HEAD, is read
+  for (const [name, sha] of Object.entries(after)) {
+    const r = byName[name];
+    if (!isAncestor(r.path, r.ref, sha)) afterReasons.push(`--after ${name}=${sha} is not at or after the part's start ${r.ref}`);
+    else if (!isAncestor(r.path, sha, 'HEAD')) afterReasons.push(`--after ${name}=${sha} is not HEAD or an ancestor of it`);
+    else {
+      readAt[name] = sha;
+      for (const p of diffFiles(r.path, sha)) changedAfter.push(`${name}:${p}`);
+      for (const p of diffFiles(r.path, r.ref, sha)) reviewedDiff.add(`${name}:${p}`);
+    }
+  }
+  const unannotated = changedAfter.filter((k) => !annotated.includes(k));
+  if (unannotated.length) afterReasons.push(`changed after the last round and not in annotations: ${unannotated.join(', ')}`);
+  const noAfter = annotated.filter((k) => !(k.slice(0, k.indexOf(':')) in after));
+  if (noAfter.length) afterReasons.push(`annotated in a repo with no --after: ${noAfter.join(', ')}`);
+  // Only a file the annotations added after the last round, with no row, is not missing: one the
+  // round had in its diff keeps needing its row, annotated or not.
+  const rowKeys = new Set(inv.found ? inv.rows.map(key) : []);
+  const excused = (k) => annotated.includes(k) && changedAfter.includes(k) && !reviewedDiff.has(k) && !rowKeys.has(k);
+  diff = diff.filter((f) => !excused(key(f)));
+  // The rows at random are read where the round read them (at HEAD when that sha does not hold).
+  const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p, readAt[repo] || 'HEAD') : null);
+  const verdict = checkInventory(inv, diff, { readAtHead, skills, sample, random });
+  const reasons = [...verdict.reasons, ...afterReasons];
+  return {
+    applies: true,
+    file: path.basename(target),
+    ...verdict,
+    ok: reasons.length === 0,
+    reasons,
+    after: { reviewedHead: after, changed: changedAfter, annotated, unannotated },
+  };
 }
 
 // ---------------------------------------------------------------- the command line
@@ -500,7 +594,7 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
 const USAGE = `usage:
   node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>] [--only <list>]
   node batches.mjs check <batches.json> [--repo <name>=<path>] [--at-split]
-  node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...] [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review>] [--batch <batches.json>:<n>]`;
+  node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...] [--skills <a,b>] [--sample <n>] [--seed <n>] [--file <review>] [--batch <batches.json>:<n>] [--after <sha> | --after <repo>=<sha> ...]`;
 
 /** `<name>=<path>@<ref>`; the ref after the last `@`, which a commit or a branch never holds. */
 export function parseRepo(spec, { needRef = true } = {}) {
@@ -516,18 +610,18 @@ export function parseRepo(spec, { needRef = true } = {}) {
   return { name, path: rest, ref };
 }
 
-const VALUED = new Set(['--repo', '--size', '--out', '--skills', '--sample', '--seed', '--file', '--only', '--batch']);
+const VALUED = new Set(['--repo', '--size', '--out', '--skills', '--sample', '--seed', '--file', '--only', '--batch', '--after']);
 
 export function main(argv) {
   const [cmd, ...rest] = argv;
-  const opts = { repo: [] };
+  const opts = { repo: [], after: [] };
   const args = [];
   try {
     for (let n = 0; n < rest.length; n += 1) {
       const a = rest[n];
       if (VALUED.has(a)) {
         if (rest[n + 1] === undefined) throw new UsageError(`${a} needs a value`);
-        if (a === '--repo') opts.repo.push(rest[n + 1]); else opts[a.slice(2)] = rest[n + 1];
+        if (a === '--repo' || a === '--after') opts[a.slice(2)].push(rest[n + 1]); else opts[a.slice(2)] = rest[n + 1];
         n += 1;
       } else if (a === '--at-split') {
         opts.atSplit = true;
@@ -568,7 +662,8 @@ export function main(argv) {
       const repos = opts.repo.map((s) => parseRepo(s));
       const skills = opts.skills ? opts.skills.split(',').map((s) => s.trim()).filter(Boolean) : [];
       const seed = opts.seed === undefined ? undefined : whole('seed', 0);
-      out = inventory(args[0], args[1], repos, { file: opts.file, skills, sample: whole('sample', 2), seed, batch: opts.batch });
+      const after = parseAfter(opts.after, repos);
+      out = inventory(args[0], args[1], repos, { file: opts.file, skills, sample: whole('sample', 2), seed, batch: opts.batch, after });
       ok = out.applies === false || out.ok;
     } else {
       throw new UsageError('wrong arguments');

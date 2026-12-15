@@ -66,6 +66,8 @@ Save each answer verbatim as `{{workerRunDir}}/review-<part>-r<n>.md`: by copy o
 
 Save each answer verbatim as `{{workerRunDir}}/critic-<part>-r<n>.md`, the same way. A FAIL with findings, all of them P3, is a PASS with notes (70): fix the notes and run one more review round, which checks them, without the Critic again. A FAIL is closed by fixing its findings, one more review round and the Critic again, until it reads PASS: at most {{criticRoundLimit}} Critic rounds. The review rounds a Critic round opens (every review round after the part's first Critic round: the check of a FAIL's fixes or of a PASS's notes, and each round a NO sends back after it) do not count toward the part's {{reviewRounds}}: they count apart, at most {{criticRoundLimit}}, each prompted as "Round <n>, opened by Critic round <m>" and marked `(critic)` in the result's `reviews:` line, so a FAIL after the part's last review round still opens its own (L13, D-88), as step 5 of "The review loop" in `implementer.md` says. Review rounds, Critic rounds and the review rounds the Critic opened are counted apart.
 
+The run's findings register (`findings.jsonl`, `scripts/findings.mjs log`) is the coordinating chat's: it logs the part's rounds at each event that reads them, and the register is complete at the part's `done`, not before (L3, D-98). Your review and your Critic run in the same turn, so their findings reach it when that turn ends: no Critic checks the register, and a part's acceptance never asks it to.
+
 ## For the final review
 
 {{finalReview}}

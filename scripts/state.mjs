@@ -51,13 +51,40 @@ export const WORKER = 'worker';
 // What the event field `lock` does with a resource (D-95): the worker takes and releases its own; a part
 // lends what it holds to the worker while it is stopped at a pause inside it, and recovers it.
 export const LOCK_OPS = ['take', 'release', 'lend', 'recover'];
-export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
+export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update', 'upgrade'];
+// Who noticed an update of baton with the run alive (L11, D-101): the person's word that they updated it,
+// or the coordinator, seeing the loaded plugin.json's version differ from the state's `pluginVersion`.
+export const UPGRADE_BY = ['person', 'version'];
+// The rows no exception ever opens (L12, D-101): the person's secrets and baton's own settings (D-14).
+export const NEVER_EXCEPTED = ['credentials', 'credential-stores', 'permissions'];
+
+/**
+ * The version of the plugin that loads this script: `version` of PLUGIN/.claude-plugin/plugin.json,
+ * the folder above `scripts/` (L11, D-101). Null when it cannot be read.
+ */
+export function loadedPluginVersion() {
+  try {
+    const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.claude-plugin', 'plugin.json');
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')).version;
+    return typeof v === 'string' && v ? v : null;
+  } catch {
+    return null;
+  }
+}
 export const REOPEN_KINDS = ['fix', 'addendum'];
 // The trace (12, D-84): each event applied adds a line to events.jsonl, next to state.json, with
 // what opened the turn (`origin`), what was decided, and how a part's session was reached (`start`).
 // person: a message or button of the person (a /baton:status included); session: another session's
-// turn end or message; notification: a subagent's, a task's or a Monitor's notice in this chat.
-export const TRACE_ORIGINS = ['person', 'session', 'notification'];
+// turn end or message; notification: a subagent's, a task's or a Monitor's notice in this chat;
+// scheduled: the one wake this chat scheduled itself for the usage limit's reset (L2, D-99), never the person.
+export const TRACE_ORIGINS = ['person', 'session', 'notification', 'scheduled'];
+// The scheduled wake of the usage limit (L2, D-99): scheduled, then fired or cancelled.
+export const WAKE_STATUSES = ['scheduled', 'fired', 'cancelled'];
+// The scheduled wake fires this long after the reset the app named, so the limit is over when it runs.
+export const WAKE_AFTER_RESET_MS = 5 * 60 * 1000;
+// The rows of 0.6 that are off until the person delegates them by name (D-99): a bet until their probe is measured.
+export const USAGE_LIMIT_WAKE = 'usage-limit-wake';
+export const WAKE_CAP = 'wake-cap';
 // start_session, the card, a message to a live session of the run, create_session, the implementer
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
@@ -71,7 +98,7 @@ export const COORDINATOR_EVENTS = ['proposal', 'launch'];
 const USAGE_ENTRY_RE = /^([rc])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)(\s*\(claude -p\))?$/i;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
-const FUTURE_ALLOWED = new Set(['resumeAt']);
+const FUTURE_ALLOWED = new Set(['resumeAt', 'wakeAt']);
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const RUN_ID_MAX = 40;
@@ -81,7 +108,7 @@ const SESSION_NAME_MAX = 24;
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks']);
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades']);
 const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
 
 export class StateError extends Error {
@@ -482,10 +509,9 @@ function criticSets(part) {
  * `authority.delegated` in a 0.5 state (L4, D-89): each entry `{ row, scope, at, words }`, the person's
  * words verbatim; a standing delegation of the profile (`standingDelegations`) also carries
  * `from: "profile"`. A row that is never delegated is refused, whoever wrote it: credentials,
- * credential-stores and permissions always, and the profile's neverDelegate.
+ * credential-stores and permissions always (NEVER_EXCEPTED), and the profile's neverDelegate unless the
+ * entry is an exception of one case (`exception`, L12, D-101).
  */
-const NEVER_DELEGATED = ['credentials', 'credential-stores', 'permissions'];
-
 function checkDelegated(state, errors) {
   const a = state.authority;
   if (a === undefined || a === null) return;
@@ -499,14 +525,90 @@ function checkDelegated(state, errors) {
   }
   if (a.delegated === undefined) return;
   if (!Array.isArray(a.delegated)) { errors.push('authority.delegated: must be a list'); return; }
-  const never = new Set([...NEVER_DELEGATED, ...(Array.isArray(a.neverDelegate) ? a.neverDelegate : [])]);
+  const profileNever = new Set(Array.isArray(a.neverDelegate) ? a.neverDelegate : []);
   a.delegated.forEach((d, n) => {
     const at = `authority.delegated[${n}]`;
     if (!isObj(d)) { errors.push(`${at}: must be { row, scope, at, words }`); return; }
     for (const k of ['row', 'scope', 'at', 'words']) if (typeof d[k] !== 'string' || !d[k]) errors.push(`${at}.${k}: missing (a delegation is { row, scope, at, words }, D-89)`);
     if (d.from !== undefined && d.from !== 'profile') errors.push(`${at}.from: "profile" for a standing delegation of the profile, else left out (D-89)`);
-    if (typeof d.row === 'string' && never.has(d.row)) errors.push(`${at}.row: "${d.row}" is never delegated (supervisor.md; D-89)`);
+    if (typeof d.row !== 'string') return;
+    // An exception to neverDelegate (L12, D-101): a row of the profile's neverDelegate is delegated only
+    // with `exception`, the one case it opens ("updating the baton plugin" for install-software), and
+    // `scope` that same text; credentials, credential-stores and permissions never.
+    const hasException = d.exception !== undefined;
+    if (NEVER_EXCEPTED.includes(d.row)) {
+      errors.push(`${at}.row: "${d.row}" is never delegated${hasException ? ', not even as an exception' : ''} (supervisor.md; D-89, D-101)`);
+      return;
+    }
+    if (hasException && (typeof d.exception !== 'string' || !d.exception.trim())) errors.push(`${at}.exception: the one case the exception opens, in a few words (D-101)`);
+    else if (hasException && !profileNever.has(d.row)) errors.push(`${at}.exception: only a row of neverDelegate takes an exception; "${d.row}" is delegated without one (D-101)`);
+    // A single case: the scope is the exception itself, never wider ("*", every install, …).
+    else if (hasException && d.scope !== d.exception) errors.push(`${at}.scope: an exception's scope is its one case, the same text as "exception" ("${d.exception}"), and no more (D-101)`);
+    else if (!hasException && profileNever.has(d.row)) errors.push(`${at}.row: "${d.row}" is never delegated (the profile's neverDelegate) but as an exception, with "exception" naming its one case and a scope of that case alone (supervisor.md; D-89, D-101)`);
   });
+}
+
+/**
+ * Whether the person handed this row over by name (D-99): `authority.allow` (the repo's), or an entry
+ * of `authority.delegated` for that row, their own or a standing one of the profile. A delegation of
+ * every row (`*`) does not cover the rows of 0.6 that are off by default: they are a bet, taken by name.
+ */
+export function rowDelegated(state, row) {
+  const a = isObj(state.authority) ? state.authority : {};
+  if (Array.isArray(a.allow) && a.allow.includes(row)) return true;
+  return Array.isArray(a.delegated) && a.delegated.some((d) => isObj(d) && d.row === row);
+}
+
+/**
+ * `pluginVersion` and `upgrades` (L11, D-101): the version of the plugin that proposed the run (null when its
+ * plugin.json could not be read; absent in a state written before 0.6), and each update of baton with the
+ * run alive, `{ at, from, to, by, applied, pending }`, written only by the `upgrade` event. The last one's
+ * `to` is the state's `pluginVersion`.
+ */
+function checkUpgrades(state, errors) {
+  if (state.pluginVersion !== undefined && state.pluginVersion !== null && (typeof state.pluginVersion !== 'string' || !state.pluginVersion)) errors.push('pluginVersion: the version of the plugin that proposed the run (its plugin.json), or null');
+  if (state.upgrades === undefined) return;
+  if (!Array.isArray(state.upgrades)) { errors.push('upgrades: a list of the updates of baton with the run alive (D-101)'); return; }
+  state.upgrades.forEach((u, n) => {
+    const at = `upgrades[${n}]`;
+    if (!isObj(u)) { errors.push(`${at}: must be { at, from, to, by, applied, pending }`); return; }
+    if (typeof u.at !== 'string' || !TIME_RE.test(u.at)) errors.push(`${at}.at: when it was written, ISO-8601 UTC`);
+    if (u.from !== null && (typeof u.from !== 'string' || !u.from)) errors.push(`${at}.from: the version before, or null when the state did not hold it`);
+    if (typeof u.to !== 'string' || !u.to) errors.push(`${at}.to: the version after`);
+    else if (u.from === u.to) errors.push(`${at}: from and to are the same version`);
+    if (!UPGRADE_BY.includes(u.by)) errors.push(`${at}.by: one of ${UPGRADE_BY.join(', ')}`);
+    for (const k of ['applied', 'pending']) if (!Array.isArray(u[k]) || u[k].some((x) => typeof x !== 'string' || !x)) errors.push(`${at}.${k}: a list of profile changes, each a short text`);
+  });
+  const last = state.upgrades[state.upgrades.length - 1];
+  if (isObj(last) && typeof last.to === 'string' && state.pluginVersion !== last.to) errors.push(`pluginVersion: ${state.pluginVersion ?? 'none'}, but the last upgrade went to ${last.to}`);
+}
+
+/**
+ * `scheduledWake` (L2, D-99): null, or the one wake this chat scheduled for the usage limit's reset,
+ * `{ id, resumeAt, wakeAt, scheduledAt, status, endedAt, why }`. Scheduled only with the row
+ * `usage-limit-wake` delegated, at a run paused for the usage limit with a known reset, five minutes
+ * after it; then fired (its turn came) or cancelled (the person's word before it, a stop or a pause).
+ */
+function checkScheduledWake(state, errors) {
+  const w = state.scheduledWake;
+  if (w === undefined || w === null) return;
+  if (!isObj(w)) { errors.push('scheduledWake: null, or { id, resumeAt, wakeAt, scheduledAt, status, endedAt, why }'); return; }
+  if (typeof w.id !== 'string' || !w.id) errors.push('scheduledWake.id: the id CronCreate gave, which CronDelete takes');
+  for (const k of ['resumeAt', 'wakeAt', 'scheduledAt']) if (typeof w[k] !== 'string' || !TIME_RE.test(w[k])) errors.push(`scheduledWake.${k}: a time in UTC`);
+  if (!WAKE_STATUSES.includes(w.status)) { errors.push(`scheduledWake.status: one of ${WAKE_STATUSES.join(', ')}`); return; }
+  if (typeof w.resumeAt === 'string' && typeof w.wakeAt === 'string' && Date.parse(w.wakeAt) - Date.parse(w.resumeAt) !== WAKE_AFTER_RESET_MS) errors.push('scheduledWake.wakeAt: five minutes after resumeAt, the reset the app named (D-99)');
+  if (w.status === 'scheduled') {
+    if (!rowDelegated(state, USAGE_LIMIT_WAKE)) errors.push(`scheduledWake: a wake is scheduled only with the row "${USAGE_LIMIT_WAKE}" delegated (authority.delegated or allow, by name; D-99)`);
+    const p = state.paused;
+    if (state.status !== 'paused' || !isObj(p) || p.reason !== 'usage-limit') errors.push('scheduledWake: a wake is scheduled only while the run is paused for the usage limit (D-99)');
+    else if (p.resumeAt !== w.resumeAt) errors.push('scheduledWake.resumeAt: the paused run\'s resumeAt; with none (null) no wake is scheduled (D-99)');
+    if (w.endedAt !== null && w.endedAt !== undefined) errors.push('scheduledWake.endedAt: null while the wake is scheduled');
+    // A reset seen late (the limit stops this chat too) leaves nothing to schedule: a wake already past never fires (review-3-r1, F-01).
+    if (typeof w.wakeAt === 'string' && typeof w.scheduledAt === 'string' && !(Date.parse(w.wakeAt) > Date.parse(w.scheduledAt))) errors.push('scheduledWake.wakeAt: later than scheduledAt; a reset more than 5 minutes past schedules no wake (D-99)');
+  } else {
+    if (typeof w.endedAt !== 'string' || !TIME_RE.test(w.endedAt)) errors.push(`scheduledWake.endedAt: when it ${w.status === 'fired' ? 'fired' : 'was cancelled'}`);
+    if (w.status === 'cancelled' && (typeof w.why !== 'string' || !w.why)) errors.push('scheduledWake.why: what cancelled it (the person\'s word, a stop or a pause)');
+  }
 }
 
 function checkCriticRounds(state, part, label, errors) {
@@ -693,7 +795,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (v05) {
     // The pause worker's approved row (L10, D-89). `worker` is the one session of a 0.2 state, never this.
     const w = state.pauseWorker;
-    if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort } (the profile\'s roles.pauseWorker, else sonnet medium; D-89)');
+    if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort }, the one the table recommended and the proposal wrote (D-89, D-97)');
     if (state.worker !== undefined) errors.push('worker: the one session of a 0.2 state (version 1); the pause worker\'s row is pauseWorker (D-89)');
     checkDelegated(state, errors);
   }
@@ -820,6 +922,10 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       else if (p.reason === 'usage-limit' && p.resumeAt !== null && (typeof p.resumeAt !== 'string' || !TIME_RE.test(p.resumeAt))) errors.push('paused.resumeAt: a pause for the usage limit holds the reset\'s time, or null when the app gave none');
     }
   }
+  checkScheduledWake(state, errors);
+  // The wake count the last push past the cap was sent at (L7, D-99), null with none since the person's word.
+  if (state.wakePushedAt !== undefined && state.wakePushedAt !== null && !isCount(state.wakePushedAt)) errors.push('wakePushedAt: the wake count the last push was sent at, or null');
+  checkUpgrades(state, errors);
   if (state.status === 'closing') {
     // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
     if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
@@ -938,6 +1044,7 @@ function personSpoke(state, what, now, turn = null) {
   state.messagesSinceUser = 0;
   state.wakesSinceUser = 0;
   state.warnedAt8 = null;
+  if (state.wakePushedAt !== undefined) state.wakePushedAt = null;
   addPress(state, what, now, turn);
 }
 
@@ -960,8 +1067,10 @@ function pressOf(ev) {
  * writes it (`person`, or the yes in `words`). A second event of the turn passes, adding nothing.
  */
 function checkTurn(s, ev) {
-  if (!isV05(s)) return;
   const t = isObj(ev.trace) ? ev.trace : {};
+  // The scheduled wake's turn (L2, D-99) is not the person's, in a state of any version: it resets no count and writes no presses entry.
+  if (t.origin === 'scheduled' && pressOf(ev) !== null) throw new StateError('the scheduled wake\'s turn ("trace.origin": "scheduled") is not the person\'s: no "person" or yes in "words" (D-99)');
+  if (!isV05(s)) return;
   if (t.origin !== 'person') return;
   if (typeof t.turn !== 'string' || !t.turn) throw new StateError('an event of the person\'s turn ("trace.origin": "person") names its turn: "trace.turn"');
   if (pressOf(ev) !== null) return;
@@ -1056,6 +1165,8 @@ export function traceLine(state, ev, now) {
     coordinator: state.coordinator?.sessionId ?? null,
     // The resources held after the event, when any is (D-95).
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
+    // An update of baton with the run alive (L11, D-101): the line says from and to; the state's `upgrades` keeps the whole entry.
+    ...(ev.event === 'upgrade' && Array.isArray(state.upgrades) && isObj(state.upgrades.at(-1)) ? { upgrade: { from: state.upgrades.at(-1).from, to: state.upgrades.at(-1).to } } : {}),
   };
 }
 
@@ -1063,7 +1174,7 @@ export function traceLine(state, ev, now) {
  * Apply one event to a state (a copy is returned; the input is not changed).
  * `state` is null for "propose" on a run folder with no state yet.
  */
-export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
+export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = loadedPluginVersion() } = {}) {
   if (!isObj(rawEvent)) throw new StateError('the event must be a JSON object');
   const ev = replaceNow(rawEvent, now);
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
@@ -1118,8 +1229,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     if (s.snapshotRepos === undefined) s.snapshotRepos = null;
     // The sessions the launch opens ahead (40, D-92): the profile's openAhead, else 0, which changes nothing.
     if (s.openAhead === undefined || s.openAhead === null) s.openAhead = 0;
-    // The pause worker's row (L10, D-89): the proposal's, from the profile's roles.pauseWorker, else sonnet medium.
-    if (!isObj(s.pauseWorker)) s.pauseWorker = { model: 'sonnet', effort: 'medium' };
+    // The pause worker's row (L10, D-89) is the table's recommendation, always in the proposal (D-97): the validation refuses a propose without it.
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
     if (!Array.isArray(s.tabs)) s.tabs = [];
     // The run's resources (D-95): the profile's, which the proposal copies, else none; no one holds any yet.
@@ -1128,7 +1238,14 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.messagesSinceUser = 0;
     s.wakesSinceUser = 0;
     s.warnedAt8 = null;
+    // The push past the wake cap (L7, D-99) and the usage limit's scheduled wake (L2, D-99): none yet.
+    s.wakePushedAt = null;
+    s.scheduledWake = null;
     s.lastSentAt = null;
+    // The version of the plugin that proposes the run, from its plugin.json, beside the schema's `version`,
+    // so an update of baton with the run alive is seen and written down (`upgrades`, L11, D-101).
+    s.pluginVersion = pluginVersion;
+    s.upgrades = [];
     // `presses` holds the person's messages alone; the proposal and the launch are the coordinator's
     // (D-86). A proposal of 0.4 proposed again moves its own into `coordinatorEvents`, which marks the state 0.5.
     const kept = before ? before.presses || [] : [];
@@ -1300,6 +1417,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
 
   if (ev.event === 'addendum') applyAddendum(s, ev, now);
   if (ev.event === 'reopen') applyReopen(s, ev, now);
+  if (ev.event === 'upgrade') applyUpgrade(s, ev, now, pluginVersion);
   if (ev.lock !== undefined) applyLock(s, ev.lock, now);
 
   // ---- what any event may carry
@@ -1339,6 +1457,11 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
       guard(k, PROTECTED, '"set"');
       setPath(s, k, v);
     }
+  }
+  // The person's word cancels the usage limit's scheduled wake (L2, D-99): CronDelete first, then the
+  // same STATE says so. A word that leaves it scheduled is refused, so the wake never resumes a run the person spoke in.
+  if (ev.person !== undefined && isObj(s.scheduledWake) && s.scheduledWake.status === 'scheduled') {
+    throw new StateError('the person spoke while the usage limit\'s wake is scheduled: CronDelete it, then "set" scheduledWake.status "cancelled", endedAt and why in this same event (D-99)');
   }
   if (ev.parts !== undefined) {
     if (!isObj(ev.parts)) throw new StateError('"parts" is an object of part id → { "dotted.path": value }');
@@ -1662,6 +1785,34 @@ function addedPart(s, p, kind, now) {
 }
 
 /**
+ * `upgrade` (L11, D-101): baton was updated with the run alive. `by` says who noticed it: "person" (their
+ * word that they updated it) or "version" (the loaded plugin.json's version differs from the state's
+ * `pluginVersion`). The version before is the state's `pluginVersion`, or `from` for a state written before
+ * 0.6, which holds none; the version after is the plugin that loads this script. `applied` and `pending`
+ * are the profile changes the new version names ("Upgrading" in the README) that the profile already has
+ * and that it lacks, each a short text; the person writes the profile, never the coordinator (L6).
+ * The entry goes to `upgrades`, and `pluginVersion` becomes the new one.
+ */
+function applyUpgrade(s, ev, now, loaded) {
+  if (s.version !== 2) throw new StateError('only a version 2 run records an update of baton: a run of 0.2 is written back in its own version (D-101)');
+  if (!UPGRADE_BY.includes(ev.by)) throw new StateError(`"upgrade" needs "by": ${UPGRADE_BY.map((b) => `"${b}"`).join(' or ')} (D-101)`);
+  if (typeof loaded !== 'string' || !loaded) throw new StateError('"upgrade": the plugin.json of the plugin that runs this script has no version');
+  const stored = typeof s.pluginVersion === 'string' && s.pluginVersion ? s.pluginVersion : null;
+  if (ev.from !== undefined && (typeof ev.from !== 'string' || !ev.from)) throw new StateError('"from" is the version before, as text');
+  if (ev.from !== undefined && stored !== null && ev.from !== stored) throw new StateError(`"from" ${ev.from} is not the state's pluginVersion ${stored}: the state's is the version before`);
+  const from = stored ?? ev.from ?? null;
+  if (from === loaded) throw new StateError(`the plugin this chat loads is still ${loaded}: an update takes effect in a session started after it (restart the app; whether a new session is enough is not measured), D-101`);
+  const lists = {};
+  for (const k of ['applied', 'pending']) {
+    const v = ev[k] ?? [];
+    if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !x)) throw new StateError(`"${k}" is a list of the profile changes the new version names, each a short text (D-101)`);
+    lists[k] = v;
+  }
+  s.upgrades = [...(Array.isArray(s.upgrades) ? s.upgrades : []), { at: now, from, to: loaded, by: ev.by, ...lists }];
+  s.pluginVersion = loaded;
+}
+
+/**
  * `addendum` (D-80): with `sheet` and `parts`, the sheet's parts proposed on a delivered run, nothing
  * created; with `words` alone, the person's yes to that table, written alone as the approval is (47).
  */
@@ -1769,12 +1920,32 @@ function applyReopen(s, ev, now) {
   if (closeStep) closeStep.fix = [...(Array.isArray(closeStep.fix) ? closeStep.fix : []), ...entry.parts];
 }
 
-/** What the coordinator needs back after a write: the status and the quota (D10). */
-export function summary(state) {
+/**
+ * The quota after a write (D10): `hold` at 9, `warn` at 8 once (`warnedAt8`). The messages hold at 9
+ * always, since the app's 10 is measured (D-33). With the row `wake-cap` delegated (L7, D-99), the wakes
+ * never hold: `push` at 8 and every 5 after (13, 18, …), once per count (`wakePushedAt`), and the run goes on.
+ */
+export function quotaOf(state) {
   const msgs = state.messagesSinceUser ?? 0;
   const wakes = state.wakesSinceUser ?? 0;
-  const top = Math.max(msgs, wakes);
-  const quota = top >= 9 ? 'hold' : top === 8 && !state.warnedAt8 ? 'warn' : null;
+  const capped = rowDelegated(state, WAKE_CAP);
+  if (msgs >= 9 || (!capped && wakes >= 9)) return 'hold';
+  const push = capped && wakes >= 8 && (wakes - 8) % 5 === 0 && state.wakePushedAt !== wakes;
+  // Both due in the same write: one push carries both, so neither is lost (critic-3-r1, F-02).
+  if ((msgs === 8 || (!capped && wakes === 8)) && !state.warnedAt8) return push ? 'warn+push' : 'warn';
+  return push ? 'push' : null;
+}
+
+/** What the coordinator needs back after a write: the status and the quota (D10). */
+export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
+  const msgs = state.messagesSinceUser ?? 0;
+  // The plugin that runs this script is not the one the state names (L11, D-101): baton was updated with the
+  // run alive, or the state was written before 0.6 and names none. The coordinator writes the `upgrade` event.
+  const stored = typeof state.pluginVersion === 'string' ? state.pluginVersion : null;
+  // A run of 0.2 (version 1) is never written in another version (review-5-r1, critic-5-r1 notes): no upgrade there.
+  const upgrade = state.version === 2 && pluginVersion && stored !== pluginVersion ? { state: stored, loaded: pluginVersion } : null;
+  const wakes = state.wakesSinceUser ?? 0;
+  const quota = quotaOf(state);
   const current = (state.parts || []).find((p) => p.id === state.current);
   return {
     ok: true,
@@ -1784,8 +1955,11 @@ export function summary(state) {
     messagesSinceUser: msgs,
     wakesSinceUser: wakes,
     quota,
+    ...(rowDelegated(state, WAKE_CAP) ? { wakeCap: true } : {}),
+    ...(isObj(state.scheduledWake) && state.scheduledWake.status === 'scheduled' ? { scheduledWake: { id: state.scheduledWake.id, wakeAt: state.scheduledWake.wakeAt } } : {}),
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
+    ...(upgrade ? { upgrade } : {}),
     ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
     // Who holds each resource (D-95), so a part's pool item is read here for its start message.
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),

@@ -1,5 +1,9 @@
 {
   "version": 2,
+  "pluginVersion": "0.6.0",
+  "upgrades": [
+    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.6.0", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
+  ],
   "run": "example",
   "plan": "docs/plans/example.md",
   "planMap": { "path": ".baton/runs/_maps/example.json", "hash": "3b18e512dba79e4c8300dd08aeb37f8e728b8dad", "madeAt": "2026-11-01T09:40:00Z" },
@@ -123,6 +127,8 @@
   "messagesSinceUser": 1,
   "wakesSinceUser": 3,
   "warnedAt8": null,
+  "wakePushedAt": null,
+  "scheduledWake": null,
   "lastSentAt": "2026-11-01T11:00:00Z",
   "waiting": null,
   "presses": [
