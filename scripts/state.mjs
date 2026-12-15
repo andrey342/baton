@@ -512,7 +512,6 @@ function criticSets(part) {
  * credential-stores and permissions always (NEVER_EXCEPTED), and the profile's neverDelegate unless the
  * entry is an exception of one case (`exception`, L12, D-101).
  */
-
 function checkDelegated(state, errors) {
   const a = state.authority;
   if (a === undefined || a === null) return;
@@ -561,12 +560,6 @@ export function rowDelegated(state, row) {
 }
 
 /**
- * `scheduledWake` (L2, D-99): null, or the one wake this chat scheduled for the usage limit's reset,
- * `{ id, resumeAt, wakeAt, scheduledAt, status, endedAt, why }`. Scheduled only with the row
- * `usage-limit-wake` delegated, at a run paused for the usage limit with a known reset, five minutes
- * after it; then fired (its turn came) or cancelled (the person's word before it, a stop or a pause).
- */
-/**
  * `pluginVersion` and `upgrades` (L11, D-101): the version of the plugin that proposed the run (null when its
  * plugin.json could not be read; absent in a state written before 0.6), and each update of baton with the
  * run alive, `{ at, from, to, by, applied, pending }`, written only by the `upgrade` event. The last one's
@@ -590,6 +583,12 @@ function checkUpgrades(state, errors) {
   if (isObj(last) && typeof last.to === 'string' && state.pluginVersion !== last.to) errors.push(`pluginVersion: ${state.pluginVersion ?? 'none'}, but the last upgrade went to ${last.to}`);
 }
 
+/**
+ * `scheduledWake` (L2, D-99): null, or the one wake this chat scheduled for the usage limit's reset,
+ * `{ id, resumeAt, wakeAt, scheduledAt, status, endedAt, why }`. Scheduled only with the row
+ * `usage-limit-wake` delegated, at a run paused for the usage limit with a known reset, five minutes
+ * after it; then fired (its turn came) or cancelled (the person's word before it, a stop or a pause).
+ */
 function checkScheduledWake(state, errors) {
   const w = state.scheduledWake;
   if (w === undefined || w === null) return;
@@ -1795,6 +1794,7 @@ function addedPart(s, p, kind, now) {
  * The entry goes to `upgrades`, and `pluginVersion` becomes the new one.
  */
 function applyUpgrade(s, ev, now, loaded) {
+  if (s.version !== 2) throw new StateError('only a version 2 run records an update of baton: a run of 0.2 is written back in its own version (D-101)');
   if (!UPGRADE_BY.includes(ev.by)) throw new StateError(`"upgrade" needs "by": ${UPGRADE_BY.map((b) => `"${b}"`).join(' or ')} (D-101)`);
   if (typeof loaded !== 'string' || !loaded) throw new StateError('"upgrade": the plugin.json of the plugin that runs this script has no version');
   const stored = typeof s.pluginVersion === 'string' && s.pluginVersion ? s.pluginVersion : null;
@@ -1942,7 +1942,8 @@ export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
   // The plugin that runs this script is not the one the state names (L11, D-101): baton was updated with the
   // run alive, or the state was written before 0.6 and names none. The coordinator writes the `upgrade` event.
   const stored = typeof state.pluginVersion === 'string' ? state.pluginVersion : null;
-  const upgrade = pluginVersion && stored !== pluginVersion ? { state: stored, loaded: pluginVersion } : null;
+  // A run of 0.2 (version 1) is never written in another version (review-5-r1, critic-5-r1 notes): no upgrade there.
+  const upgrade = state.version === 2 && pluginVersion && stored !== pluginVersion ? { state: stored, loaded: pluginVersion } : null;
   const wakes = state.wakesSinceUser ?? 0;
   const quota = quotaOf(state);
   const current = (state.parts || []).find((p) => p.id === state.current);

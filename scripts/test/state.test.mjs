@@ -1866,6 +1866,10 @@ test('propose saves the version of the plugin that loads state.mjs, and the upgr
   const fromWord = applyEvent(v05, { event: 'upgrade', by: 'person', from: '0.5.0' }, { now: NOW, pluginVersion: '0.6.0' });
   assert.deepEqual(fromWord.upgrades[0], { at: NOW, from: '0.5.0', to: '0.6.0', by: 'person', applied: [], pending: [] });
   assert.equal(applyEvent(v05, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: '0.6.0' }).upgrades[0].from, null);
+  // A run of 0.2 (version 1) is never upgraded in flight: no upgrade printed, the event refused.
+  const v1 = { ...v05, version: 1 };
+  assert.equal(summary(v1, { pluginVersion: '0.6.0' }).upgrade, undefined);
+  assert.throws(() => applyEvent(v1, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: '0.6.0' }), /only a version 2 run/);
   // Refused: no "by", a "from" that is not the state's, a change that is not text; the fields are the event's alone.
   assert.throws(() => applyEvent(old, { event: 'upgrade' }, { now: NOW, pluginVersion: '0.6.0' }), /needs "by"/);
   assert.throws(() => applyEvent(old, { event: 'upgrade', by: 'person', from: '0.4.0' }, { now: NOW, pluginVersion: '0.6.0' }), /is not the state's pluginVersion/);
