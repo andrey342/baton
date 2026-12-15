@@ -11,21 +11,29 @@
   "runsDir": ".baton/runs",
   "untrackedPolicy": "stop",
   "hooks": {
-    "$comment": "Each hook is null or an object, e.g. { \"by\": \"session\", \"run\": \"./scripts/task-pr.ps1 {{repo}}\", \"repo\": \"root\", \"shell\": \"pwsh\" }. shell: \"bash\" (the default) or \"pwsh\", the shell the hook runs from. A snapshot hook names the repos it records with {{snapshotRepos}} (the plan's snapshot=, else the run's repos other than the root), e.g. \"./scripts/task-commit.ps1 -Phase submodule-snapshot -Repos {{snapshotRepos}}\". Pin every tool a hook runs (npx x@1.2.3, never x@latest): the proposal flags an unpinned one. skills/run/hooks.md has every field.",
-    "$beforePart": {
-      "$comment": "The machine check (52, 59, D-82), an example to copy into beforePart for a repo whose parts run Docker or E2E: before each part it lists, the coordinator measures the host's free memory and the Docker VM's, checks that every container of stack is running (L19, D-90), lists the run's live sessions and the containers that are not the run's (never touching them), writes it all to machine-<part>.md in the run folder, and below a threshold or with a stack container down asks the person before the part starts. The thresholds are the person's (MB; null asks nothing); the numbers below are only an example. stack: the containers that must be up before the part (a name, or a prefix ending in *), [] checks none; a list apart from runContainers, never taken from it: a container of stack that is also in runContainers is one baton may start under a machine-environment delegation. skills/run/hooks.md, The machine check, has every field.",
-      "by": "coordinator",
-      "machine": {
-        "parts": ["docker", "e2e"],
-        "hostFreeMB": 4096,
-        "vmFreeMB": 2048,
-        "host": "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB",
-        "vm": "docker run --rm alpine free -m",
-        "runContainers": ["myapp-sqlserver", "myapp-*"],
-        "stack": []
+    "$comment": "Each hook is null or an object, e.g. { \"by\": \"session\", \"run\": \"./scripts/task-pr.ps1 {{repo}}\", \"repo\": \"root\", \"shell\": \"pwsh\" }. shell: \"bash\" (the default) or \"pwsh\", the shell the hook runs from. A snapshot hook names the repos it records with {{snapshotRepos}} (the plan's snapshot=, else the run's repos other than the root), e.g. \"./scripts/task-commit.ps1 -Phase submodule-snapshot -Repos {{snapshotRepos}}\". Pin every tool a hook runs (npx x@1.2.3, never x@latest): the proposal flags an unpinned one. skills/run/hooks.md has every field. beforePart is a list of hooks (L5, D-101), session and coordinator hooks together, run in its order; a single object still works, read as a list of one.",
+    "$beforePart": [
+      {
+        "$comment": "A session hook: the brief makes it a step of its own before each part's work, in the list's order.",
+        "by": "session",
+        "run": "./scripts/task-start.ps1 {{repoRunId}}",
+        "shell": "pwsh"
       },
-      "shell": "pwsh"
-    },
+      {
+        "$comment": "The machine check (52, 59, D-82), one entry of the list, which runs in its place in the order; with the session hook above, an example to copy into beforePart for a repo whose parts run Docker or E2E: before each part it lists, the coordinator measures the host's free memory and the Docker VM's, checks that every container of stack is running (L19, D-90), lists the run's live sessions and the containers that are not the run's (never touching them), writes it all to machine-<part>.md in the run folder, and below a threshold or with a stack container down asks the person before the part starts. The thresholds are the person's (MB; null asks nothing); the numbers below are only an example. stack: the containers that must be up before the part (a name, or a prefix ending in *), [] checks none; a list apart from runContainers, never taken from it: a container of stack that is also in runContainers is one baton may start under a machine-environment delegation. skills/run/hooks.md, The machine check, has every field.",
+        "by": "coordinator",
+        "machine": {
+          "parts": ["docker", "e2e"],
+          "hostFreeMB": 4096,
+          "vmFreeMB": 2048,
+          "host": "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB",
+          "vm": "docker run --rm alpine free -m",
+          "runContainers": ["myapp-sqlserver", "myapp-*"],
+          "stack": []
+        },
+        "shell": "pwsh"
+      }
+    ],
     "onStart": null,
     "beforePart": null,
     "afterPart": null,
@@ -44,7 +52,7 @@
   "$openAhead": "The next parts' sessions the launch opens ahead, in the person's turn (40, D-92): 0 (the default) opens none, and each part starts as before, by start_session from the event and the fallback chain when the app refuses it (D-81). With n (1 to 3, a per-part run only: each costs a message and a wake more than a plain start, so with more the quota would hold the start message of a part opened ahead), the launch also opens the n parts after the first, each on its approved row (its effort raised above this chat's in the same turn), with a prompt that says «wait for my message»; each then starts with a SendMessage from the event, which an automated turn may send. A bet until the app's probe S4 is measured (README): each waiting session holds 0.5 to 1 GB, costs one wake at the launch and one message more, which bring the quota's word from the person n parts sooner, and may not answer hours later. skills/run/SKILL.md, The launch; skills/event/SKILL.md, A session opened ahead.",
   "authority": { "allow": [], "alwaysAsk": [], "neverDelegate": ["ui-design", "install-software"] },
   "standingDelegations": [],
-  "$standingDelegations": "The person's own delegations that every run of this repo starts with (L4, D-89): e.g. { \"row\": \"plan-pause\", \"scope\": \"the plan's pauses whose text asks no step of the person\", \"words\": \"las pausas sin paso mío, sigue solo\", \"at\": \"2026-10-20T08:00:00Z\" }. row: a row of prompts/supervisor.md's table; scope: what it covers, in a few words; words: the person's words, verbatim; at: when they said them. The proposal shows each above the table, writes it to state.authority.delegated with from: \"profile\", and the launch writes it to settled.md's \"Delegated by the person\". A row of neverDelegate, credentials, credential-stores or permissions is never one. They coexist with authority.allow: allow is the repo's, a whole row for every run; a standing delegation is the person's, the scope written and no more. A stop is the coordinator's when either covers it, allow wins when both name its row, and neither passes a pause whose text asks a step of the person (prompts/supervisor.md, What the profile changes).",
+  "$standingDelegations": "The person's own delegations that every run of this repo starts with (L4, D-89): e.g. { \"row\": \"plan-pause\", \"scope\": \"the plan's pauses whose text asks no step of the person\", \"words\": \"las pausas sin paso mío, sigue solo\", \"at\": \"2026-10-20T08:00:00Z\" }. row: a row of prompts/supervisor.md's table; scope: what it covers, in a few words; words: the person's words, verbatim; at: when they said them. The proposal shows each above the table, writes it to state.authority.delegated with from: \"profile\", and the launch writes it to settled.md's \"Delegated by the person\". The person writes them, never a coordinator: /baton:setup offers it in the person's turn, listing the delegable rows and writing their words with the time (L6, D-101). A row of credentials, credential-stores or permissions is never one. A row of neverDelegate is one only as an exception of a single case (L12, D-101): with exception, the one case in a few words, and scope the same text, e.g. { \"row\": \"install-software\", \"exception\": \"updating the baton plugin\", \"scope\": \"updating the baton plugin\", \"words\": \"instala solo la actualización de baton\", \"at\": \"2026-12-11T09:00:00Z\" }; without exception, or with a wider scope, it is refused (scripts/state.mjs). They coexist with authority.allow: allow is the repo's, a whole row for every run; a standing delegation is the person's, the scope written and no more. A stop is the coordinator's when either covers it, allow wins when both name its row, and neither passes a pause whose text asks a step of the person (prompts/supervisor.md, What the profile changes).",
   "gates": [],
   "$gates": "Each gate is a command string, as in 0.3 (\"npm test\"), or an object: { \"run\": \"dotnet test\", \"requiresEnv\": [\"IDENTITY_SQL_CONN\"], \"ci\": true }. run: the command, exactly as written. requiresEnv (optional): the environment variables without which part of its tests do not run; they are checked as set, never printed. ci (optional, false): the gate stands for the repo's CI and also runs before each delivery that publishes. resultsDir (optional; L11, D-88): a folder outside the repo where the gate writes its result files (TRX, JUnit, coverage), so the session's and the reviewer's runs leave nothing in the repo and none overwrites a file the repo keeps; `<temp>` stands for the machine's temporary folder. Its run names the folder with the marker {{resultsDir}}, e.g. { \"run\": \"dotnet test --results-directory {{resultsDir}}\", \"resultsDir\": \"<temp>/baton-results\" }; the brief fills the marker with a folder of its own per run and gate, <resultsDir>/<run>-<repo>-gate<n> with <temp> resolved, and the proposal's options line shows it. A gate with resultsDir and no marker in its run is said there and gets no folder. A key that starts with $ is a note, never a setting. skills/setup/detect.md has the rules.",
   "requirements": [],

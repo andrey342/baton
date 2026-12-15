@@ -1814,6 +1814,73 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
   }
 });
 
+test('a row of neverDelegate is delegated only as an exception of one case, and credentials, credential-stores and permissions never (L12, D-101)', () => {
+  const v = (st) => validateState(st, { now: new Date(NOW) });
+  const never = ['ui-design', 'install-software'];
+  const plugin = { row: 'install-software', exception: 'updating the baton plugin', scope: 'updating the baton plugin', at: NOW, words: 'instala solo la actualización de baton' };
+  const withDelegated = (d) => applyEvent(runningState(), { event: 'update', set: { 'authority.neverDelegate': never, 'authority.delegated': [d] } }, { now: NOW });
+  // install-software with its exception passes, in a run and from the profile at the proposal.
+  assert.deepEqual(v(withDelegated(plugin)), []);
+  const atProposal = applyEvent(null, { event: 'propose', state: { ...proposedState(), authority: { neverDelegate: never, delegated: [{ ...plugin, from: 'profile' }] } } }, { now: NOW });
+  assert.deepEqual(v(atProposal), []);
+  // Without the exception it is refused; so is an empty one, and a scope wider than its one case.
+  const { exception: _e, ...noException } = plugin;
+  assert.ok(v(withDelegated(noException)).some((e) => /"install-software" is never delegated \(the profile's neverDelegate\) but as an exception/.test(e)));
+  assert.ok(v(withDelegated({ ...plugin, exception: ' ' })).some((e) => /delegated\[0\]\.exception: the one case/.test(e)));
+  assert.ok(v(withDelegated({ ...plugin, scope: 'any install' })).some((e) => /delegated\[0\]\.scope: an exception's scope is its one case/.test(e)));
+  // A row outside neverDelegate takes no exception.
+  assert.ok(v(withDelegated({ ...plugin, row: 'plan-pause' })).some((e) => /only a row of neverDelegate takes an exception/.test(e)));
+  // credentials, credential-stores and permissions with the exception are refused, even when the profile lists them in neverDelegate.
+  for (const row of ['credentials', 'credential-stores', 'permissions']) {
+    const st = applyEvent(runningState(), { event: 'update', set: { 'authority.neverDelegate': [...never, row], 'authority.delegated': [{ ...plugin, row }] } }, { now: NOW });
+    assert.ok(v(st).some((e) => e.includes(`"${row}" is never delegated, not even as an exception`)), row);
+  }
+});
+
+test('propose saves the version of the plugin that loads state.mjs, and the upgrade event writes an update of baton with the run alive (L11, D-101)', () => {
+  const v = (st) => validateState(st, { now: new Date(NOW) });
+  const pluginJson = JSON.parse(fs.readFileSync(path.join(here, '..', '..', '.claude-plugin', 'plugin.json'), 'utf8'));
+  // propose reads PLUGIN/.claude-plugin/plugin.json: the run starts with no update.
+  const proposed = proposedState();
+  assert.equal(proposed.pluginVersion, pluginJson.version);
+  assert.deepEqual(proposed.upgrades, []);
+  assert.equal(applyEvent(null, { event: 'propose', state: { ...proposedState() } }, { now: NOW, pluginVersion: '0.6.0' }).pluginVersion, '0.6.0');
+  // The same plugin: summary names no update, and an upgrade is refused.
+  const s = runningState();
+  assert.equal(summary(s, { pluginVersion: s.pluginVersion }).upgrade, undefined);
+  assert.throws(() => applyEvent(s, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: s.pluginVersion }), /still/);
+  // Another plugin loads it: summary says so, and the event saves before, after, time, who saw it and the profile changes.
+  const old = { ...s, pluginVersion: '0.5.0' };
+  assert.deepEqual(summary(old, { pluginVersion: '0.6.0' }).upgrade, { state: '0.5.0', loaded: '0.6.0' });
+  const up = applyEvent(old, { event: 'upgrade', by: 'version', applied: ['hooks.beforePart as a list'], pending: ['standingDelegations: the person writes them'] }, { now: NOW, pluginVersion: '0.6.0' });
+  assert.deepEqual(up.upgrades, [{ at: NOW, from: '0.5.0', to: '0.6.0', by: 'version', applied: ['hooks.beforePart as a list'], pending: ['standingDelegations: the person writes them'] }]);
+  assert.equal(up.pluginVersion, '0.6.0');
+  assert.deepEqual(v(up), []);
+  assert.equal(summary(up, { pluginVersion: '0.6.0' }).upgrade, undefined);
+  // The trace line says from and to (D-84).
+  assert.deepEqual(traceLine(up, { event: 'upgrade', by: 'version' }, NOW).upgrade, { from: '0.5.0', to: '0.6.0' });
+  // A state of 0.5 holds no pluginVersion: the person's word gives the version before, else null.
+  const v05 = structuredClone(s);
+  delete v05.pluginVersion; delete v05.upgrades;
+  assert.deepEqual(summary(v05, { pluginVersion: '0.6.0' }).upgrade, { state: null, loaded: '0.6.0' });
+  const fromWord = applyEvent(v05, { event: 'upgrade', by: 'person', from: '0.5.0' }, { now: NOW, pluginVersion: '0.6.0' });
+  assert.deepEqual(fromWord.upgrades[0], { at: NOW, from: '0.5.0', to: '0.6.0', by: 'person', applied: [], pending: [] });
+  assert.equal(applyEvent(v05, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: '0.6.0' }).upgrades[0].from, null);
+  // Refused: no "by", a "from" that is not the state's, a change that is not text; the fields are the event's alone.
+  assert.throws(() => applyEvent(old, { event: 'upgrade' }, { now: NOW, pluginVersion: '0.6.0' }), /needs "by"/);
+  assert.throws(() => applyEvent(old, { event: 'upgrade', by: 'person', from: '0.4.0' }, { now: NOW, pluginVersion: '0.6.0' }), /is not the state's pluginVersion/);
+  assert.throws(() => applyEvent(old, { event: 'upgrade', by: 'person', pending: [3] }, { now: NOW, pluginVersion: '0.6.0' }), /"pending" is a list/);
+  for (const k of ['pluginVersion', 'upgrades']) assert.throws(() => applyEvent(s, { event: 'update', set: { [k]: '0.9.0' } }, { now: NOW }), StateError, k);
+  // The validation: the last update's "to" is the state's pluginVersion, and each entry has its fields.
+  const off = structuredClone(up);
+  off.pluginVersion = '0.5.0';
+  assert.ok(v(off).some((e) => e.startsWith('pluginVersion: 0.5.0, but the last upgrade went to 0.6.0')));
+  const badEntry = structuredClone(up);
+  badEntry.upgrades[0] = { at: 'yesterday', from: '0.6.0', to: '0.6.0', by: 'chat', applied: 'x' };
+  const errs = v(badEntry);
+  for (const re of [/upgrades\[0\]\.at/, /upgrades\[0\]: from and to are the same/, /upgrades\[0\]\.by/, /upgrades\[0\]\.applied/, /upgrades\[0\]\.pending/]) assert.ok(errs.some((e) => re.test(e)), String(re));
+});
+
 test('the plan\'s reviewRounds=, criticRounds= and snapshot= reach the state, and an unpinned tool is a sheet review item (L15, 11, D-90)', () => {
   const v = (st) => validateState(st, { now: new Date(NOW) });
   const base = () => proposedState();

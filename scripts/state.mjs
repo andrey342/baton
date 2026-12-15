@@ -51,7 +51,26 @@ export const WORKER = 'worker';
 // What the event field `lock` does with a resource (D-95): the worker takes and releases its own; a part
 // lends what it holds to the worker while it is stopped at a pause inside it, and recovers it.
 export const LOCK_OPS = ['take', 'release', 'lend', 'recover'];
-export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update'];
+export const EVENTS = ['propose', 'revise', 'approve', 'launch', 'next', 'session', 'done', 'reopen', 'addendum', 'update', 'upgrade'];
+// Who noticed an update of baton with the run alive (L11, D-101): the person's word that they updated it,
+// or the coordinator, seeing the loaded plugin.json's version differ from the state's `pluginVersion`.
+export const UPGRADE_BY = ['person', 'version'];
+// The rows no exception ever opens (L12, D-101): the person's secrets and baton's own settings (D-14).
+export const NEVER_EXCEPTED = ['credentials', 'credential-stores', 'permissions'];
+
+/**
+ * The version of the plugin that loads this script: `version` of PLUGIN/.claude-plugin/plugin.json,
+ * the folder above `scripts/` (L11, D-101). Null when it cannot be read.
+ */
+export function loadedPluginVersion() {
+  try {
+    const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.claude-plugin', 'plugin.json');
+    const v = JSON.parse(fs.readFileSync(file, 'utf8')).version;
+    return typeof v === 'string' && v ? v : null;
+  } catch {
+    return null;
+  }
+}
 export const REOPEN_KINDS = ['fix', 'addendum'];
 // The trace (12, D-84): each event applied adds a line to events.jsonl, next to state.json, with
 // what opened the turn (`origin`), what was decided, and how a part's session was reached (`start`).
@@ -89,7 +108,7 @@ const SESSION_NAME_MAX = 24;
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks']);
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades']);
 const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
 
 export class StateError extends Error {
@@ -490,9 +509,9 @@ function criticSets(part) {
  * `authority.delegated` in a 0.5 state (L4, D-89): each entry `{ row, scope, at, words }`, the person's
  * words verbatim; a standing delegation of the profile (`standingDelegations`) also carries
  * `from: "profile"`. A row that is never delegated is refused, whoever wrote it: credentials,
- * credential-stores and permissions always, and the profile's neverDelegate.
+ * credential-stores and permissions always (NEVER_EXCEPTED), and the profile's neverDelegate unless the
+ * entry is an exception of one case (`exception`, L12, D-101).
  */
-const NEVER_DELEGATED = ['credentials', 'credential-stores', 'permissions'];
 
 function checkDelegated(state, errors) {
   const a = state.authority;
@@ -507,13 +526,26 @@ function checkDelegated(state, errors) {
   }
   if (a.delegated === undefined) return;
   if (!Array.isArray(a.delegated)) { errors.push('authority.delegated: must be a list'); return; }
-  const never = new Set([...NEVER_DELEGATED, ...(Array.isArray(a.neverDelegate) ? a.neverDelegate : [])]);
+  const profileNever = new Set(Array.isArray(a.neverDelegate) ? a.neverDelegate : []);
   a.delegated.forEach((d, n) => {
     const at = `authority.delegated[${n}]`;
     if (!isObj(d)) { errors.push(`${at}: must be { row, scope, at, words }`); return; }
     for (const k of ['row', 'scope', 'at', 'words']) if (typeof d[k] !== 'string' || !d[k]) errors.push(`${at}.${k}: missing (a delegation is { row, scope, at, words }, D-89)`);
     if (d.from !== undefined && d.from !== 'profile') errors.push(`${at}.from: "profile" for a standing delegation of the profile, else left out (D-89)`);
-    if (typeof d.row === 'string' && never.has(d.row)) errors.push(`${at}.row: "${d.row}" is never delegated (supervisor.md; D-89)`);
+    if (typeof d.row !== 'string') return;
+    // An exception to neverDelegate (L12, D-101): a row of the profile's neverDelegate is delegated only
+    // with `exception`, the one case it opens ("updating the baton plugin" for install-software), and
+    // `scope` that same text; credentials, credential-stores and permissions never.
+    const hasException = d.exception !== undefined;
+    if (NEVER_EXCEPTED.includes(d.row)) {
+      errors.push(`${at}.row: "${d.row}" is never delegated${hasException ? ', not even as an exception' : ''} (supervisor.md; D-89, D-101)`);
+      return;
+    }
+    if (hasException && (typeof d.exception !== 'string' || !d.exception.trim())) errors.push(`${at}.exception: the one case the exception opens, in a few words (D-101)`);
+    else if (hasException && !profileNever.has(d.row)) errors.push(`${at}.exception: only a row of neverDelegate takes an exception; "${d.row}" is delegated without one (D-101)`);
+    // A single case: the scope is the exception itself, never wider ("*", every install, …).
+    else if (hasException && d.scope !== d.exception) errors.push(`${at}.scope: an exception's scope is its one case, the same text as "exception" ("${d.exception}"), and no more (D-101)`);
+    else if (!hasException && profileNever.has(d.row)) errors.push(`${at}.row: "${d.row}" is never delegated (the profile's neverDelegate) but as an exception, with "exception" naming its one case and a scope of that case alone (supervisor.md; D-89, D-101)`);
   });
 }
 
@@ -534,6 +566,30 @@ export function rowDelegated(state, row) {
  * `usage-limit-wake` delegated, at a run paused for the usage limit with a known reset, five minutes
  * after it; then fired (its turn came) or cancelled (the person's word before it, a stop or a pause).
  */
+/**
+ * `pluginVersion` and `upgrades` (L11, D-101): the version of the plugin that proposed the run (null when its
+ * plugin.json could not be read; absent in a state written before 0.6), and each update of baton with the
+ * run alive, `{ at, from, to, by, applied, pending }`, written only by the `upgrade` event. The last one's
+ * `to` is the state's `pluginVersion`.
+ */
+function checkUpgrades(state, errors) {
+  if (state.pluginVersion !== undefined && state.pluginVersion !== null && (typeof state.pluginVersion !== 'string' || !state.pluginVersion)) errors.push('pluginVersion: the version of the plugin that proposed the run (its plugin.json), or null');
+  if (state.upgrades === undefined) return;
+  if (!Array.isArray(state.upgrades)) { errors.push('upgrades: a list of the updates of baton with the run alive (D-101)'); return; }
+  state.upgrades.forEach((u, n) => {
+    const at = `upgrades[${n}]`;
+    if (!isObj(u)) { errors.push(`${at}: must be { at, from, to, by, applied, pending }`); return; }
+    if (typeof u.at !== 'string' || !TIME_RE.test(u.at)) errors.push(`${at}.at: when it was written, ISO-8601 UTC`);
+    if (u.from !== null && (typeof u.from !== 'string' || !u.from)) errors.push(`${at}.from: the version before, or null when the state did not hold it`);
+    if (typeof u.to !== 'string' || !u.to) errors.push(`${at}.to: the version after`);
+    else if (u.from === u.to) errors.push(`${at}: from and to are the same version`);
+    if (!UPGRADE_BY.includes(u.by)) errors.push(`${at}.by: one of ${UPGRADE_BY.join(', ')}`);
+    for (const k of ['applied', 'pending']) if (!Array.isArray(u[k]) || u[k].some((x) => typeof x !== 'string' || !x)) errors.push(`${at}.${k}: a list of profile changes, each a short text`);
+  });
+  const last = state.upgrades[state.upgrades.length - 1];
+  if (isObj(last) && typeof last.to === 'string' && state.pluginVersion !== last.to) errors.push(`pluginVersion: ${state.pluginVersion ?? 'none'}, but the last upgrade went to ${last.to}`);
+}
+
 function checkScheduledWake(state, errors) {
   const w = state.scheduledWake;
   if (w === undefined || w === null) return;
@@ -870,6 +926,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   checkScheduledWake(state, errors);
   // The wake count the last push past the cap was sent at (L7, D-99), null with none since the person's word.
   if (state.wakePushedAt !== undefined && state.wakePushedAt !== null && !isCount(state.wakePushedAt)) errors.push('wakePushedAt: the wake count the last push was sent at, or null');
+  checkUpgrades(state, errors);
   if (state.status === 'closing') {
     // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
     if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
@@ -1109,6 +1166,8 @@ export function traceLine(state, ev, now) {
     coordinator: state.coordinator?.sessionId ?? null,
     // The resources held after the event, when any is (D-95).
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
+    // An update of baton with the run alive (L11, D-101): the line says from and to; the state's `upgrades` keeps the whole entry.
+    ...(ev.event === 'upgrade' && Array.isArray(state.upgrades) && isObj(state.upgrades.at(-1)) ? { upgrade: { from: state.upgrades.at(-1).from, to: state.upgrades.at(-1).to } } : {}),
   };
 }
 
@@ -1116,7 +1175,7 @@ export function traceLine(state, ev, now) {
  * Apply one event to a state (a copy is returned; the input is not changed).
  * `state` is null for "propose" on a run folder with no state yet.
  */
-export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
+export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = loadedPluginVersion() } = {}) {
   if (!isObj(rawEvent)) throw new StateError('the event must be a JSON object');
   const ev = replaceNow(rawEvent, now);
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
@@ -1184,6 +1243,10 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
     s.wakePushedAt = null;
     s.scheduledWake = null;
     s.lastSentAt = null;
+    // The version of the plugin that proposes the run, from its plugin.json, beside the schema's `version`,
+    // so an update of baton with the run alive is seen and written down (`upgrades`, L11, D-101).
+    s.pluginVersion = pluginVersion;
+    s.upgrades = [];
     // `presses` holds the person's messages alone; the proposal and the launch are the coordinator's
     // (D-86). A proposal of 0.4 proposed again moves its own into `coordinatorEvents`, which marks the state 0.5.
     const kept = before ? before.presses || [] : [];
@@ -1355,6 +1418,7 @@ export function applyEvent(state, rawEvent, { now = nowIso() } = {}) {
 
   if (ev.event === 'addendum') applyAddendum(s, ev, now);
   if (ev.event === 'reopen') applyReopen(s, ev, now);
+  if (ev.event === 'upgrade') applyUpgrade(s, ev, now, pluginVersion);
   if (ev.lock !== undefined) applyLock(s, ev.lock, now);
 
   // ---- what any event may carry
@@ -1722,6 +1786,33 @@ function addedPart(s, p, kind, now) {
 }
 
 /**
+ * `upgrade` (L11, D-101): baton was updated with the run alive. `by` says who noticed it: "person" (their
+ * word that they updated it) or "version" (the loaded plugin.json's version differs from the state's
+ * `pluginVersion`). The version before is the state's `pluginVersion`, or `from` for a state written before
+ * 0.6, which holds none; the version after is the plugin that loads this script. `applied` and `pending`
+ * are the profile changes the new version names ("Upgrading" in the README) that the profile already has
+ * and that it lacks, each a short text; the person writes the profile, never the coordinator (L6).
+ * The entry goes to `upgrades`, and `pluginVersion` becomes the new one.
+ */
+function applyUpgrade(s, ev, now, loaded) {
+  if (!UPGRADE_BY.includes(ev.by)) throw new StateError(`"upgrade" needs "by": ${UPGRADE_BY.map((b) => `"${b}"`).join(' or ')} (D-101)`);
+  if (typeof loaded !== 'string' || !loaded) throw new StateError('"upgrade": the plugin.json of the plugin that runs this script has no version');
+  const stored = typeof s.pluginVersion === 'string' && s.pluginVersion ? s.pluginVersion : null;
+  if (ev.from !== undefined && (typeof ev.from !== 'string' || !ev.from)) throw new StateError('"from" is the version before, as text');
+  if (ev.from !== undefined && stored !== null && ev.from !== stored) throw new StateError(`"from" ${ev.from} is not the state's pluginVersion ${stored}: the state's is the version before`);
+  const from = stored ?? ev.from ?? null;
+  if (from === loaded) throw new StateError(`the plugin this chat loads is still ${loaded}: an update takes effect in a session started after it (restart the app; whether a new session is enough is not measured), D-101`);
+  const lists = {};
+  for (const k of ['applied', 'pending']) {
+    const v = ev[k] ?? [];
+    if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !x)) throw new StateError(`"${k}" is a list of the profile changes the new version names, each a short text (D-101)`);
+    lists[k] = v;
+  }
+  s.upgrades = [...(Array.isArray(s.upgrades) ? s.upgrades : []), { at: now, from, to: loaded, by: ev.by, ...lists }];
+  s.pluginVersion = loaded;
+}
+
+/**
  * `addendum` (D-80): with `sheet` and `parts`, the sheet's parts proposed on a delivered run, nothing
  * created; with `words` alone, the person's yes to that table, written alone as the approval is (47).
  */
@@ -1846,8 +1937,12 @@ export function quotaOf(state) {
 }
 
 /** What the coordinator needs back after a write: the status and the quota (D10). */
-export function summary(state) {
+export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
   const msgs = state.messagesSinceUser ?? 0;
+  // The plugin that runs this script is not the one the state names (L11, D-101): baton was updated with the
+  // run alive, or the state was written before 0.6 and names none. The coordinator writes the `upgrade` event.
+  const stored = typeof state.pluginVersion === 'string' ? state.pluginVersion : null;
+  const upgrade = pluginVersion && stored !== pluginVersion ? { state: stored, loaded: pluginVersion } : null;
   const wakes = state.wakesSinceUser ?? 0;
   const quota = quotaOf(state);
   const current = (state.parts || []).find((p) => p.id === state.current);
@@ -1863,6 +1958,7 @@ export function summary(state) {
     ...(isObj(state.scheduledWake) && state.scheduledWake.status === 'scheduled' ? { scheduledWake: { id: state.scheduledWake.id, wakeAt: state.scheduledWake.wakeAt } } : {}),
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
+    ...(upgrade ? { upgrade } : {}),
     ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
     // Who holds each resource (D-95), so a part's pool item is read here for its start message.
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
