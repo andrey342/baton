@@ -289,6 +289,9 @@ test('log writes only the register of the run\'s state: another path writes noth
   // No --state, or one that is not a run's state.json: the call is wrong, not the register.
   assert.equal(log(register).status, 2);
   assert.match(log(register).stderr, /--state/);
+  const bare = log(register, '--state');
+  assert.equal(bare.status, 2, 'a --state with no value is a wrong call too');
+  assert.match(bare.stderr, /--state needs a value/);
   assert.equal(log(register, '--state', path.join(checkout, 'none', 'state.json')).status, 2);
   assert.equal(log(register, '--state', dir).status, 2);
   assert.ok(!fs.existsSync(other) && !fs.existsSync(path.dirname(other)) && !fs.existsSync(register), 'nothing was written');

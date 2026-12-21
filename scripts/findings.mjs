@@ -292,7 +292,7 @@ export function main(argv) {
     const args = [];
     for (let n = 0; n < rest.length; n += 1) {
       if (['--plan', '--state', '--min', '--final', '--question'].includes(rest[n])) {
-        if (rest[n + 1] === undefined) throw new FindingsError(`${rest[n]} needs a value\n${USAGE}`);
+        if (rest[n + 1] === undefined) throw new (rest[n] === '--state' ? CallError : FindingsError)(`${rest[n]} needs a value\n${USAGE}`);
         opts[rest[n].slice(2)] = rest[n + 1];
         n += 1;
       } else if (rest[n].startsWith('--')) {
