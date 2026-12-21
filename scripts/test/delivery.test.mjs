@@ -92,6 +92,9 @@ test('test domains and addresses', () => {
   // Addresses on reserved names only (RFC 2606), with a test-domain list that leaves `.invalid` out.
   assert.deepEqual(addressesIn('mail jane.doe@acme.invalid and dev@example.com', ['example.com']), ['jane.doe@acme.invalid']);
   assert.deepEqual(addressesIn('![logo](img/logo@2x.png)'), []);
+  // Nothing before the @ is no address: a diff's own line that imports a file (r0-kit-ia, D-105).
+  for (const l of ['+@AGENTS.md', '-@docs/x.CLAUDE.md', '._%+-@acme.invalid']) assert.deepEqual(addressesIn(l, []), []);
+  assert.deepEqual(addressesIn('+ana@acme.md', []), ['ana@acme.md']);
   // A git remote is not an address: the SCP form and the user of an ssh:// URL (Critic r1 of part 8, F-01).
   assert.deepEqual(addressesIn('git clone git@github.com:org/repo.git'), []);
   assert.deepEqual(addressesIn('\turl = git@gitlab.com:team/lib.git'), []);
