@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseRound, parseHeading, logPart, repeated, readRegister } from '../findings.mjs';
+import { parseRound, parseHeading, logPart, repeated, readRegister, registerOf } from '../findings.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'findings.mjs');
@@ -49,6 +49,14 @@ Model: claude-opus-5-5
 `;
 
 const FIELDS = ['plan', 'part', 'kind', 'round', 'verdict', 'id', 'priority', 'category', 'file', 'title', 'at'];
+
+/** A run's state file and the register it logs in: <runsDir>/<run>/state.json and <runsDir>/findings.jsonl. */
+function runState(runsDir = tmpDir()) {
+  const state = path.join(runsDir, 'plan-x', 'state.json');
+  fs.mkdirSync(path.dirname(state), { recursive: true });
+  fs.writeFileSync(state, '{}');
+  return { state, register: path.join(runsDir, 'findings.jsonl') };
+}
 
 function runFolder() {
   const dir = tmpDir();
@@ -151,15 +159,15 @@ test('repeated reads a register given twice once: the same path, another spellin
 
 test('the command line: log and repeated print JSON and exit 0; a bad call exits non-zero', () => {
   const dir = runFolder();
-  const register = path.join(tmpDir(), 'findings.jsonl');
-  const log = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x'], { encoding: 'utf8' });
+  const { state, register } = runState();
+  const log = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--state', state], { encoding: 'utf8' });
   assert.equal(log.status, 0, log.stderr);
   assert.equal(JSON.parse(log.stdout).added, 3);
   logPart(dir, '3', register, 'plan-y');
   const rep = spawnSync(process.execPath, [script, 'repeated', register], { encoding: 'utf8' });
   assert.equal(rep.status, 0, rep.stderr);
   assert.deepEqual(JSON.parse(rep.stdout).map((r) => r.category), ['docs', 'tests']);
-  const noPlan = spawnSync(process.execPath, [script, 'log', dir, '4', register], { encoding: 'utf8' });
+  const noPlan = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--state', state], { encoding: 'utf8' });
   assert.equal(noPlan.status, 1);
   assert.equal(spawnSync(process.execPath, [script, 'nothing'], { encoding: 'utf8' }).status, 2);
   fs.writeFileSync(register, 'not json\n');
@@ -230,8 +238,8 @@ test('log --question writes an escalated question as a line of category question
   const dir = runFolder();
   fs.writeFileSync(path.join(dir, 'result-4.md'), '```baton-result\nstatus: question\npart: 4\nsummary: x\nquestion: Is the old /login route kept for one release?\nneeds: human\n```\n');
   fs.utimesSync(path.join(dir, 'result-4.md'), new Date('2026-12-03T16:00:00Z'), new Date('2026-12-03T16:00:00Z'));
-  const register = path.join(tmpDir(), 'findings.jsonl');
-  const run = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--question', 'result-4.md'], { encoding: 'utf8' });
+  const { state, register } = runState();
+  const run = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--state', state, '--question', 'result-4.md'], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   const q = readRegister(register).find((l) => l.kind === 'question');
   assert.deepEqual(q, {
@@ -242,7 +250,7 @@ test('log --question writes an escalated question as a line of category question
   // A result that is not a question is an error, and nothing is written.
   fs.writeFileSync(path.join(dir, 'result-5.md'), 'status: done\npart: 5\n');
   const before = fs.readFileSync(register, 'utf8');
-  const bad = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--question', 'result-5.md'], { encoding: 'utf8' });
+  const bad = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--state', state, '--question', 'result-5.md'], { encoding: 'utf8' });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /not a question/);
   assert.equal(fs.readFileSync(register, 'utf8'), before);
@@ -250,14 +258,49 @@ test('log --question writes an escalated question as a line of category question
 
 test('log over a register with a broken line exits 1 and writes nothing (D-86)', () => {
   const dir = runFolder();
-  const register = path.join(tmpDir(), 'findings.jsonl');
+  const { state, register } = runState();
   logPart(dir, '4', register, 'plan-x');
   const broken = `${fs.readFileSync(register, 'utf8')}{"plan":"plan-x","part":\n`;
   fs.writeFileSync(register, broken);
   fs.writeFileSync(path.join(dir, 'audit-4-r1-b1.md'), AUDIT);
-  const run = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x'], { encoding: 'utf8' });
+  const run = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--state', state], { encoding: 'utf8' });
   assert.equal(run.status, 1);
   assert.match(run.stderr, /is not a JSON line/);
   assert.equal(fs.readFileSync(register, 'utf8'), broken, 'nothing was written');
-  assert.deepEqual(fs.readdirSync(path.dirname(register)), ['findings.jsonl'], 'no temporary file left');
+  assert.deepEqual(fs.readdirSync(path.dirname(register)).sort(), ['findings.jsonl', 'plan-x'], 'no temporary file left');
+});
+
+// ---------------------------------------------------------------- 0.6.1: the register is the run's (D-105)
+
+test('log writes only the register of the run\'s state: another path writes nothing, prints the good one and exits 2 (D-105)', () => {
+  const dir = runFolder();
+  const checkout = tmpDir();
+  const { state, register } = runState(path.join(checkout, '.baton', 'runs'));
+  const log = (file, ...more) => spawnSync(process.execPath, [script, 'log', dir, '4', file, '--plan', 'plan-x', ...more], { encoding: 'utf8' });
+  // r1-kit-ia's case: the older folder of the same checkout.
+  const other = path.join(checkout, '.claude', 'runs', 'findings.jsonl');
+  const wrong = log(other, '--state', state);
+  assert.equal(wrong.status, 2);
+  assert.equal(wrong.stdout, '');
+  assert.ok(wrong.stderr.includes(register), wrong.stderr);
+  assert.match(wrong.stderr, /nothing was written/);
+  // Another file name in the right folder is another register too.
+  assert.equal(log(path.join(path.dirname(register), 'other.jsonl'), '--state', state).status, 2);
+  // No --state, or one that is not a run's state.json: the call is wrong, not the register.
+  assert.equal(log(register).status, 2);
+  assert.match(log(register).stderr, /--state/);
+  assert.equal(log(register, '--state', path.join(checkout, 'none', 'state.json')).status, 2);
+  assert.equal(log(register, '--state', dir).status, 2);
+  assert.ok(!fs.existsSync(other) && !fs.existsSync(path.dirname(other)) && !fs.existsSync(register), 'nothing was written');
+  // The path printed is the one that passes; so does the same file reached through a link, before it exists.
+  const link = path.join(tmpDir(), 'linked');
+  fs.symlinkSync(checkout, link, 'junction');
+  const linked = log(path.join(link, '.baton', 'runs', 'findings.jsonl'), '--state', state);
+  assert.equal(linked.status, 0, linked.stderr);
+  assert.equal(log(register, '--state', state).status, 0);
+  assert.equal(readRegister(register).length, 3);
+  // A run of 0.3.0 or before, under .claude/runs, logs there by the same rule.
+  const old = runState(path.join(checkout, '.claude', 'runs'));
+  assert.equal(registerOf(old.state), old.register);
+  assert.equal(log(other, '--state', old.state).status, 0);
 });
