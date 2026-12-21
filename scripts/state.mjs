@@ -109,7 +109,7 @@ const SESSION_NAME_MAX = 24;
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'inventory', 'batches']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -1128,6 +1128,33 @@ function switchCoordinator(state, coordinator, now) {
   state.coordinator = { sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null };
 }
 
+const INVENTORY_SHAPE = '{ "exit": 0 | 1 | 2, "applies": true | false }, with "counted": <the rows you counted> for exit 2, and "accepted": "<the person\'s words>" for exit 1';
+
+/**
+ * `inventory` and `batches` of a `done` (11, D-103): the exit code and `applies` of the two calls the
+ * coordinator makes itself, `batches.mjs inventory` (check 3b, or 3d's with --after) and `batches.mjs
+ * check` (3c). `applies: false` and exit 0 hold. Exit 1 sends the part back, so it is done only on the
+ * person's words (`accepted`). Exit 2 is the script unable to read: the inventory needs the count made by
+ * hand (`counted`), the audit batches do not. It checks that the answer is said, not that the call ran.
+ * Returns the fields to keep on the part. An older state is asked for nothing.
+ */
+function checkDoneChecks(ev, id, required) {
+  const out = {};
+  for (const [key, title] of [['inventory', '"The inventory" (check 3b)'], ['batches', '"The audit batches" (check 3c)']]) {
+    const v = ev[key];
+    if (isObj(v)) out[key] = structuredClone(v);
+    if (!required || (key === 'batches' && (v === undefined || v === null))) continue;
+    const where = `${title}, in the checks of a "done" in /baton:event`;
+    const refuse = (why) => { throw new StateError(`part ${id}: ${why}. "${key}" is what \`batches.mjs ${key === 'batches' ? 'check' : 'inventory'}\` answered: ${key === 'batches' ? INVENTORY_SHAPE.replace(' "counted": <the rows you counted> for exit 2, and', '') : INVENTORY_SHAPE} (${where})`); };
+    if (!isObj(v)) refuse(`"done" needs "${key}"`);
+    if (v.applies === false) continue;
+    if (![0, 1, 2].includes(v.exit)) refuse(`"${key}.exit" is the call's exit code, 0, 1 or 2; got ${JSON.stringify(v.exit)}`);
+    if (v.exit === 1 && (typeof v.accepted !== 'string' || !v.accepted.trim())) refuse(`"${key}" with exit 1 does not hold, so the part goes back to its session, or to the person the second time; it is done only with "accepted", their words`);
+    if (key === 'inventory' && v.exit === 2 && !isCount(v.counted)) refuse('"inventory" with exit 2 could not be checked: count the rows by hand and give "counted"');
+  }
+  return out;
+}
+
 // `trace` goes to events.jsonl, and since 0.5 also decides (D-86): `origin` and `turn` whether an
 // event of the person's turn is taken (its `turn` goes into the presses entry), `start` the part's
 // `startedAt` at a `next`. It never enters the state otherwise.
@@ -1228,7 +1255,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       }
     }
     s.parts = (s.parts || []).map((p) => {
-      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, ...p };
+      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, verified: null, ...p };
       newPartFields(part);
       return part;
     });
@@ -1413,10 +1440,13 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     let usage = null;
     if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
     else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
+    // What the coordinator's own two calls of batches.mjs answered (11, D-103), required from 0.6.1 on.
+    const checks = checkDoneChecks(ev, part.id, atLeast(s.pluginVersion, '0.6.1'));
     newPartFields(part);
     // The part's done releases what it holds (D-95).
     releaseHolder(s, part.id, '"done"');
     if (usage !== null) part.reviewerUsage = usage;
+    Object.assign(part, checks);
     part.status = 'done';
     part.endSha = ev.endSha;
     part.rounds = ev.rounds;
@@ -1795,7 +1825,7 @@ function planSessionOf(s) {
 function addedPart(s, p, kind, now) {
   if (!isObj(p) || typeof p.id !== 'string' || !p.id) throw new StateError('each part added needs its "id"');
   if (!Array.isArray(p.repos) || p.repos.length === 0) throw new StateError(`part ${p.id} needs "repos": the repos it works in`);
-  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
+  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, verified: null, pauses: [], ...structuredClone(p) };
   part.status = 'pending';
   part.added = { kind, at: now };
   const shared = planSessionOf(s);

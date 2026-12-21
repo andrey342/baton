@@ -51,7 +51,7 @@
       "session": { "id": "local_…", "name": "baton-example-p1", "transcript": "…/<session>.jsonl", "archived": true, "archiveTries": 0 },
       "startSha": { "root": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36" }, "endSha": { "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
       "startedAt": "2026-11-01T10:06:00Z", "doneAt": "2026-11-01T11:00:00Z",
-      "rounds": 2, "criticRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
+      "rounds": 2, "criticRounds": 0, "verdict": "OK", "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
       "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] },
       "reviewerUsage": [{ "round": "r1", "usd": 0.84, "tokens": null, "cli": false }, { "round": "r2", "usd": 0.61, "tokens": null, "cli": false }]
     },
@@ -65,7 +65,7 @@
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
       "endSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc", "root": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": "2026-11-01T12:58:00Z",
-      "rounds": 2, "criticRounds": 1, "criticReviewRounds": 0, "verdict": "OK", "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T12:57:30Z", "stalled": null,
+      "rounds": 2, "criticRounds": 1, "criticReviewRounds": 0, "verdict": "OK", "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T12:57:30Z", "stalled": null,
       "verified": { "at": "2026-11-01T12:58:00Z", "clean": true, "reviewerModel": "claude-opus-5-5", "deviations": [] },
       "reviewerUsage": [{ "round": "r1", "usd": 3.12, "tokens": null, "cli": false }, { "round": "r2", "usd": 1.40, "tokens": null, "cli": false }, { "round": "c1", "usd": 4.61, "tokens": null, "cli": true }]
     },
@@ -78,7 +78,7 @@
       "session": { "id": "local_…", "name": "baton-example-f1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "cccccccccccccccccccccccccccccccccccccccc" }, "endSha": null,
       "startedAt": "2026-11-02T09:01:00Z", "doneAt": null,
-      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null
+      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null
     }
   ],
   "current": "FIX-1",

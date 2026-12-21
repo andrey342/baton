@@ -2397,3 +2397,47 @@ test('pushDue: the next step of a prep pause needs its own push (15a, D-103)', (
   // The same question keeps its push through the wait's other writes.
   assert.equal(applyTo(t, { event: 'update', set: { 'waiting.note': 'asked again' } }).pushDue, undefined);
 });
+
+test('a done carries what batches.mjs inventory answered, in a state of 0.6.1 (11, D-103)', () => {
+  const s = runningState();
+  const { inventory, ...bare } = END_A;
+  const done = (fields, st = s) => applyEvent(st, { ...bare, ...fields }, { now: NOW });
+  assert.throws(() => done({}), /part A: "done" needs "inventory"\. "inventory" is what `batches\.mjs inventory` answered: \{ "exit": 0 \| 1 \| 2, "applies": true \| false \}.*"The inventory" \(check 3b\).*\/baton:event/);
+  for (const bad of ['0', {}, { exit: '0' }, { exit: 3 }, { applies: true }]) assert.throws(() => done({ inventory: bad }), StateError, JSON.stringify(bad));
+  // Exit 0, and a part the inventory does not apply to.
+  assert.deepEqual(partOf(done({ inventory: { exit: 0, applies: true } }), 'A').inventory, { exit: 0, applies: true });
+  for (const ok of [{ exit: 0 }, { exit: 0, applies: false }, { applies: false }]) assert.equal(partOf(done({ inventory: ok }), 'A').status, 'done');
+  // Exit 1 holds the part, unless the person accepted it as it is.
+  assert.throws(() => done({ inventory: { exit: 1, applies: true } }), /exit 1 does not hold.*"accepted", their words/);
+  assert.throws(() => done({ inventory: { exit: 1, applies: true, accepted: ' ' } }), /"accepted"/);
+  assert.equal(partOf(done({ inventory: { exit: 1, applies: true, accepted: 'sí, acéptala así' } }), 'A').inventory.accepted, 'sí, acéptala así');
+  // Exit 2 needs the count made by hand.
+  assert.throws(() => done({ inventory: { exit: 2, applies: true } }), /count the rows by hand and give "counted"/);
+  assert.equal(partOf(done({ inventory: { exit: 2, applies: true, counted: 7 } }), 'A').inventory.counted, 7);
+  // A state of 0.6.0, or of no version, is asked for nothing; from its `upgrade` on, it is.
+  for (const pluginVersion of ['0.6.0', null]) assert.equal(partOf(done({}, { ...s, pluginVersion }), 'A').status, 'done');
+  const old = { ...s, pluginVersion: '0.6.0' };
+  assert.equal(applyTo(old, bare).part.status, 'done');
+  assert.throws(() => applyTo(old, [{ event: 'upgrade', by: 'version' }, bare]), /event 2 of 2: part A: "done" needs "inventory"/);
+  // Written only by the done.
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { inventory: { exit: 0 } } } }, { now: NOW }), /may not set/);
+});
+
+test('a done may carry what batches.mjs check answered, held to the same but the count (11, D-103)', () => {
+  const s = runningState();
+  const done = (batches) => partOf(applyEvent(s, { ...END_A, batches }, { now: NOW }), 'A');
+  for (const none of [undefined, null]) assert.equal(done(none).batches, undefined);
+  for (const ok of [{ exit: 0, applies: true }, { applies: false }, { exit: 2, applies: true }, { exit: 1, applies: true, accepted: 'sí' }]) assert.deepEqual(done(ok).batches, ok);
+  assert.throws(() => done({ exit: 1, applies: true }), /"batches" is what `batches\.mjs check` answered.*"The audit batches" \(check 3c\)/);
+  assert.throws(() => done('ok'), StateError);
+});
+
+test('a part has no "logged" any more: the findings register says what is logged (14b, D-103)', () => {
+  const s = r1State();
+  for (const p of s.parts) assert.ok(!('logged' in p), p.id);
+  for (const t of ['state.json', 'state-reopened.example.json']) assert.ok(!fs.readFileSync(path.join(here, '..', '..', 'templates', t), 'utf8').includes('"logged"'), t);
+  // A run that has it keeps it.
+  const old = readTemplate();
+  old.parts[1].logged = 3;
+  assert.equal(applyEvent(old, { event: 'update', part: 'P2', rows: 1 }, { now: NOW }).parts[1].logged, 3);
+});
