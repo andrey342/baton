@@ -2364,3 +2364,36 @@ test('archiveDue: the 0.6 run\'s one session, and r1\'s last part with two FIX b
   assert.equal(summary(end).archiveDue, undefined);
   assert.deepEqual(applyTo(end, { event: 'update', set: { closedAt: '$now' } }, LATER2).archiveDue.sessions.map((x) => x.part), ['B', 'FIX-2']);
 });
+
+test('pushDue: a waiting with no push said, whatever the run\'s status (15a, D-103)', () => {
+  const s = runningState();
+  const ask = (waiting) => applyTo(s, { event: 'update', set: { status: 'waiting', waiting } });
+  assert.match(ask({ kind: 'question', part: 'A' }).pushDue, /kind "question".*"set" "waiting\.push" to "\$now", or to "no tool".*"Escalating" in \/baton:event/);
+  assert.equal(ask({ kind: 'question', part: 'A', push: '$now' }).pushDue, undefined);
+  assert.equal(ask({ kind: 'question', part: 'A', push: 'no tool' }).pushDue, undefined);
+  assert.ok(ask({ kind: 'question', part: 'A', push: null }).pushDue);
+  // Every later apply says it until it is written, and a run that asks nothing says nothing.
+  const file = fileOf(applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'A' } } }, { now: NOW }));
+  const at = { now: new Date(NOW) };
+  assert.ok(applyFile(file, { event: 'update', rows: 1, part: 'A' }, at).pushDue);
+  assert.equal(applyFile(file, { event: 'update', set: { 'waiting.push': '$now' } }, at).pushDue, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).waiting.push, NOW);
+  assert.equal(applyFile(file, { event: 'update', person: 'sí', set: { status: 'running', waiting: null } }, at).pushDue, undefined);
+  // The two escalations that leave the run delivered.
+  for (const waiting of [{ kind: 'blocked', question: 'diverged' }, { kind: 'publish', localCi: true }]) {
+    assert.ok(applyTo(deliveredState(), { event: 'update', set: { waiting } }).pushDue, waiting.kind);
+    assert.equal(applyTo(deliveredState(), { event: 'update', set: { waiting: { ...waiting, push: '$now' } } }).pushDue, undefined);
+  }
+});
+
+test('pushDue: the next step of a prep pause needs its own push (15a, D-103)', () => {
+  const t = readTemplate();
+  t.parts[2].prep.steps[0].doneAt = null;
+  Object.assign(t, { status: 'waiting', waiting: { kind: 'prep', part: 'P3', step: 1, push: '2026-12-03T11:00:00Z' } });
+  const done1 = { event: 'update', person: 'hecho', prepStep: { part: 'P3', step: 1, words: 'hecho' } };
+  assert.ok(applyTo(t, { ...done1, set: { 'waiting.step': 2 } }).pushDue);
+  assert.equal(applyTo(t, { ...done1, set: { 'waiting.step': 2, 'waiting.push': '$now' } }).pushDue, undefined);
+  assert.equal(applyTo(t, { ...done1, set: { waiting: { kind: 'prep', part: 'P3', step: 2, push: '$now' } } }).pushDue, undefined);
+  // The same question keeps its push through the wait's other writes.
+  assert.equal(applyTo(t, { event: 'update', set: { 'waiting.note': 'asked again' } }).pushDue, undefined);
+});

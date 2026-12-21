@@ -1474,6 +1474,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       guard(k, PROTECTED, '"set"');
       setPath(s, k, v);
     }
+    // A new question in the same `waiting` (a `prep` pause's next step, by its path) needs its own push (15a, D-103).
+    const asked = isObj(state?.waiting) ? state.waiting : null;
+    if (asked && isObj(s.waiting) && 'push' in s.waiting && !('waiting' in ev.set) && !('waiting.push' in ev.set) && ['kind', 'part', 'step'].some((k) => asked[k] !== s.waiting[k])) delete s.waiting.push;
   }
   // The person's word cancels the usage limit's scheduled wake (L2, D-99): CronDelete first, then the
   // same STATE says so. A word that leaves it scheduled is refused, so the wake never resumes a run the person spoke in.
@@ -1982,6 +1985,8 @@ export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
     // The sessions to archive, not archived yet (5, D-103).
     ...(archiveDueOf(state).length ? { archiveDue: { why: ARCHIVE_DUE, sessions: archiveDueOf(state) } } : {}),
+    // A question to the person with no push said (15a, D-103).
+    ...(isObj(state.waiting) && !(typeof state.waiting.push === 'string' && state.waiting.push) ? { pushDue: `the run asks the person (kind "${state.waiting.kind ?? '?'}") and "waiting" has no "push": ${PUSH_DUE}` } : {}),
   };
 }
 
@@ -2076,6 +2081,9 @@ function startChainOf(state, events) {
   return { steps: START_CHAIN, sessions: liveCandidates(state) };
 }
 
+// `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
+// `delivered` or as it was. A question that leaves no `waiting` is not seen here.
+const PUSH_DUE = 'send the push notification, and "set" "waiting.push" to "$now", or to "no tool" in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set")';
 const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each in the writes of the next event that is not a quiet wake, and at the close before its line; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
 
 /**
