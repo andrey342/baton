@@ -1980,6 +1980,8 @@ export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
     ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
     // Who holds each resource (D-95), so a part's pool item is read here for its start message.
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
+    // The sessions to archive, not archived yet (5, D-103).
+    ...(archiveDueOf(state).length ? { archiveDue: { why: ARCHIVE_DUE, sessions: archiveDueOf(state) } } : {}),
   };
 }
 
@@ -2072,6 +2074,45 @@ function startChainOf(state, events) {
   if (wrote !== -1 && waiting) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   if (!stopped.some(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)))) return null;
   return { steps: START_CHAIN, sessions: liveCandidates(state) };
+}
+
+const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each in the writes of the next event that is not a quiet wake, and at the close before its line; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
+
+/**
+ * `archiveDue` (5, D-103): the sessions "Archiving sessions" says are due and the state does not know as
+ * archived. By session, not by part: a session several parts held is due with the last of them. It trusts
+ * what the coordinator wrote down, and never looks at the app.
+ *
+ * Before the close, a session is due once a part after its last one has started. Not yet: the last part's;
+ * the approved plan's last part's, though FIX parts or an addendum's (`added`) come after it; the one of the
+ * current part while the run is `closing`, a partial delivery included; and every one of a `per-plan` run. At
+ * the close (`closedAt`) all of them are. Never: a session at work, one opened ahead whose part has not
+ * started, one refused three times (`archiveTries`) or in use (`archiveInUse`), whose own rules say when they
+ * are tried, and none with `archiveSessions` false or in a run of 0.2, which has one session outside its parts.
+ */
+function archiveDueOf(state) {
+  if (state.version !== 2 || state.archiveSessions !== true || !Array.isArray(state.parts)) return [];
+  const closed = typeof state.closedAt === 'string';
+  if (!closed && state.sessions === 'per-plan') return [];
+  const parts = state.parts.filter(isObj);
+  const planLast = parts.findLastIndex((p) => !p.added);
+  const bySession = new Map();
+  parts.forEach((p, n) => {
+    if (sessionIdOf(p) !== null) bySession.set(sessionIdOf(p), [...(bySession.get(sessionIdOf(p)) || []), n]);
+  });
+  const due = [];
+  for (const [id, held] of [...bySession].sort((a, b) => a[1].at(-1) - b[1].at(-1))) {
+    const last = held.at(-1);
+    if (held.some((n) => parts[n].session.archived === true || parts[n].session.archiveInUse === true || (parts[n].session.archiveTries ?? 0) >= 3)) continue;
+    // Its last part done, and none of its parts at work or waiting for its start.
+    if (held.some((n) => parts[n].status !== 'done')) continue;
+    if (!closed) {
+      if (last === planLast || !parts.slice(last + 1).some((p) => p.startedAt)) continue;
+      if (state.status === 'closing' && held.some((n) => parts[n].id === state.current)) continue;
+    }
+    due.push({ part: parts[last].id, id, name: parts[last].session.name ?? null });
+  }
+  return due;
 }
 
 const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it to its row, never above this chat ("Started" in "The next part\'s session" of /baton:event), and ask the next start for its row\'s effort.';

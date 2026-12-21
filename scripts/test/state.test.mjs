@@ -2302,3 +2302,65 @@ test('startBelow: a start asked for less than its row and than this chat is said
   ]).startBelow;
   assert.deepEqual(both.starts.map((x) => x.part), ['A', 'B']);
 });
+
+test('archiveDue: the sessions due and not archived, by session, after every apply (5, D-103)', () => {
+  // Four parts, each done in its own session but the last, at work; `held` gives another holder of a session.
+  const base = (extra = {}) => {
+    const s = { ...runningState(), archiveSessions: true, ...extra };
+    const row = (id, n, status) => ({ ...structuredClone(s.parts[0]), id, status, startSha: { root: SHA('a') }, endSha: status === 'done' ? { root: SHA('b') } : null, rounds: 1, reviewerUsage: [{ round: 'r1', usd: null, tokens: null, cli: false }], verified: status === 'done' ? { at: NOW, clean: true, reviewerModel: null, deviations: [] } : null, startedAt: `2026-12-03T1${n}:03:00Z`, doneAt: status === 'done' ? `2026-12-03T1${n}:50:00Z` : null, session: { archived: false, archiveTries: 0, id: `local_${id}`, name: `baton-demo-${id}` } });
+    s.parts = [row('A', 0, 'done'), row('B', 1, 'done'), row('C', 2, 'done'), row('D', 3, 'working')];
+    s.current = 'D';
+    return s;
+  };
+  const AT = '2026-12-03T14:00:00Z';
+  const due = (s) => (applyTo(s, { event: 'update', wake: true }, AT).archiveDue?.sessions ?? []).map((x) => x.part);
+  const change = (f, extra) => { const s = base(extra); f(s); return due(s); };
+  const out = applyTo(base(), { event: 'update', wake: true }, AT).archiveDue;
+  assert.deepEqual(out.sessions[0], { part: 'A', id: 'local_A', name: 'baton-demo-A' });
+  assert.match(out.why, /archive_session.*"session\.archived": true.*"Archiving sessions" in \/baton:event/);
+  assert.deepEqual(due(base()), ['A', 'B', 'C'], 'D is at work, and the last');
+  assert.deepEqual(change((s) => { partOf(s, 'A').session.archived = true; }), ['B', 'C']);
+  // The last part done, before the close: its session still serves the final review and the delivery.
+  const ended = (s) => { Object.assign(partOf(s, 'D'), { status: 'done', endSha: { root: SHA('b') }, doneAt: '2026-12-03T13:50:00Z', verified: { at: NOW, clean: true, reviewerModel: null, deviations: [] } }); };
+  assert.deepEqual(change(ended), ['A', 'B', 'C']);
+  // A part done whose next one has not started yet.
+  assert.deepEqual(change((s) => { partOf(s, 'D').startedAt = null; }), ['A', 'B']);
+  // A session opened ahead whose part has not started, and one a later part holds.
+  assert.deepEqual(change((s) => { Object.assign(partOf(s, 'D'), { status: 'pending', startedAt: null }); partOf(s, 'D').session.openedBy = 'local_coord1'; partOf(s, 'D').session.openedAt = NOW; Object.assign(partOf(s, 'C'), { status: 'working', doneAt: null, endSha: null, verified: null }); s.current = 'C'; }), ['A', 'B']);
+  assert.deepEqual(change((s) => { partOf(s, 'D').session.id = 'local_B'; }), ['A', 'C'], 'B\'s session works on D');
+  assert.deepEqual(change((s) => { partOf(s, 'C').session.id = 'local_A'; }), ['B', 'C'], 'due once, with the last part that held it');
+  // The partial delivery of the current part, by its session, until its result is in.
+  assert.deepEqual(change((s) => { s.current = 'C'; s.status = 'closing'; s.closing = { ...(s.closing || {}), phase: 'deliver' }; }), ['A', 'B']);
+  // Refused three times, or in use: their own rules say when they are tried.
+  assert.deepEqual(change((s) => { partOf(s, 'A').session.archiveTries = 3; partOf(s, 'B').session.archiveInUse = true; }), ['C']);
+  assert.deepEqual(change((s) => { partOf(s, 'A').session.archiveTries = 2; }), ['A', 'B', 'C']);
+  // No archiving in this run; a per-plan run before its close; a run of 0.2.
+  assert.deepEqual(change(() => {}, { archiveSessions: false }), []);
+  assert.deepEqual(change((s) => { for (const p of s.parts) p.session.id = 'local_plan'; }, { sessions: 'per-plan' }), []);
+  assert.equal(summary({ ...base(), version: 1 }).archiveDue, undefined);
+  assert.equal(summary({ status: 'running', worker: { sessionId: 'local_w' }, archiveSessions: true }).archiveDue, undefined);
+  // The close: the last one too, and the plan's one session.
+  const closed = (extra, f = () => {}) => { const s = base(extra); ended(s); f(s); return applyTo({ ...s, status: 'delivered', current: null, delivery: { mode: 'branch' } }, { event: 'update', set: { closedAt: '$now' } }, AT).archiveDue?.sessions.map((x) => x.part); };
+  assert.deepEqual(closed(), ['A', 'B', 'C', 'D']);
+  assert.deepEqual(closed({ sessions: 'per-plan' }, (s) => { for (const p of s.parts) p.session.id = 'local_plan'; }), ['D']);
+  assert.equal(closed({}, (s) => { for (const p of s.parts) p.session.archived = true; }), undefined);
+});
+
+test('archiveDue: the 0.6 run\'s one session, and r1\'s last part with two FIX behind, wait for the close (5, D-103)', () => {
+  // The 0.6 run: one session with every part, each sent to it by message.
+  let one = { ...runningState(), archiveSessions: true };
+  one = applyEvent(one, END_A, { now: NOW });
+  one = applyEvent(one, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
+  const taken = applyTo(one, { event: 'session', part: 'B', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, trace: { start: 'message' } });
+  assert.equal(taken.archiveDue, undefined);
+  // r1: B is the approved plan's last part; FIX-1 and FIX-2 come after it, and start.
+  const r1 = { ...r1State(), archiveSessions: true };
+  partOf(r1, 'B').session.archived = false;
+  const start2 = { event: 'session', part: 'FIX-2', session: { id: 'local_f2', name: 'baton-demo-f2' }, sent: 1, coordinator: COORD, trace: { start: 'start_session' } };
+  assert.deepEqual(applyTo(r1, start2, R1_AT).archiveDue.sessions.map((x) => x.part), ['FIX-1']);
+  let end = applyEvent(r1, start2, { now: R1_AT });
+  end = applyEvent(end, { event: 'done', part: 'FIX-2', inventory: INVENTORY, endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: LATER2 });
+  end = applyEvent(end, { event: 'update', set: { status: 'delivered' }, parts: { 'FIX-1': { 'session.archived': true } } }, { now: LATER2 });
+  assert.equal(summary(end).archiveDue, undefined);
+  assert.deepEqual(applyTo(end, { event: 'update', set: { closedAt: '$now' } }, LATER2).archiveDue.sessions.map((x) => x.part), ['B', 'FIX-2']);
+});
