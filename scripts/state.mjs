@@ -1977,6 +1977,25 @@ function heldLocks(state) {
   return Object.keys(out).length ? out : null;
 }
 
+// ---------------------------------------------------------------- what the script reminds (0.6.1, D-103)
+//
+// A coordinator may have lost the skills' text (a compaction cuts it), and what this script prints or
+// refuses always reaches it. So each reminder names the field, its shape and the section that asks for it.
+
+// The one rule of loading /baton:event, in the words the skills say it.
+const EVENT_SKILL = 'Before the first event\'s reads, load /baton:event with the Skill tool. It counts as loaded only when its text came from that tool and does not end in the notice that it was truncated; a Read of a piece of it does not count. When it is cut, Read the section the event asks for before deciding.';
+// The ways a `session` event starts its part (D-81): `subagent` has no session, and `refused` started nothing.
+const SESSION_STARTS = ['start_session', 'card', 'message', 'create_session'];
+
+/** Whether an event starts the wait for a session's turn end, which /baton:event reads: `launch`, `next`, `reopen`, or a `session` that starts its part. */
+function remindsEventSkill(before, after, ev) {
+  if (['launch', 'next', 'reopen'].includes(ev.event)) return true;
+  if (ev.event !== 'session') return false;
+  if (isObj(ev.trace) && SESSION_STARTS.includes(ev.trace.start)) return true;
+  const startedAt = (s) => (s?.parts || []).find((p) => p.id === ev.part)?.startedAt ?? null;
+  return startedAt(before) === null && startedAt(after) !== null;
+}
+
 // ---------------------------------------------------------------- run id
 
 /** The run id: the plan's file name, kebab-cased, at most 40 characters (D-21, D-73). */
@@ -2032,9 +2051,12 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   const stamp = nowIso(now);
   let next = state;
   const trace = [];
+  let startsPart = false;
   events.forEach((ev, n) => {
     try {
+      const before = next;
       next = applyEvent(next, ev, { now: stamp });
+      startsPart = startsPart || remindsEventSkill(before, next, ev);
       trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;
@@ -2045,6 +2067,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
   writeAtomic(stateFile, next);
   const out = summary(next);
+  if (startsPart) out.eventSkill = EVENT_SKILL;
   if (repaired.length) out.repaired = repaired.map((k) => `duplicate key kept once: ${k}`);
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
   const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');

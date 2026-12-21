@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2095,4 +2095,39 @@ test('the wake count does not hold at 9 with wake-cap delegated, and does withou
   const bad = runningState();
   bad.wakePushedAt = 'eight';
   assert.ok(validateState(bad).some((e) => e.startsWith('wakePushedAt')));
+});
+
+// ---- what the script reminds and checks since 0.6.1 (D-103)
+
+// A state file in a folder of its own, and what `apply` prints for an event or a list of them.
+const folders = [];
+after(() => folders.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+function fileOf(state) {
+  folders.push(tmpDir());
+  const file = path.join(folders.at(-1), 'state.json');
+  fs.writeFileSync(file, JSON.stringify(state));
+  return file;
+}
+const applyTo = (state, events, at = NOW) => applyFile(fileOf(state), events, { now: new Date(at) });
+const partOf = (s, id) => s.parts.find((p) => p.id === id);
+const END_A = { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) };
+const doneA = (s = runningState()) => applyEvent(s, END_A, { now: NOW });
+
+test('launch, next, reopen and a session event that starts a part print the rule for loading /baton:event (0a, D-103)', () => {
+  const rule = /load \/baton:event with the Skill tool.*does not end in the notice.*Read the section/;
+  const approved = applyEvent(proposedState(), { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
+  assert.match(applyTo(approved, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }).eventSkill, rule);
+  assert.match(applyTo(doneA(), { event: 'next', part: 'B', startSha: { root: SHA('b') } }).eventSkill, rule);
+  assert.match(applyTo(deliveredState(), { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, LATER).eventSkill, rule);
+  for (const start of ['start_session', 'create_session', 'card', 'message']) {
+    assert.match(applyTo(launchedState(), { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, coordinator: COORD, trace: { start } }).eventSkill, rule, start);
+  }
+  // Without its `trace`, a session event that sets the part's startedAt starts it all the same.
+  assert.match(applyTo(launchedState(), { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } }).eventSkill, rule);
+  // Anywhere in a list.
+  assert.match(applyTo(runningState(), [END_A, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { event: 'update', rows: 1, part: 'B' }]).eventSkill, rule);
+  // An event that starts nothing says nothing: a quiet wake, a done, the transcript of a session at work.
+  assert.equal(applyTo(runningState(), { event: 'update', wake: true }).eventSkill, undefined);
+  assert.equal(applyTo(runningState(), END_A).eventSkill, undefined);
+  assert.equal(applyTo(runningState(), { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a', transcript: 't.jsonl' } }).eventSkill, undefined);
 });
