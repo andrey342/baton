@@ -28,22 +28,24 @@ import { fileURLToPath } from 'node:url';
 
 export class UsageError extends Error {}
 
-// USD per million tokens: input, output and cache read (official, cached 2026-11-03; prompts/models.md).
-// Matched on the model id, most specific first. A cache write costs 1.25 times the input (two times
-// for a one-hour write, which the usage splits out). The cache
-// read of a model without an official one is 0.05 times its input, what the app's cost-state showed
-// in fase4a-fix. Haiku 5.5 costs five times more when the request's prompt passes 100K tokens.
+// USD per million tokens: input, output and cache read (Anthropic's Pricing page, read 2026-12-22;
+// prompts/models.md). Matched on the model id, most specific first; `opus` and `sonnet` hold for 5.5
+// and 5.6, `fable` and `mythos` for version 5. A cache write costs 1.25 times the input (two times
+// for a one-hour write, which the usage splits out). Haiku 5.5 costs five times more when the
+// request's prompt passes 100K tokens.
 export const PRICES = [
   ['fable-5-2', { in: 8, out: 40, read: 0.2 }],
   ['mythos-5-2', { in: 8, out: 40, read: 0.2 }],
-  ['fable', { in: 10, out: 50, read: 0.5 }],
-  ['mythos', { in: 10, out: 50, read: 0.5 }],
+  ['fable-5-1', { in: 10, out: 50, read: 0.25 }],
+  ['mythos-5-1', { in: 10, out: 50, read: 0.25 }],
+  ['fable', { in: 10, out: 50, read: 1 }],
+  ['mythos', { in: 10, out: 50, read: 1 }],
   ['opus', { in: 4, out: 20, read: 0.2 }],
   ['sonnet', { in: 2, out: 10, read: 0.1 }],
   ['haiku-4-5', { in: 1, out: 5, read: 0.1 }],
-  ['haiku', { in: 0.1, out: 0.5, read: 0.005 }],
+  ['haiku', { in: 0.1, out: 0.5, read: 0.01 }],
 ];
-const HAIKU_LONG = { in: 0.5, out: 2.5, read: 0.025 };
+const HAIKU_LONG = { in: 0.5, out: 2.5, read: 0.05 };
 const HAIKU_TIER = 100_000;
 const CACHE_WRITE = 1.25;
 const CACHE_WRITE_HOUR = 2;
@@ -211,7 +213,7 @@ export function usage(state, opts = {}) {
     .map((p) => p.id);
   const total = Object.values(roles).reduce((s, b) => s + b.usd, 0);
   return {
-    prices: 'prompts/models.md, official prices cached 2026-11-03; equivalent API price, not what a subscription paid',
+    prices: 'prompts/models.md, official prices read 2026-12-22; equivalent API price, not what a subscription paid',
     total: Math.round(total * 100) / 100,
     roles: Object.fromEntries(Object.entries(roles).map(([k, b]) => [k, round(b)])),
     parts: Object.fromEntries(Object.entries(parts).map(([id, p]) => [id, { transcripts: p.transcripts, ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'transcripts').map(([k, b]) => [k, round(b)])) }])),

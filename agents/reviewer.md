@@ -53,7 +53,7 @@ Run each gate exactly as written, once, from the folder under review, one comman
 Your answer is the text of the review file and nothing else: no words before it, none after it.
 
 1. The **first line** is exactly `Verdict: OK`, `Verdict: NO` or `Verdict: BLOCKED`, in English whatever the review's language, with nothing before it (no blank line, no code fence). `OK`: every acceptance criterion holds and no finding must be fixed before the part is done. `NO`: at least one finding must be: a P1, a P2, or a P3 that is not documentation. `BLOCKED`: you could not review (no diff, an unreadable plan), and why.
-2. The **second line** is `Model: <id>`, the exact model ID your own system prompt says you run on (for example `claude-opus-5-5`), copied from there, not guessed: the coordinating chat compares it with the model the person approved for this review.
+2. The **second line** is `Model: <id>`, the exact model ID your own system prompt says you run on (for example `claude-opus-5-6`), copied from there, not guessed: the coordinating chat compares it with the model the person approved for this review.
 3. **`### Inventory`**, the first section, always (1): proof that you read every file of the part's scope. Its first line is `N_scope = <the files of the part's diff, every repo> · N_reviewed = <the rows below>`, the two equal; its second, `Skills: <each skill you loaded, or none>`. Then a table with **one row per file of the scope**, no file left out and none added:
 
    ```text
