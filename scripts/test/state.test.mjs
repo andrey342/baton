@@ -2172,6 +2172,8 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.ok(applyTo(r1, [r0[1], r0[0]], R1_AT).startChain);
   // Another part's start does not carry this one.
   assert.ok(applyTo(r1, [r0[0], { ...r0[1], part: 'FIX-1' }], R1_AT).startChain);
+  // A session with no id yet has started nothing.
+  assert.ok(applyTo(r1, [r0[0], { event: 'session', part: 'FIX-2', session: { id: null, name: 'baton-demo-f2' } }], R1_AT).startChain);
   // The subagent, on the person's yes, carries it; the card taken leaves nothing of the chain.
   assert.equal(applyTo(r1, [r0[0], { event: 'next', part: 'FIX-2', startSha: { root: SHA('d') }, trace: { start: 'subagent' } }], R1_AT).startChain, undefined);
   assert.equal(applyTo(r1, [r0[0], { event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'FIX-2', taskId: 'task_1' } } }], R1_AT).startChain, undefined);
@@ -2267,6 +2269,8 @@ test('a session this chat started carries this chat\'s effort, in a state of 0.6
   // A card's session, a message to a live one and a transcript stored later are not starts this chat raised.
   for (const how of ['card', 'message']) applyTo(launched, start(how));
   applyTo(launched, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } });
+  // A replacement's `session` with no id yet, written before its start, is asked for nothing either.
+  applyTo(launched, start('start_session', { session: { id: null, name: 'baton-demo-a' }, sent: undefined }));
   // An update of baton with the run alive asks for it from its `upgrade` on, in the same list too.
   const old = { ...launched, pluginVersion: '0.6.0' };
   assert.throws(() => applyTo(old, [{ event: 'upgrade', by: 'version' }, start('start_session')]), /event 2 of 2: .*needs "coordinator"/);

@@ -1374,8 +1374,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
     // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
+    // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
     const how = isObj(ev.trace) ? ev.trace.start : null;
-    if ((how === 'start_session' || how === 'create_session') && !isObj(ev.coordinator) && atLeast(s.pluginVersion, '0.6.1')) {
+    if ((how === 'start_session' || how === 'create_session') && given.id && !isObj(ev.coordinator) && atLeast(s.pluginVersion, '0.6.1')) {
       throw new StateError(`a "session" event with "start": "${how}" needs "coordinator": { "sessionId", "model", "effort" }, this chat's as get_session gives them now ("Started" in "The next part's session" of /baton:event); its effort is the ceiling of the next start`);
     }
     // A card's session is adopted at its first event, after it started: `createdAt` is its creation
@@ -2059,7 +2060,7 @@ function startsPartOf(ev, partId) {
   const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
   if (start === 'refused') return false;
   if (start === 'subagent') return true;
-  if (ev.event === 'session') return start !== null || (isObj(ev.session) && Boolean(ev.session.id));
+  if (ev.event === 'session') return isObj(ev.session) && Boolean(ev.session.id);
   return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
 }
 
