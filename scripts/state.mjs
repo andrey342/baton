@@ -123,6 +123,18 @@ export function nowIso(date = new Date()) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+/**
+ * Whether a version is `min` or later, compared number by number. A state that names no version (written
+ * before 0.6) is older than any: what a new version demands holds from its `upgrade` event on (D-103).
+ */
+export function atLeast(version, min) {
+  const of = (v) => (typeof v === 'string' ? /^(\d+)\.(\d+)\.(\d+)/.exec(v) : null)?.slice(1).map(Number) ?? null;
+  const [a, b] = [of(version), of(min)];
+  if (!a || !b) return false;
+  const n = a.findIndex((x, k) => x !== b[k]);
+  return n === -1 || a[n] > b[n];
+}
+
 /** A state that 0.5 started: it has `coordinatorEvents` (D-86), as one of 0.3.1 has `coordinators`. */
 export function isV05(state) {
   return state !== null && typeof state === 'object' && Array.isArray(state.coordinatorEvents);
@@ -1334,6 +1346,11 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const part = findPart(s, ev.part, 'session');
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
+    // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
+    const how = isObj(ev.trace) ? ev.trace.start : null;
+    if ((how === 'start_session' || how === 'create_session') && !isObj(ev.coordinator) && atLeast(s.pluginVersion, '0.6.1')) {
+      throw new StateError(`a "session" event with "start": "${how}" needs "coordinator": { "sessionId", "model", "effort" }, this chat's as get_session gives them now ("Started" in "The next part's session" of /baton:event); its effort is the ceiling of the next start`);
+    }
     // A card's session is adopted at its first event, after it started: `createdAt` is its creation
     // time as get_session gives it, the moment the part's start went out (D-86).
     if (ev.createdAt !== undefined) {
@@ -2057,6 +2074,22 @@ function startChainOf(state, events) {
   return { steps: START_CHAIN, sessions: liveCandidates(state) };
 }
 
+const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it to its row, never above this chat ("Started" in "The next part\'s session" of /baton:event), and ask the next start for its row\'s effort.';
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * `startBelow` (2c, D-103): the effort the start asked for (`startEffort`) is below both the part's row and
+ * this chat's effort (`coordinator`, read in that turn). A row above the chat starts at the chat's, and is
+ * no lapse. An effort this list does not know compares with nothing.
+ */
+function startBelowOf(state, ev) {
+  if (ev.event !== 'session' || !isObj(ev.coordinator)) return [];
+  const row = state.parts.find((p) => p.id === ev.part)?.implementer?.effort;
+  const [asked, rowRank, chat] = [ev.startEffort, row, ev.coordinator.effort].map((e) => EFFORTS.indexOf(e));
+  if (asked === -1 || rowRank === -1 || chat === -1 || asked >= Math.min(rowRank, chat)) return [];
+  return [{ part: ev.part, startEffort: ev.startEffort, row, coordinator: ev.coordinator.effort }];
+}
+
 /**
  * A wait for a part's start is an escalation (1b, D-103): the list that writes it writes
  * `status: "waiting"` too, or the run is waiting already (a card proposed again), or paused. Without it
@@ -2132,11 +2165,13 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   let next = state;
   const trace = [];
   let startsPart = false;
+  const below = [];
   events.forEach((ev, n) => {
     try {
       const before = next;
       next = applyEvent(next, ev, { now: stamp });
       startsPart = startsPart || remindsEventSkill(before, next, ev);
+      below.push(...startBelowOf(next, ev));
       trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;
@@ -2151,6 +2186,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   if (startsPart) out.eventSkill = EVENT_SKILL;
   const chain = startChainOf(next, events);
   if (chain) out.startChain = chain;
+  if (below.length) out.startBelow = { why: START_BELOW, starts: below };
   if (repaired.length) out.repaired = repaired.map((k) => `duplicate key kept once: ${k}`);
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
   const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');

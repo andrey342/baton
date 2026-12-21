@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -2248,4 +2248,57 @@ test('the writes the skills order around a wait pass as they are written there (
   // A delivered run whose `pull --ff-only` failed stays delivered, and the local CI's comment asks with no status.
   assert.equal(applyTo(deliveredState(), { event: 'update', set: { waiting: { kind: 'blocked', question: 'Not possible to fast-forward' } } }, R1_AT).status, 'delivered');
   assert.equal(applyTo(deliveredState(), { event: 'update', set: { waiting: { kind: 'publish', localCi: true } } }, R1_AT).status, 'delivered');
+});
+
+test('atLeast compares versions number by number, and no version is older than any (D-103)', () => {
+  for (const v of ['0.6.1', '0.6.2', '0.6.10', '0.7.0', '0.10.0', '1.0.0']) assert.equal(atLeast(v, '0.6.1'), true, v);
+  for (const v of ['0.6.0', '0.5.9', '0.0.10', null, undefined, '', 'dev']) assert.equal(atLeast(v, '0.6.1'), false, String(v));
+});
+
+test('a session this chat started carries this chat\'s effort, in a state of 0.6.1 (2c, D-103)', () => {
+  const launched = launchedState();
+  const start = (how, extra = {}) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, trace: { start: how }, ...extra });
+  for (const how of ['start_session', 'create_session']) {
+    assert.throws(() => applyTo(launched, start(how)), new RegExp(`"start": "${how}" needs "coordinator": \\{ "sessionId", "model", "effort" \\}.*"Started" in "The next part's session" of /baton:event`));
+    assert.equal(applyTo(launched, start(how, { coordinator: COORD })).startBelow, undefined);
+    // A state of 0.6.0, or of no version, is asked for nothing.
+    for (const pluginVersion of ['0.6.0', null]) applyTo({ ...launched, pluginVersion }, start(how));
+  }
+  // A card's session, a message to a live one and a transcript stored later are not starts this chat raised.
+  for (const how of ['card', 'message']) applyTo(launched, start(how));
+  applyTo(launched, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } });
+  // An update of baton with the run alive asks for it from its `upgrade` on, in the same list too.
+  const old = { ...launched, pluginVersion: '0.6.0' };
+  assert.throws(() => applyTo(old, [{ event: 'upgrade', by: 'version' }, start('start_session')]), /event 2 of 2: .*needs "coordinator"/);
+  // The sessions opened ahead at the launch carry the same coordinator, each in its event.
+  const ahead = { ...launched, openAhead: 1 };
+  const b = { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, ahead: true, sent: 1, trace: { start: 'start_session' } };
+  assert.throws(() => applyTo(ahead, [start('start_session', { coordinator: COORD }), b]), /needs "coordinator"/);
+  applyTo(ahead, [start('start_session', { coordinator: COORD }), { ...b, coordinator: COORD }]);
+});
+
+test('startBelow: a start asked for less than its row and than this chat is said (2c, D-103)', () => {
+  // A's row is sonnet medium, B's opus high; as r1's P4: the chat went up to xhigh and the start still asked for less.
+  const s = { ...launchedState(), openAhead: 1 };
+  const at = (row, startEffort, effort) => {
+    const st = structuredClone(s);
+    partOf(st, 'A').implementer.effort = row;
+    return applyTo(st, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort, coordinator: { ...COORD, effort }, trace: { start: 'start_session' } }).startBelow;
+  };
+  const said = at('xhigh', 'high', 'xhigh');
+  assert.deepEqual(said.starts, [{ part: 'A', startEffort: 'high', row: 'xhigh', coordinator: 'xhigh' }]);
+  assert.match(said.why, /"Started" in "The next part's session" of \/baton:event/);
+  assert.deepEqual(at('max', 'medium', 'high').starts[0].startEffort, 'medium');
+  // At its row, or at the chat's when the row is above it: nothing to say.
+  assert.equal(at('medium', 'medium', 'xhigh'), undefined);
+  assert.equal(at('xhigh', 'high', 'high'), undefined);
+  // Left out, or an effort this script does not know: nothing.
+  assert.equal(at('xhigh', undefined, 'xhigh'), undefined);
+  assert.equal(at('xhigh', 'ultra', 'xhigh'), undefined);
+  // One line per start of the list.
+  const both = applyTo(s, [
+    { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort: 'low', coordinator: COORD, trace: { start: 'start_session' } },
+    { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, ahead: true, sent: 1, startEffort: 'medium', coordinator: COORD, trace: { start: 'start_session' } },
+  ]).startBelow;
+  assert.deepEqual(both.starts.map((x) => x.part), ['A', 'B']);
 });
