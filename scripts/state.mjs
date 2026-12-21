@@ -1996,6 +1996,86 @@ function remindsEventSkill(before, after, ev) {
   return startedAt(before) === null && startedAt(after) !== null;
 }
 
+/** The `set` of an event that writes `waiting`, whole or its `kind`: the wait's own writes (`waiting.step`, `waiting.push`) are not. */
+const writesWaiting = (ev) => isObj(ev) && isObj(ev.set) && ('waiting' in ev.set || 'waiting.kind' in ev.set);
+
+/** Whether an event sends the start of that part: its `session` event, a `next` whose message is counted, or the subagent's. */
+function startsPartOf(ev, partId) {
+  if (!isObj(ev) || ev.part !== partId) return false;
+  const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
+  if (start === 'refused') return false;
+  if (start === 'subagent') return true;
+  if (ev.event === 'session') return start !== null || (isObj(ev.session) && Boolean(ev.session.id));
+  return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
+}
+
+// The chain of a start the app refused (D-81), in the order its section gives it.
+const START_CHAIN = [
+  'The part has not started. What is left of "When the app will not start it" in /baton:event, in this order and in this turn:',
+  '(1) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": "<the card\'s task_id>" } };',
+  '(2) a message to a live session of the run, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat): then a "session" event for the part with that session\'s id and name, "sent": 1 and "trace": { "start": "message" };',
+  '(3) only with both refused, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": null, "push": "$now" } }, with a push notification.',
+];
+
+/**
+ * The live sessions that may take a part (step 3 of the chain): the session of each part done, the
+ * last done first, that the state does not know as archived or replaced. Its get_session decides.
+ */
+function liveCandidates(state) {
+  const parts = (state.parts || []).filter(isObj);
+  const gone = new Set(parts.flatMap((p) => [...(Array.isArray(p.replacedSessions) ? p.replacedSessions : []), ...(p.session?.archived === true ? [sessionIdOf(p)] : [])]));
+  const seen = new Set();
+  return parts
+    .map((p, n) => ({ p, n }))
+    .filter(({ p }) => p.status === 'done' && sessionIdOf(p) !== null && !gone.has(sessionIdOf(p)))
+    .sort((a, b) => (Date.parse(b.p.doneAt) || 0) - (Date.parse(a.p.doneAt) || 0) || b.n - a.n)
+    .filter(({ p }) => !seen.has(sessionIdOf(p)) && seen.add(sessionIdOf(p)))
+    .map(({ p }) => ({ part: p.id, id: sessionIdOf(p), name: p.session.name ?? null }));
+}
+
+/**
+ * `startChain` (1a, D-103): what is left of the chain after a write that says the app refused a part's
+ * start (`trace.start: "refused"`), or that waits for a start with no card (`waiting.kind: "start"`
+ * without `taskId`). Null when a later event of the list starts the part, when the list took a card, or
+ * when it escalated something else (a message the app refused, held as `quota` or `blocked`). It also
+ * comes out after a wait well written, whose first two steps the state cannot show.
+ */
+function startChainOf(state, events) {
+  if (state.version !== 2) return null;
+  const waiting = isObj(state.waiting) ? state.waiting : null;
+  const wrote = events.findLastIndex(writesWaiting);
+  if (wrote !== -1 && waiting && (waiting.kind !== 'start' || waiting.taskId)) return null;
+  const stopped = [];
+  events.forEach((ev, n) => {
+    if (!isObj(ev) || !isObj(ev.trace) || ev.trace.start !== 'refused') return;
+    const part = ev.part ?? state.current;
+    // A session opened ahead that was refused holds nothing: its part starts at its turn (D-92).
+    if ((state.parts || []).find((p) => p.id === part)?.status !== 'pending') stopped.push({ part, n });
+  });
+  if (wrote !== -1 && waiting) stopped.push({ part: waiting.part ?? state.current, n: wrote });
+  if (!stopped.some(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)))) return null;
+  return { steps: START_CHAIN, sessions: liveCandidates(state) };
+}
+
+/**
+ * A wait for a part's start is an escalation (1b, D-103): the list that writes it writes
+ * `status: "waiting"` too, or the run is waiting already (a card proposed again), or paused. Without it
+ * the run goes on as "running" and nobody is told. The other kinds are left alone: three routes
+ * write one with another status on purpose (a pause for the usage limit, a `pull` that failed on a
+ * delivered run, the local CI's comment). Read on the events, not on the state alone, since a `waiting`
+ * already answered may stay in it.
+ */
+function refuseSilentStartWait(state, events) {
+  if (!events.some(writesWaiting) || !isObj(state.waiting) || state.waiting.kind !== 'start') return;
+  if (['waiting', 'paused'].includes(state.status) || events.some((ev) => isObj(ev.set) && ev.set.status === 'waiting')) return;
+  const chain = state.waiting.taskId ? null : { steps: START_CHAIN, sessions: liveCandidates(state) };
+  const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
+  throw new StateError(
+    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told; nothing was written`,
+    chain ? [...chain.steps, sessions] : [],
+  );
+}
+
 // ---------------------------------------------------------------- run id
 
 /** The run id: the plan's file name, kebab-cased, at most 40 characters (D-21, D-73). */
@@ -2065,9 +2145,12 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   });
   const errors = validateState(next, { now });
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
+  refuseSilentStartWait(next, events);
   writeAtomic(stateFile, next);
   const out = summary(next);
   if (startsPart) out.eventSkill = EVENT_SKILL;
+  const chain = startChainOf(next, events);
+  if (chain) out.startChain = chain;
   if (repaired.length) out.repaired = repaired.map((k) => `duplicate key kept once: ${k}`);
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
   const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');
