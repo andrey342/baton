@@ -32,6 +32,11 @@ function proposedState() {
   }, { now: '2026-12-03T10:00:00Z' });
 }
 
+// The inventory check's answer that every done carries since 0.6.1 (D-103).
+const INVENTORY = { exit: 0, applies: true };
+// The coordinating chat of a session event that starts a part, which 0.6.1 asks for (D-103).
+const COORD = { sessionId: 'local_coord1', model: 'opus', effort: 'high' };
+
 // A result's reviewer_usage for n review rounds and c Critic rounds (D-86).
 const USAGE = (n, c = 0) => [...Array.from({ length: n }, (_, k) => `r${k + 1} 0.5 USD`), ...Array.from({ length: c }, (_, k) => `c${k + 1} ?`)].join('; ');
 
@@ -62,7 +67,7 @@ test('the template is valid', () => {
 test('applying a done fills endSha, rounds, verified, doneAt, branchSha and the counters', () => {
   const s = runningState();
   const done = applyEvent(s, {
-    event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, verdict: 'OK', reviewerModel: 'claude-opus-5-5',
+    event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, verdict: 'OK', reviewerModel: 'claude-opus-5-5',
     reviewerUsage: USAGE(2), wake: true, rows: 2, supervisorDecisions: 1,
   }, { now: NOW });
   const a = done.parts.find((p) => p.id === 'A');
@@ -86,18 +91,18 @@ test('applying a done fills endSha, rounds, verified, doneAt, branchSha and the 
 
 test('a done needs endSha and rounds, and only a part at work is done', () => {
   const s = runningState();
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW }), StateError);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, reviewerUsage: USAGE(1) }, { now: NOW }), StateError);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW }), /only a part at work/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW }), StateError);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, reviewerUsage: USAGE(1) }, { now: NOW }), StateError);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW }), /only a part at work/);
 });
 
 test('a part with a Critic counts its Critic rounds apart from its review rounds (43)', () => {
   let s = runningState();
   s = applyEvent(s, { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
   // A late Critic FAIL: four review rounds, the fourth opened by the Critic and counted apart (D-88), and two Critic rounds.
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticReviewRounds: 1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1, criticReviewRounds: 1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
-  const done = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(4, 2) }, { now: NOW });
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 4, criticReviewRounds: 1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 4, criticRounds: -1, criticReviewRounds: 1, reviewerUsage: USAGE(4) }, { now: NOW }), /criticRounds/);
+  const done = applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(4, 2) }, { now: NOW });
   const a = done.parts.find((p) => p.id === 'A');
   assert.equal(a.rounds, 4);
   assert.equal(a.criticRounds, 2);
@@ -109,7 +114,7 @@ test('a part with a Critic counts its Critic rounds apart from its review rounds
   assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.includes('criticRounds')));
   // A part without a Critic needs none, and a proposed part starts at 0.
   assert.equal(proposedState().parts[1].criticRounds, 0);
-  const plain = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  const plain = applyEvent(runningState(), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   assert.deepEqual(validateState(plain, { now: new Date(NOW) }), []);
 });
 
@@ -565,7 +570,7 @@ test('applying an event adds its line to events.jsonl: when, origin, part, decis
   const file = path.join(dir, 'state.json');
   const trace = path.join(dir, 'events.jsonl');
   fs.writeFileSync(file, JSON.stringify(runningState()));
-  applyFile(file, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, reviewerUsage: USAGE(2), wake: true, rows: 1, trace: { decision: 'review OK, next part' } }, { now: new Date(NOW) });
+  applyFile(file, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, reviewerUsage: USAGE(2), wake: true, rows: 1, trace: { decision: 'review OK, next part' } }, { now: new Date(NOW) });
   let lines = fs.readFileSync(trace, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines.length, 1);
   assert.deepEqual(lines[0], {
@@ -603,12 +608,12 @@ test('a list of events is applied in order and written once, or not at all', () 
   fs.writeFileSync(file, JSON.stringify(runningState()));
   const before = fs.readFileSync(file, 'utf8');
   assert.throws(() => applyFile(file, [
-    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true },
+    { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true },
     { event: 'next', part: 'B' },
   ]), /event 2 of 2: .*startSha.*nothing was written/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   const out = applyFile(file, [
-    { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true, rows: 1 },
+    { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true, rows: 1 },
     { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1 },
   ]);
   assert.equal(out.current, 'B');
@@ -682,10 +687,10 @@ const fixPart = (n, extra = {}) => ({
 
 function deliveredState() {
   let s = runningState();
-  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   s = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
   s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' } }, { now: NOW });
-  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   return applyEvent(s, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } }, { now: NOW });
 }
 
@@ -726,10 +731,10 @@ test('"he visto esto en la PR" reopens a delivered run with FIX-1 at work, and t
   // FIX-1 and FIX-2 done, then the redelivery: the reopenings get their deliveredAt.
   let s = applyEvent(two, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LATER });
   assert.equal(s.parts.find((p) => p.id === 'FIX-1').startedAt, LATER);
-  s = applyEvent(s, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
+  s = applyEvent(s, { event: 'done', part: 'FIX-1', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
   s = applyEvent(s, { event: 'next', part: 'FIX-2', startSha: { root: SHA('d') } }, { now: LATER });
   s = applyEvent(s, { event: 'session', part: 'FIX-2', session: { id: 'local_f2', name: 'baton-demo-f2' } }, { now: LATER });
-  s = applyEvent(s, { event: 'done', part: 'FIX-2', endSha: { root: SHA('e') }, rounds: 2, reviewerUsage: USAGE(2) }, { now: LATER });
+  s = applyEvent(s, { event: 'done', part: 'FIX-2', inventory: INVENTORY, endSha: { root: SHA('e') }, rounds: 2, reviewerUsage: USAGE(2) }, { now: LATER });
   assert.deepEqual(validateState(s, { now: new Date(LATER) }), []);
   s = applyEvent(s, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER });
   s = applyEvent(s, { event: 'update', set: { status: 'delivered', 'closing.phase': null } }, { now: LATER });
@@ -882,7 +887,7 @@ test('a close step reopens a run delivered by pr: FIX-1 with "step" in place of 
   assert.ok(validateState(early, { now: new Date(LATER) }).some((e) => e.startsWith('closing.phase: "steps" while FIX-1 of qaMatrix is not done')));
   // FIX-1 done, the redelivery to the same pull request, then the close goes on from qaMatrix.
   let f = applyEvent(r, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LATER });
-  f = applyEvent(f, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
+  f = applyEvent(f, { event: 'done', part: 'FIX-1', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
   f = applyEvent(f, { event: 'update', set: { status: 'delivered', 'closing.phase': null } }, { now: LATER2 });
   assert.equal(f.reopens[0].deliveredAt, LATER2);
   assert.deepEqual(validateState(f, { now: new Date(LATER2) }), []);
@@ -909,10 +914,10 @@ test('a close step reopens a run delivered by pr: FIX-1 with "step" in place of 
 test('a close step before a merge adds FIX-1, and the delivery goes back to step 0 before it merges (D-94)', () => {
   // The last part done, the final review row set, step 0 done: the close runs before step 1 (merge).
   let s = runningState();
-  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   s = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
   s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' } }, { now: NOW });
-  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   s = applyEvent(s, { event: 'update', set: { finalReview: { model: 'opus', effort: 'high', skills: [] }, status: 'closing', 'closing.phase': 'review' } }, { now: NOW });
   const reviewed = (at) => ({ at: '$now', repos: ['root'], rounds: 1, orange: 0, yellow: 0, open: 0, heads: { root: at } });
   s = applyEvent(s, { event: 'update', push: { 'delivery.finalReview': reviewed(SHA('c')) }, set: { status: 'running', 'closing.phase': null } }, { now: NOW });
@@ -929,7 +934,7 @@ test('a close step before a merge adds FIX-1, and the delivery goes back to step
   Object.assign(byHand.closing.steps[0], { status: 'skipped', why: 'Skip the step' });
   assert.ok(validateState(byHand, { now: new Date(LATER) }).includes('closing.steps[0]: qaMatrix is skipped while FIX-1 is not done; the close waits for its FIX'));
   let f = applyEvent(r, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LATER });
-  f = applyEvent(f, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
+  f = applyEvent(f, { event: 'done', part: 'FIX-1', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
   // Merged without step 0 again: the reopening cannot be delivered.
   const skipped = applyEvent(f, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'merge', 'closing.phase': null } }, { now: LATER2 });
   assert.ok(validateState(skipped, { now: new Date(LATER2) }).some((e) => e.startsWith('reopens[0]: delivered with no final review after the FIX of qaMatrix')));
@@ -986,7 +991,7 @@ function resourceRun({ bUses = ['browser'] } = {}) {
   s = applyEvent(s, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/repo/.baton/worktrees/w/.baton/runs/demo', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
   return applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
 }
-const DONE_A = { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) };
+const DONE_A = { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) };
 
 test('a part takes the resources it uses at its start, a pool\'s first free item, and the worker takes its own (D-95)', () => {
   const s = resourceRun();
@@ -1124,7 +1129,7 @@ test('resources and locks: the proposal\'s, a FIX\'s take at its reopen, and eve
   let s = applyEvent(resourceRun(), DONE_A, { now: NOW });
   s = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
   s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' } }, { now: NOW });
-  s = applyEvent(s, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  s = applyEvent(s, { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   s = applyEvent(s, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr' } }, { now: NOW });
   const fix = applyEvent(s, { event: 'reopen', kind: 'fix', words: 'he visto esto', person: 'he visto esto', startSha: { root: SHA('c') }, addParts: [fixPart(1, { uses: ['docker-stack'] })] }, { now: LATER });
   assert.deepEqual(fix.locks['docker-stack'].map((h) => h.holder), ['FIX-1']);
@@ -1211,7 +1216,7 @@ test('an addendum left pending does not block a FIX: it waits for the redelivery
     // While the FIX works, the addendum may be neither proposed again nor approved.
     assert.throws(() => applyEvent(r, { event: 'addendum', words: 'sí' }, { now: LAST }), /delivered/);
     let s = applyEvent(r, { event: 'session', part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }, { now: LAST });
-    s = applyEvent(s, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LAST });
+    s = applyEvent(s, { event: 'done', part: 'FIX-1', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LAST });
     s = applyEvent(s, { event: 'update', set: { status: 'delivered' } }, { now: LAST });
     if (!s.addendum.approvedAt) s = applyEvent(s, { event: 'addendum', words: 'sí, ahora' }, { now: LAST });
     const launched = applyEvent(s, { event: 'reopen', kind: 'addendum', words: 'sí', startSha: { root: SHA('d') } }, { now: LAST });
@@ -1335,7 +1340,7 @@ test('a session opened ahead keeps who opened it and when, and its part starts w
   assert.equal(other.parts[2].session.openedBy, 'local_coord2');
   assert.equal(applyEvent(three(2), { event: 'session', part: 'C', session: { id: 'local_c' }, ahead: true }, { now: NOW }).parts[2].session.openedBy, 'local_coord1');
   // Its part starts by the start message: the next with the message counted sets startedAt then.
-  s = applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: '2026-12-03T11:00:00Z' });
+  s = applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: '2026-12-03T11:00:00Z' });
   const sent = applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: NOW });
   assert.equal(sent.parts[1].startedAt, NOW, 'the start message sets it, not the session event of the launch');
   assert.equal(sent.parts[1].session.openedBy, 'local_coord1');
@@ -1384,7 +1389,7 @@ test('openAhead 3, the cap, keeps every start message of a part opened ahead bel
   // Each part done in one turn end, then the start message of the next part opened ahead.
   for (const [prev, next, sha] of [['A', 'B', 'b'], ['B', 'C', 'c'], ['C', 'D', 'd']]) {
     s = all(s, [
-      { event: 'done', part: prev, endSha: { root: SHA(sha) }, rounds: 1, reviewerUsage: USAGE(1), wake: true },
+      { event: 'done', part: prev, inventory: INVENTORY, endSha: { root: SHA(sha) }, rounds: 1, reviewerUsage: USAGE(1), wake: true },
       { event: 'next', part: next, startSha: { root: SHA(sha) }, sent: 1, trace: { start: 'message' } },
     ]);
     assert.notEqual(summary(s).quota, 'hold', `the start message of ${next}`);
@@ -1419,7 +1424,7 @@ test('startedAt is the moment a part\'s start goes out: session, card, message o
   assert.throws(() => applyEvent(card, { event: 'session', part: 'A', session: { id: 'local_card' }, createdAt: '2026-12-03T09:00:00Z' }, { now: NOW }), /before the table's approval/);
   assert.throws(() => applyEvent(card, { event: 'session', part: 'A', session: { id: 'local_card' }, createdAt: 'ayer' }, { now: NOW }), /creation time/);
   // next: a part without a session waits for its session event; a subagent's start sets it.
-  const done = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  const done = applyEvent(runningState(), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   assert.equal(applyEvent(done, { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'start_session' } }, { now: NOW }).parts[1].startedAt, null);
   assert.equal(applyEvent(done, { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'subagent' } }, { now: NOW }).parts[1].startedAt, NOW);
   // A per-plan run: the next part goes to the same session by message, and starts with the next.
@@ -1428,7 +1433,7 @@ test('startedAt is the moment a part\'s start goes out: session, card, message o
   pp = applyEvent(pp, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
   pp = applyEvent(pp, { event: 'session', part: 'A', session: { id: 'local_one', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
   assert.equal(pp.parts[1].startedAt, null, 'B shares the session, but has not started');
-  pp = applyEvent(pp, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  pp = applyEvent(pp, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   pp = applyEvent(pp, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: NOW });
   assert.equal(pp.parts[1].startedAt, NOW);
   assert.deepEqual(validateState(pp, { now: new Date(NOW) }), []);
@@ -1439,7 +1444,7 @@ test('startedAt is the moment a part\'s start goes out: session, card, message o
   lost = applyEvent(lost, { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
   lost = applyEvent(lost, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
   lost = applyEvent(lost, { event: 'session', part: 'A', session: { id: 'local_one', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
-  lost = applyEvent(lost, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: '2026-12-03T11:00:00Z' });
+  lost = applyEvent(lost, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: '2026-12-03T11:00:00Z' });
   const replacement = { event: 'session', part: 'B', session: { id: null, name: 'baton-demo-b' } };
   const nextByCard = { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'card' } };
   for (const order of [[nextByCard, replacement], [replacement, nextByCard]]) {
@@ -1486,11 +1491,11 @@ test('a start message counted on another event of the list leaves startedAt null
   pp = applyEvent(pp, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
   pp = applyEvent(pp, { event: 'session', part: 'A', session: { id: 'local_one', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
   // (The list's events, applied in its order as apply does.)
-  pp = applyEvent(pp, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true, sent: 1 }, { now: '2026-12-03T11:00:00Z' });
+  pp = applyEvent(pp, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1), wake: true, sent: 1 }, { now: '2026-12-03T11:00:00Z' });
   pp = applyEvent(pp, { event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { start: 'message' } }, { now: '2026-12-03T11:00:00Z' });
   assert.equal(pp.parts[1].startedAt, null, 'the next counted no message');
   // B's done is refused (validate, which apply runs before it writes), and the refusal names the way out.
-  const doneB = { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) };
+  const doneB = { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) };
   const refused = validateState(applyEvent(pp, doneB, { now: '2026-12-03T12:00:00Z' }), { now: new Date('2026-12-03T12:00:00Z') });
   assert.ok(refused.some((e) => /^parts\.B\.startedAt: missing in a part "done"; apply first a "session" event for part B with its session and "createdAt" the time its start went out/.test(e)), refused.join('\n'));
   // set may not write it: the skills' «an update that sets the field right» does not pass.
@@ -1510,9 +1515,9 @@ test('a per-plan run\'s parts added after the delivery take the plan\'s session,
   d = applyEvent(d, { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
   d = applyEvent(d, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: '2026-12-03T10:02:00Z' });
   d = applyEvent(d, { event: 'session', part: 'A', session: { id: 'local_plan', name: 'baton-demo-a' } }, { now: '2026-12-03T10:03:00Z' });
-  d = applyEvent(d, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  d = applyEvent(d, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   d = applyEvent(d, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, trace: { start: 'message' } }, { now: NOW });
-  d = applyEvent(d, { event: 'done', part: 'B', endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  d = applyEvent(d, { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   d = applyEvent(d, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } }, { now: NOW });
 
   // A FIX: reopen leaves no startedAt; the message to the plan's session, with its session event, sets it.
@@ -1525,11 +1530,11 @@ test('a per-plan run\'s parts added after the delivery take the plan\'s session,
   assert.equal(fix1().startedAt, T(1));
   // A second FIX added while the first works waits with the same session; its next sets startedAt.
   s = applyEvent(s, { event: 'reopen', kind: 'fix', words: 'y otra cosa', addParts: [fixPart(2)] }, { now: T(2) });
-  s = applyEvent(s, { event: 'done', part: 'FIX-1', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(3) });
+  s = applyEvent(s, { event: 'done', part: 'FIX-1', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(3) });
   assert.deepEqual(validateState(s, { now: new Date(T(3)) }), []);
   s = applyEvent(s, { event: 'next', part: 'FIX-2', startSha: { root: SHA('d') }, sent: 1, trace: { start: 'message' } }, { now: T(4) });
   assert.equal(s.parts.find((p) => p.id === 'FIX-2').startedAt, T(4));
-  s = applyEvent(s, { event: 'done', part: 'FIX-2', endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(5) });
+  s = applyEvent(s, { event: 'done', part: 'FIX-2', inventory: INVENTORY, endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(5) });
   assert.deepEqual(validateState(s, { now: new Date(T(5)) }), []);
 
   // An addendum of two parts in the same per-plan run: the first by its session event, the second by next.
@@ -1542,9 +1547,9 @@ test('a per-plan run\'s parts added after the delivery take the plan\'s session,
   a = applyEvent(a, { event: 'reopen', kind: 'addendum', words: 'Sí, añade estas partes', startSha: { root: SHA('c') } }, { now: T(12) });
   assert.equal(a.parts.find((p) => p.id === 'C').startedAt, null);
   a = applyEvent(a, { event: 'session', part: 'C', session: { id: 'local_plan', name: 'baton-demo-a' }, sent: 1, trace: { start: 'message' } }, { now: T(13) });
-  a = applyEvent(a, { event: 'done', part: 'C', endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(14) });
+  a = applyEvent(a, { event: 'done', part: 'C', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(14) });
   a = applyEvent(a, { event: 'next', part: 'D', startSha: { root: SHA('d') }, sent: 1, trace: { start: 'message' } }, { now: T(15) });
-  a = applyEvent(a, { event: 'done', part: 'D', endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(16) });
+  a = applyEvent(a, { event: 'done', part: 'D', inventory: INVENTORY, endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: T(16) });
   assert.deepEqual(a.parts.filter((p) => p.added).map((p) => [p.id, p.startedAt]), [['C', T(13)], ['D', T(15)]]);
   assert.deepEqual(validateState(a, { now: new Date(T(16)) }), []);
 
@@ -1553,14 +1558,14 @@ test('a per-plan run\'s parts added after the delivery take the plan\'s session,
   for (const p of archived.parts) p.session.archived = true;
   let n = applyEvent(archived, { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: T(20) });
   assert.equal(n.parts.find((p) => p.id === 'FIX-1').session, null);
-  n = applyEvent(n, { event: 'session', part: 'FIX-1', session: { id: 'local_new', name: 'baton-demo-f1' }, trace: { start: 'start_session' } }, { now: T(21) });
+  n = applyEvent(n, { event: 'session', part: 'FIX-1', session: { id: 'local_new', name: 'baton-demo-f1' }, coordinator: COORD, trace: { start: 'start_session' } }, { now: T(21) });
   assert.equal(n.parts.find((p) => p.id === 'FIX-1').startedAt, T(21));
   // A per-part run's added part takes no session.
   assert.equal(applyEvent(deliveredState(), { event: 'reopen', kind: 'fix', words: 'x', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER }).parts.find((p) => p.id === 'FIX-1').session, null);
 });
 
 test('waiting.findings: the register\'s exit 1 never replaces another escalation, and holds a delivery only after a final review done (D-86, review-1-r3 F-01)', () => {
-  const done = applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
+  const done = applyEvent(runningState(), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: NOW });
   const errorsOf = (s, waiting) => validateState(applyEvent(s, { event: 'update', set: { status: 'waiting', waiting } }, { now: NOW }), { now: new Date(NOW) });
   // The register's own escalation holds the next start, or nothing.
   assert.deepEqual(errorsOf(done, { kind: 'blocked', part: 'A', findings: 'start' }), []);
@@ -1585,7 +1590,7 @@ test('waiting.findings: the register\'s exit 1 never replaces another escalation
 
 test('reviewer_usage: a fixed shape, one entry per round, checked by done and kept in reviewerUsage (D-86)', () => {
   const s = applyEvent(runningState(), { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
-  const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, criticReviewRounds: 0, reviewerUsage: usage, ...extra }, { now: NOW });
+  const done = (usage, extra = {}) => applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, criticReviewRounds: 0, reviewerUsage: usage, ...extra }, { now: NOW });
   const ok = done('r1 1.84 USD; r2 41200 tokens; c1 ?');
   assert.deepEqual(ok.parts[0].reviewerUsage, [
     { round: 'r1', usd: 1.84, tokens: null, cli: false }, { round: 'r2', usd: null, tokens: 41200, cli: false }, { round: 'c1', usd: null, tokens: null, cli: false },
@@ -1610,10 +1615,10 @@ test('reviewer_usage: a fixed shape, one entry per round, checked by done and ke
     ['', /reviewer_usage/],
   ]) assert.throws(() => done(bad), why, bad);
   // In a 0.5 state a done without it is refused; a state of 0.4 goes on without it.
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, criticReviewRounds: 0 }, { now: NOW }), /needs "reviewerUsage"/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, criticReviewRounds: 0 }, { now: NOW }), /needs "reviewerUsage"/);
   const old = structuredClone(s);
   delete old.coordinatorEvents;
-  assert.doesNotThrow(() => applyEvent(old, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1 }, { now: NOW }));
+  assert.doesNotThrow(() => applyEvent(old, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1 }, { now: NOW }));
   // Only the done writes it.
   assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { reviewerUsage: [] } } }, { now: NOW }), /may not set/);
   const missing = structuredClone(ok);
@@ -1626,7 +1631,7 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   assert.equal(proposedState().criticRoundLimit, 3);
   const s = applyEvent(runningState(), { event: 'update', parts: { A: { critic: { model: 'opus', effort: 'high', skills: [] } } } }, { now: NOW });
   const done = (rounds, critic, opened, state = s) => applyEvent(state, {
-    event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds, criticRounds: critic, criticReviewRounds: opened, reviewerUsage: USAGE(rounds, critic),
+    event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds, criticRounds: critic, criticReviewRounds: opened, reviewerUsage: USAGE(rounds, critic),
   }, { now: NOW });
   // Three review rounds of the brief's three; critic r1 FAIL, r4; critic r2 FAIL, r5; critic r3 PASS with notes, r6 checks them:
   // three review rounds after the first Critic round, at the limit.
@@ -1646,8 +1651,8 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   assert.throws(() => done(4, 3, 2, one), /past criticRoundLimit 1/);
   // Never more than the review rounds; a part with a Critic says how many (0 too).
   assert.throws(() => done(1, 3, 2), /more than the part's 1 review rounds/);
-  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: USAGE(2, 1) }, { now: NOW }), /needs "criticReviewRounds"/);
-  assert.throws(() => applyEvent(runningState(), { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(2) }, { now: NOW }), /has no Critic/);
+  assert.throws(() => applyEvent(s, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, criticRounds: 1, reviewerUsage: USAGE(2, 1) }, { now: NOW }), /needs "criticReviewRounds"/);
+  assert.throws(() => applyEvent(runningState(), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, criticReviewRounds: 1, reviewerUsage: USAGE(2) }, { now: NOW }), /has no Critic/);
   // Only the done writes the count, and validate checks the limit too.
   assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { criticReviewRounds: 9 } } }, { now: NOW }), /may not set/);
   const over = structuredClone(atLimit);
@@ -1672,7 +1677,7 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   delete old.criticRoundLimit;
   const oldReserved = applyEvent(old, { event: 'update', parts: { A: { reservedRound: NOW } } }, { now: NOW });
   assert.deepEqual(validateState(oldReserved, { now: new Date(NOW) }), []);
-  const oldDone = applyEvent(oldReserved, { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2 }, { now: NOW });
+  const oldDone = applyEvent(oldReserved, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 4, criticRounds: 2 }, { now: NOW });
   assert.equal(oldDone.parts[0].reservedRound, NOW);
   assert.deepEqual(validateState(oldDone, { now: new Date(NOW) }), []);
 });
@@ -1686,7 +1691,7 @@ test('state.tabs: whoever opens a Terminal tab closes it, at its part\'s done or
   assert.deepEqual(withRun.tabs.map((t) => [t.id, t.part, t.openedAt]), [['tab_a', 'A', NOW], ['tab_run', null, NOW]]);
   assert.deepEqual(validateState(withRun, { now: new Date(NOW) }), []);
   // A's done with its tab still listed is refused; dropping it in the same STATE passes.
-  const doneEv = { event: 'done', part: 'A', endSha: { root: SHA('b') }, rounds: 1, verdict: 'OK', reviewerUsage: USAGE(1) };
+  const doneEv = { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, verdict: 'OK', reviewerUsage: USAGE(1) };
   const kept = applyEvent(withRun, doneEv, { now: NOW });
   assert.ok(validateState(kept, { now: new Date(NOW) }).some((e) => e.includes('part A is done, so its tab tab_a')));
   const done = applyEvent(withRun, { ...doneEv, set: { tabs: [withRun.tabs[1]] } }, { now: NOW });
