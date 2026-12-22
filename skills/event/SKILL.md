@@ -14,6 +14,7 @@ The plugin's files: `${CLAUDE_PLUGIN_ROOT}` (below, **PLUGIN**). You are the coo
 |---|---|
 | a `done` with a part after it | "The next part's session", "Write, in one message" |
 | a start the app refused | "When the app will not start it" |
+| a `question`, `blocked` or `failed` | "2. Decide" |
 | an escalation | "Escalating" |
 | an archive | "Archiving sessions" |
 | the person's word | "The person's answer" |
