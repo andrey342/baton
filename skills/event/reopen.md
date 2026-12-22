@@ -8,7 +8,7 @@ The person, in this chat, reports something they saw in the pull request of a ru
 
 **Which run, and when not.** A version 2 run `delivered` with `closedAt` null. While a reopening works (`reopened`, or `waiting` or `paused` with `reopens` open), the person's next report is one more `FIX-<n>`, pending after the parts already added. Not reopened, with the reason in one line and nothing created:
 - `closedAt` set, a repo the delivery merged (`delivery.repos`: merged into its base), or a pull request `MERGED` (the reads below): what was merged is in the base, so the fix is a new plan (`/baton:plan`, `/baton:run`);
-- `closing` (a delivery or a close under way): say it again once it is delivered; during the close's steps, "The person's answer" in `answer.md` says where it goes (`userReview`);
+- `closing`, or any other status with a phase on (a delivery or a close under way): say it again once it is delivered; during the close's steps, "The person's answer" in `answer.md` says where it goes (`userReview`);
 - `done-not-delivered`: the delivery comes first (`/baton:status continue`); `stopped`: a new run; a version 1 run: not reopened;
 - words that ask for what the plan did not cover (a new feature, another screen) rather than a correction of what it delivered: that is new scope, the `scope` row of `supervisor.md`, the person's: say that `/baton:run --addendum <sheet>` adds parts with their own table, and create nothing.
 

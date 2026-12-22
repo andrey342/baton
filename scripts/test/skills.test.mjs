@@ -211,7 +211,7 @@ test('answer.md names the rule of each kind of waiting the script takes, in file
 
 // Each row of the table, by words of what waits that only it has, and the first file it names, the one that asks.
 const ROWS = [
-  ['`question` of a part', 'below'], ['`question` of the session of the delivery or the close', 'below'], ['`question` with `finalReview`', 'deliver.md'],
+  ['`question` of a part', 'below'], ['`question` with `finalReview`', 'deliver.md'],
   ['`pause` before a part', 'below'], ['`pause` with `inside`', 'below'],
   ['stopped twice or gone', 'stops.md'], ['the run folder not writable', 'stops.md'], ['a part whose own result is', 'stops.md'],
   ['a start the app refused', 'start.md'], ["a check of a part's `done`", 'done.md'], ['a message the app refused', '/baton:event'],
@@ -232,12 +232,22 @@ test('each row of answer.md\'s table is there, once, and names first the file th
   assert.equal(answers.length, ROWS.length, 'a new row goes in ROWS too');
 });
 
-test('what the delivery and the close send goes back to `closing`, and a first part held opens the sessions ahead (round 3 of the review of part 5, D-107)', () => {
+test('the status an answer writes is told by the state, a phase\'s file has its message, and a first part held opens the sessions ahead (rounds 3 and 4 of the review of part 5, D-107)', () => {
   const rule = (words) => answers.find(([what]) => what.startsWith(words))[2];
   for (const kind of ['`quota`', '`start`']) for (const f of ['deliver.md', 'close.md', 'PLUGIN/skills/run/hooks.md']) assert.ok(rule(kind).includes(`\`${f}\``), `${kind}: ${f}`);
-  assert.match(rule('`quota`'), /`closing`, never `running`/);
-  assert.match(texts['answer.md'].split('## The person\'s answer')[1], /`status: closing`, never `running`/);
+  const said = texts['answer.md'].split('**The status is told by the state**')[1]?.split(' Then:\n')[0] ?? '';
+  const cases = ['`closing`, while a phase is on', 'or when the answer starts one', 'the one the run has, when `waiting` was set over another', 'else `running`', 'An answer that ends the phase then writes what its file says'].map((c) => said.indexOf(c));
+  assert.ok(cases.every((at, n) => at > (cases[n - 1] ?? -1)), `the cases, in their order: ${cases}`);
+  assert.doesNotMatch(texts['answer.md'], /`set` with `status: running` and `waiting: null`; the one line/);
   for (const kind of ['`machine`', '`prep`']) assert.match(rule(kind), /"The sessions opened ahead" in `PLUGIN\/skills\/run\/SKILL\.md`/, kind);
+});
+
+test('whose turn an end is goes by `closing.phase`, never by the status `closing` (round 4 of the review of part 5, D-107)', () => {
+  const skill = texts['SKILL.md'];
+  const files = skill.split('**while a phase is on** (`closing.phase` not null and `current` `done`), whatever the run\'s status')[1]?.split('\n')[0] ?? '';
+  for (const [phase, file] of [['review', 'final'], ['deliver', 'deliver'], ['local-ci', 'ci'], ['steps', '<step>'], ['close', 'close']]) assert.match(files, new RegExp(`\`${phase}\`[^;]*\`result-<current>-(?:after-merge\\.md\` when it exists, else \`result-<current>-)?${file}\\.md\``), phase);
+  for (const f of ['SKILL.md', 'resume.md', 'deliver.md']) assert.doesNotMatch(texts[f], /(?:while|when) the run is `closing`|the run is not `closing`|own file while `closing`/i, f);
+  assert.match(texts['deliver.md'].split('## A result while the run is closing')[1], /^\s+Any result while a phase is on [^\n]*whatever the run's status/);
 });
 
 test('each button a question of the event skill offers is in answer.md\'s table (F-2 of the review of part 5, D-107)', () => {

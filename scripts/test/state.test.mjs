@@ -2280,6 +2280,48 @@ test('a session for the close\'s work becomes the done part\'s, which stays as i
   assert.equal(read(taken, 'local_x').session.actual.effort, 'max');
 });
 
+test('a phase stays on while its work goes on, whatever the status, and is null in every route where none can be (D-107)', () => {
+  const at = { now: LATER2 };
+  const phaseOf = (s) => s.closing?.phase ?? null;
+  const wait = (waiting, more = {}) => ({ event: 'update', set: { status: 'waiting', waiting: { push: '$now', part: 'B', ...waiting }, ...more } });
+  for (const [phase, s] of Object.entries(closingStates())) {
+    // Kept: its session's waits, the local CI's comment, a pause of the run, a status left "running" by mistake.
+    for (const w of [{ kind: 'blocked' }, { kind: 'question' }, { kind: 'quota' }, { kind: 'start', taskId: 't' }, { kind: 'publish', localCi: true }]) {
+      const waits = applyEvent(s, wait(w), at);
+      assert.equal(phaseOf(waits), phase, `${phase}, ${w.kind}`);
+      for (const status of ['closing', 'running', 'paused']) assert.equal(phaseOf(applyEvent(waits, { event: 'update', set: { status, waiting: null } }, at)), phase, `${phase}, ${w.kind}, then ${status}`);
+    }
+    // Ended by the script: the run over, or a wait no phase asks, its answer included.
+    for (const status of ['stopped', 'done-not-delivered', ...(phase === 'steps' ? [] : ['delivered'])]) assert.equal(phaseOf(applyEvent(s, { event: 'update', set: { status } }, at)), null, `${phase}, ${status}`);
+    for (const kind of ['pause', 'prep', 'machine', 'publish']) {
+      assert.equal(phaseOf(applyEvent(s, wait({ kind }), at)), null, `${phase}, ${kind}`);
+      // A state of 0.6 that crosses with it: the answer's own event ends it, and one that starts a phase keeps what it writes.
+      const crossed = { ...structuredClone(s), status: 'waiting', waiting: { kind, part: 'B' } };
+      assert.equal(phaseOf(applyEvent(crossed, { event: 'update', set: { status: 'running', waiting: null } }, at)), null, `${phase}, ${kind} answered`);
+      assert.equal(phaseOf(applyEvent(crossed, { event: 'update', set: { status: 'closing', waiting: null, 'closing.phase': 'deliver' } }, at)), 'deliver');
+    }
+  }
+  // A partial delivery that failed left its phase, and the next part starts.
+  const partial = applyEvent(doneA(), { event: 'update', set: { status: 'closing', 'closing.phase': 'deliver' } }, { now: NOW });
+  assert.equal(phaseOf(applyEvent({ ...partial, status: 'running' }, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW })), null);
+  // A state of 0.6 with a phase left under a part at work: its first event ends it.
+  const old = runningState();
+  old.closing = { phase: 'review', steps: [], sessions: [] };
+  assert.equal(phaseOf(applyEvent(old, { event: 'update', wake: true }, { now: NOW })), null);
+  // The step's result opens its FIX with the run still waiting on the session, or "running"; and the FIX ends the phase.
+  for (const status of ['waiting', 'running']) {
+    const s = { ...closingStates().steps, status, waiting: status === 'waiting' ? { kind: 'blocked', part: 'B' } : null };
+    const r = applyEvent(s, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, at);
+    assert.deepEqual([r.status, r.waiting, phaseOf(r), r.reopens[0].from], ['reopened', null, null, 'closing'], status);
+    assert.deepEqual(validateState(r, { now: new Date(LATER2) }), []);
+  }
+  // A redelivery under way takes no other FIX while it waits, as while it is "closing".
+  let again = r1State();
+  again = applyEvent(applyEvent(again, { event: 'session', part: 'FIX-2', session: { id: 'local_f2', name: 'n' } }, at), { event: 'done', part: 'FIX-2', inventory: INVENTORY, endSha: { root: SHA('e') }, rounds: 1, reviewerUsage: 'r1 ?' }, at);
+  again = applyEvent(again, { event: 'update', set: { status: 'waiting', 'closing.phase': 'review', waiting: { kind: 'question', part: 'FIX-2', finalReview: true } } }, at);
+  assert.throws(() => applyEvent(again, { event: 'reopen', kind: 'fix', words: 'x', addParts: [fixPart(3)] }, at), /not while it delivers/);
+});
+
 test('a close step\'s FIX whose start and card are refused is taken by the -steps session, the only one alive; a -final or -close one takes no part (D-104)', () => {
   const failed = (name) => {
     const s = closingStates().steps;

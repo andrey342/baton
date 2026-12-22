@@ -1568,8 +1568,35 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const old = state && state.status === 'waiting' && isObj(state.waiting) ? state.waiting : null;
     s.waiting.since = old && typeof old.since === 'string' && old.kind === s.waiting.kind && old.part === s.waiting.part ? old.since : now;
   }
+  endPhase(state, s, ev);
   s.updatedAt = now;
   return s;
+}
+
+/**
+ * A phase of the delivery or the close is on (D-107): `closing.phase` set and the current part done, whatever
+ * the run's status. It says whose turn a session's end is, so a status left "waiting" or "running" loses no result.
+ */
+function phaseOn(state) {
+  if (!isObj(state.closing) || !state.closing.phase || !Array.isArray(state.parts)) return false;
+  return state.parts.find((p) => isObj(p) && p.id === state.current)?.status === 'done';
+}
+
+/** A wait that is asked only with no phase on: a pause, its steps, the machine check, a yes to publish. */
+const waitsOutsidePhase = (state) => isObj(state) && state.status === 'waiting' && isObj(state.waiting)
+  && (['pause', 'prep', 'machine'].includes(state.waiting.kind) || (state.waiting.kind === 'publish' && !state.waiting.localCi));
+
+/**
+ * A phase left behind where none can be on goes back to null (D-107), unless this event writes it: a part at
+ * work, a run over, or a wait outside a phase, the one just answered included (a state of 0.6 may hold one
+ * from a delivery that failed). "steps" in a run "delivered" is left for `validateState`, which refuses it.
+ */
+function endPhase(before, s, ev) {
+  if (!isObj(s.closing) || !s.closing.phase) return;
+  if (isObj(ev.set) && ('closing' in ev.set || 'closing.phase' in ev.set)) return;
+  const atWork = (s.parts || []).find((p) => isObj(p) && p.id === s.current)?.status === 'working';
+  const over = ['stopped', 'done-not-delivered'].includes(s.status) || (s.status === 'delivered' && s.closing.phase !== 'steps');
+  if (atWork || over || waitsOutsidePhase(s) || waitsOutsidePhase(before)) s.closing.phase = null;
 }
 
 /**
@@ -1926,17 +1953,18 @@ function applyReopen(s, ev, now) {
   let closeStep = null;
   if (step !== null) {
     if (ev.kind !== 'fix') throw new StateError('a close step\'s failures go to FIX-<n> parts: "kind": "fix"');
-    if (s.status !== 'closing' || !isObj(s.closing) || s.closing.phase !== 'steps') throw new StateError(`a close step reopens the run while the close runs it ("closing", phase "steps"); this one is "${s.status}"`);
+    // By the phase, not the status (D-107): the step's result may find the run still "waiting" on its session.
+    if (!phaseOn(s) || s.closing.phase !== 'steps' || !['closing', 'waiting', 'running', 'reopened'].includes(s.status)) throw new StateError(`a close step reopens the run while the close runs it ("closing", phase "steps"); this one is "${s.status}"`);
     closeStep = (Array.isArray(s.closing.steps) ? s.closing.steps : []).find((x) => isObj(x) && x.step === step);
     if (!closeStep || closeStep.status !== 'working') throw new StateError(`"step" is the close's step at work; ${step} is ${closeStep ? `"${closeStep.status}"` : 'not a step of this close'}`);
   }
   const fresh = step !== null || !open;
   if (step === null && fresh && s.status !== 'delivered') throw new StateError(`only a run "delivered" is reopened; this one is "${s.status}"`);
-  if (step === null && open && (ev.kind !== 'fix' || !['reopened', 'waiting', 'paused'].includes(s.status))) {
+  if (step === null && open && (ev.kind !== 'fix' || phaseOn(s) || !['reopened', 'waiting', 'paused'].includes(s.status))) {
     throw new StateError(`a reopening is under way (${open.at}, run "${s.status}"): only a FIX is added to it, and not while it delivers`);
   }
   let parts;
-  const entry = { at: now, kind: ev.kind, words: ev.words ?? null, from: s.status, parts: [], startSha: null, deliveredAt: null };
+  const entry = { at: now, kind: ev.kind, words: ev.words ?? null, from: step !== null ? 'closing' : s.status, parts: [], startSha: null, deliveredAt: null };
   if (step !== null) entry.step = step;
   if (ev.kind === 'addendum') {
     if (ev.addParts !== undefined) throw new StateError('an addendum\'s parts come from the approved addendum, not from the event');
@@ -2097,8 +2125,7 @@ const CLEAR_FOR_CLOSING = `${clearFirst('work', 'the whole prompt the refused se
  * session of the last part, already done, with `closing.phase` set. A part's own start never has both. Null for a part's.
  */
 function closingStart(state, partId) {
-  const phase = isObj(state.closing) ? state.closing.phase : null;
-  return phase && (state.parts || []).find((p) => p.id === partId)?.status === 'done' ? { part: partId, phase } : null;
+  return phaseOn(state) && state.parts.find((p) => p.id === partId)?.status === 'done' ? { part: partId, phase: state.closing.phase } : null;
 }
 
 // The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the
@@ -2179,7 +2206,7 @@ const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_
  *
  * Before the close, a session is due once a part after its last one has started. Not yet: the last part's;
  * the approved plan's last part's, though FIX parts or an addendum's (`added`) come after it; the one of the
- * current part while the run is `closing`, a partial delivery included; and every one of a `per-plan` run. At
+ * current part while a phase is on, a partial delivery included; and every one of a `per-plan` run. At
  * the close (`closedAt`) all of them are. Never: a session at work, one opened ahead whose part has not
  * started, one refused three times (`archiveTries`) or in use (`archiveInUse`), whose own rules say when they
  * are tried, and none with `archiveSessions` false or in a run of 0.2, which has one session outside its parts.
@@ -2202,7 +2229,7 @@ function archiveDueOf(state) {
     if (held.some((n) => parts[n].status !== 'done')) continue;
     if (!closed) {
       if (last === planLast || !parts.slice(last + 1).some((p) => p.startedAt)) continue;
-      if (state.status === 'closing' && held.some((n) => parts[n].id === state.current)) continue;
+      if (phaseOn(state) && held.some((n) => parts[n].id === state.current)) continue;
     }
     due.push({ part: parts[last].id, id, name: parts[last].session.name ?? null });
   }
