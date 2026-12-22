@@ -5,7 +5,8 @@ Read by the coordinator from `deliver.md`, step 1, for a delivery that writes th
 ## The report
 
 **`report.mjs` writes four sections** (D-111): the header, "Observations", "Cost" and "What needed you", between their `<!-- baton:… -->` comments, from `state.json`, `events.jsonl`, `decisions.md` and the transcripts (`usage.mjs`). Never by hand, and nothing of yours goes between the comments: a note on one of them goes after its closing comment. What it does not know is «not measured» or left out. What it prints:
-- `before`: the report had no comments (one from before 0.7.0, or by hand), and that copy keeps what was replaced; read it, and what a hand had added there goes back after the closing comment;
+- `before`: a text that was not the script's went (a report with no comments, from before 0.7.0 or by hand, or a line a hand wrote between them), and that copy keeps it; `next` names the sections. Read it, and what a hand had added goes back after the closing comment;
+- `oldNames`: headings or header lines that say the same under another name («## Coste»), whose figures nobody rebuilds. Take them out when the script's section holds what they say; else the delivery's line says they are old;
 - `messagesWithoutPress`: messages of the person in the chat that no `presses` entry holds. The report, which is published, gives only their times; one that asked something of the run and has no row in `decisions.md` gets it now;
 - exit 2: the report is as it was, and the words say what to mend.
 
