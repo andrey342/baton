@@ -2359,7 +2359,7 @@ test('archiveDue: the sessions due and not archived, by session, after every app
   const change = (f, extra) => { const s = base(extra); f(s); return due(s); };
   const out = applyTo(base(), { event: 'update', wake: true }, AT).archiveDue;
   assert.deepEqual(out.sessions[0], { part: 'A', id: 'local_A', name: 'baton-demo-A' });
-  assert.match(out.why, /archive_session.*"session\.archived": true.*"Archiving sessions" in \/baton:event/);
+  assert.match(out.why, /archive_session.*unless the person's words keep it.*"session\.archived": true.*"Archiving sessions" in \/baton:event/);
   assert.deepEqual(due(base()), ['A', 'B', 'C'], 'D is at work, and the last');
   assert.deepEqual(change((s) => { partOf(s, 'A').session.archived = true; }), ['B', 'C']);
   // The last part done, before the close: its session still serves the final review and the delivery.

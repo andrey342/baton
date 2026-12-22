@@ -2120,7 +2120,7 @@ function startChainOf(state, events) {
 // `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
 // `delivered` or as it was. A question that leaves no `waiting` is not seen here.
 const PUSH_DUE = 'when it asks the person, send the push notification and "set" "waiting.push" to "$now", or to "no tool" in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set"); when a delegation decides this stop in this turn (the machine check), send none and "set" it to "delegated"';
-const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each in the writes of the next event that is not a quiet wake, and at the close before its line; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
+const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person\'s words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
 
 /**
  * `archiveDue` (5, D-103): the sessions "Archiving sessions" says are due and the state does not know as
