@@ -2874,10 +2874,16 @@ test('a row may carry its reserve, checked as a row; the Fable question waits on
   const b = partOf(s, 'B');
   b.critic = { model: 'claude-fable-5-2', effort: 'high', skills: [], reason: 'x', reserve: { model: 'opus', effort: 'high' } };
   assert.deepEqual(validateState(s), []);
-  for (const [reserve, said] of [[{ model: 'opus' }, 'critic.reserve.effort'], ['opus high', 'critic.reserve:'], [{ model: 'opus', effort: 'high', reserve: { model: 'haiku', effort: 'low' } }, 'critic.reserve.reserve']]) {
+  for (const [reserve, said] of [[{ model: 'opus' }, 'critic.reserve.effort'], ['opus high', 'critic.reserve:'], [{ model: 'opus', effort: 'high', reserve: { model: 'haiku', effort: 'low' } }, 'critic.reserve.reserve'], [true, 'critic.reserve:']]) {
     const bad = structuredClone(s);
     partOf(bad, 'B').critic.reserve = reserve;
     assert.ok(validateState(bad).some((e) => e.includes(said)), said);
+  }
+  // `false`, the person's refusal of a substitute, only in a row on Fable, by its alias or its id.
+  for (const [model, ok] of [['claude-fable-5-2', true], ['fable', true], ['opus', false]]) {
+    const no = structuredClone(s);
+    partOf(no, 'B').critic = { ...partOf(no, 'B').critic, model, reserve: false };
+    assert.equal(validateState(no).some((e) => e.startsWith('parts.B.critic.reserve')), !ok, model);
   }
   const asked = applyEvent(doneA(s), { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'B' } } }, { now: NOW });
   assert.equal(asked.waiting.kind, 'question');
@@ -2885,8 +2891,8 @@ test('a row may carry its reserve, checked as a row; the Fable question waits on
   const paused = applyEvent(asked, { event: 'update', person: 'Wait for the reset', set: { status: 'paused', waiting: null, paused: { ...readTemplate().pausedExample, next: 'B' } } }, { now: NOW });
   assert.deepEqual(validateState(paused), []);
   // start.md, "A Fable row and its meter": the pause goes back to a run at work, with the answered question gone.
-  const said = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'start.md'), 'utf8').match(/«Wait for the reset»: the run pauses[^\n]*/)[0];
-  for (const words of ['`from: "running"`', 'both `waiting` null', '`parts: []`', '`next` the part', '`pauseAnswered: true`']) assert.ok(said.includes(words), words);
+  const said = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'start.md'), 'utf8').match(/^\| A start \|.*$/m)[0];
+  for (const words of ['`from: "running"`', '`parts: []`', '`next` the part', '`pauseAnswered: true`']) assert.ok(said.includes(words), words);
   assert.deepEqual([paused.paused.from, paused.paused.waiting, paused.paused.parts, paused.paused.pauseAnswered], ['running', null, [], true]);
   const on = applyEvent(applyEvent(paused, { event: 'update', person: 'continúa', set: { status: paused.paused.from, waiting: paused.paused.waiting, paused: null } }, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
   assert.deepEqual([on.status, on.waiting, partOf(on, 'B').status], ['running', null, 'working']);

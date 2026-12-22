@@ -10,6 +10,7 @@ Read the files of the answer's row that are not whole in this conversation, in o
 |---|---|---|
 | `question` of a part, or of the delivery's or the close's session | their words | below; a mixed question or `needs: coordinator`, `stops.md`, "A question, a block or a failure" |
 | `question` before a part starts, or from its session, a row of it on Fable with its meter at 100 % | «Run it on <row>», «Wait for the reset» | `start.md`, "A Fable row and its meter"; the part that starts, `done.md`; the first part of a launch, what the `machine` row adds; the final review's, `deliver.md`, step 0 |
+| nothing: a word on what takes a Fable row's place | «mantén el Critic en Fable», «sin reserva», «con reserva Opus» | `start.md`, "A Fable row and its meter" |
 | `question` with `finalReview` | «One more round on them», «One more round on them, up to r<N> while they stay» («…, hasta r<N> mientras sigan»), «Publish as it is», «Leave the branch» | `deliver.md`, step 0 |
 | `pause` before a part | «Continue with <next>», «Publish <repos> and continue», «Publish all of this and continue», «Continue without publishing», «Stop here» | below; the part that starts, "Then the next part" in `done.md` (its `next` with `startSha` per repo, the message of a `per-plan` run) and `start.md`; what is published, or «Stop here», `deliver.md` |
 | `pause` with `inside` | «Go on past <id>», «Stop here» | below; work it leaves this chat, or its worker's question, `stops.md`; a resource lent, `resources.md` |
