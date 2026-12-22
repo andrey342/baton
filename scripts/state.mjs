@@ -2079,16 +2079,43 @@ function startsPartOf(ev, partId) {
   return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
 }
 
-// The live session emptied before it takes a part (L10, D-100), said only with its row delegated by name.
-const CLEAR_FIRST = ' The row "live-session-clear" is delegated: with the session taking the part, clear_session on it, alone in its message, before the start message, which is then the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md, and, when that session\'s folder is not the part\'s, the folder\'s sentences of "The cwd"). A decisions.md row either way; refused, or in a chat without that tool, the part goes without emptying, by a message that names its brief.';
+/** Whether an event sends the work of a `closingStart`: its message counted, by whichever way, and no part's `session` (D-104). */
+const sendsClosing = (ev) => isObj(ev) && ev.event === 'update' && isObj(ev.trace) && ['start_session', 'create_session', 'message'].includes(ev.trace.start) && Number.isInteger(ev.sent) && ev.sent > 0;
 
-// The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the start itself.
-const startChainSteps = (state) => [
-  'The part has not started. What is left of "When the app will not start it" in /baton:event, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the part is no longer due) and before a push asked in this same output (each wait below carries its own):',
-  '(2) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": "<the card\'s task_id>", "push": "$now" } }, with a push notification that the part starts with one click on its card;',
-  '(3) a live session of the run takes the part, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to the part\'s approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference). Then get_session again: one still above the row in model or effort does not take the part, so try the next; one below it does.' + (rowDelegated(state, LIVE_SESSION_CLEAR) ? CLEAR_FIRST : '') + ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };',
-  '(4) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": null, "push": "$now" } }, with a push notification.',
-];
+// What an archive_session, a clear_session or a set_session_* call carries in `session`, from the first one (D-104).
+const LABEL = '"session": the "label" that session\'s get_session gave in this turn';
+
+// The live session emptied before it takes a part (L10, D-100), said only with its row delegated by name.
+const clearFirst = (what, prompt) => ` The row "live-session-clear" is delegated: with the session taking the ${what}, clear_session on it, alone in its message, with the same "session", before the start message, which is then ${prompt}. A decisions.md row either way; refused, or in a chat without that tool, the ${what} goes without emptying`;
+const CLEAR_FOR_PART = `${clearFirst('part', 'the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md, and, when that session\'s folder is not the part\'s, the folder\'s sentences of "The cwd")')}, by a message that names its brief.`;
+const CLEAR_FOR_CLOSING = `${clearFirst('work', 'the whole prompt the refused session would have had')}.`;
+
+/**
+ * The start that is not a part's (D-104): a `-final`, `-ci`, `-steps` or `-close` session works under the id of the
+ * last part, already done, with `closing.phase` set. A part's own start never has both. Null for a part's.
+ */
+function closingStart(state, partId) {
+  const phase = isObj(state.closing) ? state.closing.phase : null;
+  return phase && (state.parts || []).find((p) => p.id === partId)?.status === 'done' ? { part: partId, phase } : null;
+}
+
+// The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the
+// start itself. With `closing` (closingStart) no part starts, so no step writes a part's `session`.
+function startChainSteps(state, closing = null) {
+  const part = closing ? closing.part : '<part>';
+  const what = closing ? 'work' : 'part';
+  return [
+    (closing ? `The session has not started: it is the one of "closing.phase": "${closing.phase}", not a part's. Part ${part} is done and keeps its own session: write no "session" event for it, and leave "closing.phase" as it is.` : 'The part has not started.')
+      + ` What is left of "When the app will not start it" in /baton:event, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
+    `(2) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
+    `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
+      + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
+      + (closing
+        ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and an "update" with "set" { "status": "closing", "waiting": null }, "push" { "closing.sessions": "<that session's id>" }, "sent": 1 and "trace": { "start": "message" };`
+        : ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };'),
+    `(4) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": null, "push": "$now" } }, with a push notification.`,
+  ];
+}
 
 /**
  * The live sessions that may take a part (step 3 of the chain): the session of each part done, the
@@ -2126,8 +2153,9 @@ function startChainOf(state, events) {
   });
   const wrote = lastStartWait(state, events);
   if (wrote !== -1 && !waiting.taskId) stopped.push({ part: waiting.part ?? state.current, n: wrote });
-  if (!stopped.some(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)))) return null;
-  return { steps: startChainSteps(state), sessions: liveCandidates(state) };
+  const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => (closingStart(state, part) ? sendsClosing(ev) : startsPartOf(ev, part))));
+  if (!left) return null;
+  return { steps: startChainSteps(state, closingStart(state, left.part)), sessions: liveCandidates(state) };
 }
 
 // `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
@@ -2135,7 +2163,7 @@ function startChainOf(state, events) {
 const PUSH_DUE = 'when it asks the person, send the push notification and write "set": { "waiting.push": "$now" }, or "no tool" as its value in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set"); when a delegation decides this stop in this turn (the machine check), send none and write "set": { "waiting.push": "delegated" }';
 // `push` is also the event's field that appends to a list, so `"push": { "waiting.push": … }` would store one.
 const PUSH_IS_STRING = '"waiting.push" is a string, written with "set": { "waiting.push": "$now" } once the push notification is sent (or "no tool", or "delegated"), never with the event\'s "push", which appends to a list ("Escalating" in /baton:event)';
-const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person\'s words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
+const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each, with ' + LABEL + ', in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person\'s words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
 
 /**
  * `archiveDue` (5, D-103): the sessions "Archiving sessions" says are due and the state does not know as
@@ -2144,7 +2172,8 @@ const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_
  *
  * Before the close, a session is due once a part after its last one has started. Not yet: the last part's;
  * the approved plan's last part's, though FIX parts or an addendum's (`added`) come after it; the one of the
- * current part while the run is `closing`, a partial delivery included; and every one of a `per-plan` run. At
+ * current part while the run is `closing`, a partial delivery included; one that took the work of the close or the
+ * delivery (`closing.sessions`) while its phase is on (D-104); and every one of a `per-plan` run. At
  * the close (`closedAt`) all of them are. Never: a session at work, one opened ahead whose part has not
  * started, one refused three times (`archiveTries`) or in use (`archiveInUse`), whose own rules say when they
  * are tried, and none with `archiveSessions` false or in a run of 0.2, which has one session outside its parts.
@@ -2168,6 +2197,7 @@ function archiveDueOf(state) {
     if (!closed) {
       if (last === planLast || !parts.slice(last + 1).some((p) => p.startedAt)) continue;
       if (state.status === 'closing' && held.some((n) => parts[n].id === state.current)) continue;
+      if (isObj(state.closing) && state.closing.phase && (state.closing.sessions || []).includes(id)) continue;
     }
     due.push({ part: parts[last].id, id, name: parts[last].session.name ?? null });
   }
@@ -2201,10 +2231,10 @@ function startBelowOf(state, ev) {
  */
 function refuseSilentStartWait(state, events) {
   if (state.status === 'waiting' || lastStartWait(state, events) === -1) return;
-  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state), sessions: liveCandidates(state) };
+  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state, closingStart(state, state.waiting.part ?? state.current)), sessions: liveCandidates(state) };
   const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
   throw new StateError(
-    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, when the part has started); nothing was written`,
+    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, once it has started); nothing was written`,
     chain ? [...chain.steps, sessions] : [],
   );
 }

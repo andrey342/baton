@@ -2190,6 +2190,69 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.equal(applyTo(r1, { event: 'update', wake: true }, R1_AT).startChain, undefined);
 });
 
+// A delivered run whose last part's session is gone, on each phase that starts a session of its own, with part A's still alive.
+function closingStates() {
+  const base = deliveredState();
+  partOf(base, 'A').session = { archived: false, archiveTries: 0, id: 'local_a', name: 'baton-demo-a' };
+  return {
+    review: applyEvent({ ...base, status: 'running' }, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER }),
+    'local-ci': applyEvent(base, { event: 'update', set: { status: 'closing', 'closing.phase': 'local-ci', 'delivery.localCi': { at: '$now', unavailable: ['root'], replica: 'sent', heads: { root: SHA('c') } } } }, { now: LATER }),
+    steps: closeOn(base, ['qaMatrix']),
+    close: applyEvent(base, { event: 'update', set: { status: 'closing', 'closing.phase': 'close' } }, { now: LATER }),
+  };
+}
+
+test('the chain of a -final, -ci, -steps or -close session orders no "session" event for the part already done (D-104)', () => {
+  const refused = { event: 'update', trace: { origin: 'session', start: 'refused' } };
+  // What the chain orders in place of the `session` event: back to closing, the message counted, the id kept with the close.
+  const sent = { event: 'update', set: { status: 'closing', waiting: null }, push: { 'closing.sessions': 'local_a' }, sent: 1, trace: { origin: 'session', start: 'message' } };
+  for (const [phase, s] of Object.entries(closingStates())) {
+    const said = applyTo(s, refused, LATER2).startChain;
+    const [head, card, live, alone] = said.steps;
+    assert.match(head, new RegExp(`"closing.phase": "${phase}", not a part's. Part B is done and keeps its own session: write no "session" event for it`), phase);
+    for (const step of [card, alone]) assert.match(step, /"kind": "start", "part": "B"/);
+    assert.match(live, /part B's approved implementer row.*under part B's id.*"status": "closing", "waiting": null \}, "push" \{ "closing\.sessions".*"sent": 1/);
+    assert.ok(!/a "session" event for the part/.test(live), phase);
+    assert.ok(said.sessions.some((x) => x.id === 'local_a'), phase);
+    // The wait of (4), and the message that ends it.
+    const waits = applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'B', taskId: null, push: '$now' } } }, { now: LATER2 });
+    assert.equal(waits.status, 'waiting');
+    const file = fileOf(waits);
+    const took = applyFile(file, [refused, sent], { now: new Date(LATER2) });
+    assert.deepEqual([took.status, took.startChain], ['closing', undefined], phase);
+    const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual([after.closing.phase, after.closing.sessions, partOf(after, 'B').session.id, partOf(after, 'B').startedAt], [phase, ['local_a'], 'local_b', partOf(s, 'B').startedAt], phase);
+    // A message not counted, or the refusal after it, leaves the chain.
+    assert.ok(applyTo(waits, [refused, { ...sent, sent: undefined }], LATER2).startChain, phase);
+    assert.ok(applyTo(waits, [sent, refused], LATER2).startChain, phase);
+    // A silent wait is refused with the same words.
+    assert.throws(() => applyTo(s, { event: 'update', set: { waiting: { kind: 'start', part: 'B', taskId: null } } }, LATER2), (e) => /write no "session" event for it/.test(e.errors.join('\n')), phase);
+  }
+  // A part's own start keeps the chain of a part, and so does a delivered run's with no phase on.
+  assert.match(applyTo(r1State(), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2], /a "session" event for the part/);
+  // With live-session-clear, the emptied session gets the whole prompt of the one refused.
+  assert.match(applyTo(delegate(closingStates().review, 'live-session-clear'), refused, LATER2).startChain.steps[2], /clear_session on it.*the whole prompt the refused session would have had.*without emptying\. Then the message/);
+});
+
+test('archiveDue leaves out the session that took the work of the close while its phase is on (D-104)', () => {
+  const s = closingStates().review;
+  s.archiveSessions = true;
+  const due = (st) => (applyTo(st, { event: 'update', rows: 1, part: 'B' }, LATER2).archiveDue?.sessions ?? []).map((x) => x.id);
+  assert.deepEqual(due(s), ['local_a']);
+  s.closing.sessions = ['local_a'];
+  assert.deepEqual(due(s), []);
+  assert.deepEqual(due({ ...s, status: 'delivered', closing: { ...s.closing, phase: null } }), ['local_a']);
+});
+
+test('what the script says of a call on a session names its "session", the label of get_session (13, D-104)', () => {
+  const label = /"session": the "label" that session's get_session gave in this turn/;
+  const live = applyTo(delegate(r1State(), 'live-session-clear'), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2];
+  assert.match(live, /set_session_effort when.*set_session_model only when.*each with "session": the "label".*clear_session on it, alone in its message, with the same "session"/);
+  const s = closingStates().review;
+  s.archiveSessions = true;
+  assert.match(applyTo(s, { event: 'update', rows: 1, part: 'B' }, LATER2).archiveDue.why, label);
+});
+
 test('the chain empties the live session first when live-session-clear is delegated by name (1a, D-103)', () => {
   const live = (s) => applyTo(s, { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2];
   assert.match(live(delegate(r1State(), 'live-session-clear')), /Then get_session again.*"live-session-clear" is delegated.*clear_session on it, alone in its message.*complete start.*refused.*without emptying.*Then the message that starts the part/);
