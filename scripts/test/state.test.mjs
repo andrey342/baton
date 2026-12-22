@@ -2141,6 +2141,15 @@ test('the skills say the rule for loading /baton:event in the words the script p
   for (const name of ['event', 'run']) assert.equal(times(skill(name).slice(0, 60000)), 1, name);
 });
 
+test('the reviewer, the implementer and the brief say how a gate of another folder runs in the same words (10a, D-104)', () => {
+  const said = ['agents/reviewer.md', 'prompts/implementer.md', 'templates/brief.md'].map((f) => {
+    const found = fs.readFileSync(path.join(here, '..', '..', f), 'utf8').match(/A gate with no variable in front and no expansion runs as .*? too \(D-104\)\./g);
+    assert.equal(found?.length, 1, f);
+    return found[0];
+  });
+  assert.equal(new Set(said).size, 1);
+});
+
 // r1 as it stood at 2026-12-21T00:08:40Z: delivered, reopened, FIX-1 done in its own session, FIX-2 next.
 function r1State() {
   const T = (m) => `2026-12-04T09:${String(m).padStart(2, '0')}:00Z`;
