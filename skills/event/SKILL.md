@@ -9,20 +9,20 @@ description: >-
 The plugin's files: `${CLAUDE_PLUGIN_ROOT}` (below, **PLUGIN**). You are the coordinator of a run that `/baton:run` launched from this chat; the run's files and fields are described in `PLUGIN/skills/run/SKILL.md` ("Files") and `PLUGIN/templates/state.json`. You never implement: the part's session does the work, you check it. Not even through a subagent of this chat, unless the person says yes to it when no session can be had (`subagent-implementer` in `supervisor.md`, D-81).
 
 **Loading this skill** (D-104, D-107). Before the first event's reads, load /baton:event with the Skill tool. It counts as loaded only when its text came from that tool and does not end in the notice that it was truncated; a Read of a piece of it does not count. When it is cut, Read skills/event/SKILL.md whole before deciding. Its table names the files beside it that each event needs: Read those that are not whole in this conversation. What a compaction leaves, file by file:
-- **This file, whole** (from the Skill tool, with no notice at its end): go on. A compaction cuts a skill at about 60,000 characters, and this file is kept under that, so it comes back whole.
-- **This file, cut** (the notice is there: the cut was at 20,000 until 2026-12-10): Read `PLUGIN/skills/event/SKILL.md` from its first line; one Read holds it.
+- **This file, whole** (from the Skill tool, with no notice at its end): go on. A compaction cuts a skill at about 60,000 characters, and this file is kept under that.
+- **This file, cut** (the notice is there): Read `PLUGIN/skills/event/SKILL.md` whole, once: one Read holds it, and counts until the next compaction, as for a file of the table.
 - **A file of the table**: only a Read brings it, and a compaction takes it away, whatever its summary says of it. It is whole when a Read since the last compaction, from this same PLUGIN folder, gave it from its first line to its last; one that stopped before the end goes on from there.
 
-They are in `PLUGIN/skills/event/`, and go in the event's first message of reads, those it asks for and no other. **\***: known only once that message, or a script, has answered, or a rule sends to a file not read yet: one more message of reads, before deciding.
+They are in `PLUGIN/skills/event/`; those the event asks for go in its first message of reads. **\***: known only once that message, or a script, has answered, or a rule sends to a file not read yet: one more message of reads, before deciding.
 
 | The event | Its files |
 |---|---|
-| a part's `done` | `done.md`; `start.md` when the next part starts in this turn or its pause has `prep`; `archive.md` when `archiveSessions` is true or `tabs` is not empty; for the last part, `deliver.md` as step 1 says |
+| a part's `done` | `done.md`; `start.md` when the next part starts in this turn or its pause has `prep`; `archive.md` when `tabs` is not empty or, in a `per-part` run with `archiveSessions` true, when the next part starts or `archiveDue` lists a session; for the last part, `deliver.md` as step 1 says |
 | a `question`, `blocked` or `failed` | `stops.md` |
 | `paused` with `reason: usage limit`; the first event of a card's session | `start.md`, with those of its status |
 | any result while the run is `closing` | `deliver.md`, `close.md` and `hooks.md` as step 1 says; `done.md` too for the final review's `done` |
-| the person's word | `answer.md` |
-| their word on something seen in a delivered run's pull request; \* a step of the close that opens a `FIX-<n>` | `reopen.md`, `start.md` (and `answer.md`, for their word) |
+| the person's word | `answer.md`, and \* the files its table names for that answer |
+| something seen in a delivered run's pull request; \* a step of the close that opens a `FIX-<n>`, or one `pending` that starts | `reopen.md`, `start.md` |
 | a chat that picks the run up again, «sigue», «continúa»; the usage limit's scheduled wake | `resume.md`, `answer.md`; for the wake, `start.md` in its place |
 | \* a session to start, a message that starts a part, a start refused, a machine check, a `prep` step, the account's usage limit | `start.md` |
 | \* a part stopped without a result, or its session gone or waiting in its own window ("The watchdog"); a file missing from workerRunDir; work for `baton:worker`; a `done` the script refuses because the Critic's rounds ran out | `stops.md` |
