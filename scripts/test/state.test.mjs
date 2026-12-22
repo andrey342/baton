@@ -2296,7 +2296,7 @@ test('a session this chat started carries this chat\'s effort, in a state of 0.6
   const launched = launchedState();
   const start = (how, extra = {}) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, trace: { start: how }, ...extra });
   for (const how of ['start_session', 'create_session']) {
-    assert.throws(() => applyTo(launched, start(how)), new RegExp(`"start": "${how}" needs "coordinator": \\{ "sessionId", "model", "effort" \\}.*"Started" in "The next part's session" of /baton:event`));
+    assert.throws(() => applyTo(launched, start(how)), new RegExp(`"start": "${how}" needs "coordinator": \\{ "sessionId", "model", "effort" \\}.*"startEffort": the effort the start asked for.*"Started" in "The next part's session" of /baton:event`));
     assert.equal(applyTo(launched, start(how, { coordinator: COORD })).startBelow, undefined);
     // Without its effort the ceiling was not read; one that could not be read is said, and passes.
     for (const effort of [undefined, null, '', ' ']) assert.throws(() => applyTo(launched, start(how, { coordinator: { ...COORD, effort } })), /needs "coordinator".*write "effort": "unknown"/, String(effort));
