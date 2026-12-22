@@ -3008,10 +3008,9 @@ test('raiseDue: in a turn of the person, the raise of the part at work is offere
   assert.deepEqual([due.part, due.id, due.runs, due.row], ['A', 'local_a', 'high', 'xhigh']);
   assert.match(due.why, /offered, never made by itself.*«<part> works at <runs>, its row is <row>; say «raise <part>» and I ask the app, which waits for your click».*"The pending raise" in \S+\/skills\/event\/answer\.md/);
   assert.doesNotMatch(due.why, /set_session_effort/);
-  // The state remembers the offer: no later turn prints it, a replacement's included.
+  // The state remembers the offer: no later turn prints it.
   assert.equal(partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A').implementer.raiseOffered, '2026-12-03T12:00:00Z');
   assert.equal(mine(1), undefined);
-  assert.equal(applyFile(file, { event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' }, trace: { origin: 'person', turn: '2026-12-03T12:00:01Z' } }, { now: new Date('2026-12-03T12:00:02Z') }).raiseDue, undefined);
   // Raised, or denied, in this same turn: nothing to offer.
   const raise = (effort, more = {}) => ({ parts: { A: { 'implementer.raised': { effort, at: '$now', ...more } } } });
   assert.ok(on(fileOf(started))(1, raise('high')));
@@ -3019,6 +3018,42 @@ test('raiseDue: in a turn of the person, the raise of the part at work is offere
   assert.equal(on(fileOf(started))(1, raise('xhigh')), undefined);
   assert.throws(() => mine(4, { parts: { A: { 'implementer.raised': 'xhigh' } } }), (e) => /implementer\.raised: \{ "effort", "at": "\$now" \}/.test(e.errors.join('\n')));
   assert.throws(() => mine(4, { parts: { A: { 'implementer.raiseOffered': true } } }), (e) => /implementer\.raiseOffered: when the raise/.test(e.errors.join('\n')));
+});
+
+test('raiseDue: an offer lasts as long as its session and its row, and their word as they leave is not spent (D-109)', () => {
+  const s = launchedState();
+  partOf(s, 'A').implementer.effort = 'high';
+  const actual = { model: 'claude-sonnet-5-6', effort: 'medium' };
+  const started = applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual }, { now: NOW });
+  const at = (sec) => `2026-12-03T12:00:${String(sec).padStart(2, '0')}Z`;
+  const send = (file, sec, turn, more = {}) => applyFile(file, { event: 'update', person: 'sigue', trace: { origin: 'person', turn: at(turn) }, ...more }, { now: new Date(at(sec)) }).raiseDue;
+  const impl = (file) => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A').implementer;
+  const offered = () => { const file = fileOf(started); assert.equal(send(file, 1, 0).row, 'high'); assert.equal(send(file, 3, 2), undefined); return file; };
+  // A replacement session, in an automated turn: nothing was offered for it, and the next turn of the person does.
+  let file = offered();
+  applyFile(file, { event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, actual, trace: { origin: 'session' } }, { now: new Date(at(4)) });
+  assert.equal(impl(file).raiseOffered, undefined);
+  assert.equal(send(file, 6, 5).id, 'local_a2');
+  // The row goes up: another raise. Down, or its model alone, is not.
+  file = offered();
+  assert.equal(send(file, 5, 4, { parts: { A: { 'implementer.model': 'opus' } } }), undefined);
+  assert.equal(send(file, 7, 6, { parts: { A: { 'implementer.effort': 'xhigh' } } }).row, 'xhigh');
+  assert.equal(send(file, 9, 8, { parts: { A: { 'implementer.effort': 'high' } } }), undefined);
+  // A raise denied for the old row does not answer the new one; one denied with the new row does.
+  const denied = { 'implementer.raised': { effort: 'medium', at: '$now', refused: true } };
+  file = offered();
+  assert.equal(send(file, 5, 4, { parts: { A: denied } }), undefined);
+  assert.equal(send(file, 7, 6, { parts: { A: { 'implementer.effort': 'xhigh' } } }).runs, 'medium');
+  assert.equal(send(fileOf(started), 1, 0, { parts: { A: { 'implementer.effort': 'xhigh', ...denied } } }), undefined);
+  // «sube A, me voy a dormir»: silent for the rest of that turn, offered once more in their next one.
+  file = offered();
+  assert.equal(send(file, 5, 4, { parts: { A: { 'implementer.raiseAsked': '$now' } } }), undefined);
+  assert.equal(send(file, 6, 4), undefined);
+  assert.equal(applyFile(file, { event: 'update', trace: { origin: 'session' } }, { now: new Date(at(7)) }).raiseDue, undefined);
+  assert.equal(send(file, 9, 8).runs, 'medium');
+  assert.equal(impl(file).raiseAsked, undefined);
+  assert.equal(send(file, 11, 10), undefined);
+  assert.throws(() => send(file, 13, 12, { parts: { A: { 'implementer.raiseAsked': 'sí' } } }), (e) => /implementer\.raiseAsked: "\$now"/.test(e.errors.join('\n')));
 });
 
 test('a part started by message says what it runs on and what this chat runs at (D-109)', () => {

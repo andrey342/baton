@@ -1399,16 +1399,16 @@ D-59, D-60 and D-62 stay open.
 
 ## v0.7.0 (2026-12-22)
 
-**D-107 · The event skill in nine files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,572 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
+**D-107 · The event skill in nine files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,594 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
 
 | File | What it holds, by its former section | Characters |
 |---|---|---|
-| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,572 |
+| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,594 |
 | `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 18,641 |
-| `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 55,065 |
+| `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 55,344 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 13,957 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
-| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 27,890 |
+| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 28,344 |
 | `reopen.md` | "Reopening a delivered run" | 13,717 |
 | `resume.md` | "Resuming", "Resuming a paused run" | 17,072 |
 | `resources.md` | "Resources" | 4,938 |
@@ -1450,22 +1450,22 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
-| a turn end that needs no reads | 184,726 | 53,572 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **136,336** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 127,278 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 141,274 | and `resources.md` \* |
-| a `done`, and the pause waits for the person | 184,726 | 72,213 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 141,235 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 131,073 | `done.md`, `deliver.md` |
-| the final review's `done`, with a `closing` | 254,756 | 146,368 | `deliver.md`, `close.md`, `done.md` |
-| another result while a phase is on, with a `closing` | 254,756 | 127,727 | `deliver.md`, `close.md` |
-| a `question`, `blocked` or `failed` | 184,726 | 67,529 | `stops.md` |
-| a result `paused` for the usage limit; a card's first event | 184,726 | 108,637 | `start.md` |
-| the person's word | 184,726 | 81,462 | `answer.md` |
-| the same, and a part starts | 184,726 | 155,168 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 150,244 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 98,534 | `resume.md`, `answer.md` |
-| the usage limit's wake | 184,726 | 125,709 | `resume.md`, `start.md` |
+| a turn end that needs no reads | 184,726 | 53,594 | none |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **136,637** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 127,579 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 141,575 | and `resources.md` \* |
+| a `done`, and the pause waits for the person | 184,726 | 72,235 | `done.md` |
+| a `done`, and a delegated pause with work | 184,726 | 141,536 | `done.md`, `start.md`, `stops.md` \* |
+| the last part's `done` | 239,667 | 131,095 | `done.md`, `deliver.md` |
+| the final review's `done`, with a `closing` | 254,756 | 146,390 | `deliver.md`, `close.md`, `done.md` |
+| another result while a phase is on, with a `closing` | 254,756 | 127,749 | `deliver.md`, `close.md` |
+| a `question`, `blocked` or `failed` | 184,726 | 67,551 | `stops.md` |
+| a result `paused` for the usage limit; a card's first event | 184,726 | 108,938 | `start.md` |
+| the person's word | 184,726 | 81,938 | `answer.md` |
+| the same, and a part starts | 184,726 | 155,923 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 150,999 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 99,010 | `resume.md`, `answer.md` |
+| the usage limit's wake | 184,726 | 126,010 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
 - **Tests**, in `scripts/test/skills.test.mjs`: no file of `skills/event/` passes 60,000 characters; its map of sections is what the files hold (each title opens a heading, a paragraph or a point in its file and in no other, and no `##` is missing from it); and each quoted mention of one of those titles in `skills/`, `prompts/`, `agents/`, `templates/`, `scripts/` and the README names, beside it, the file that holds it. `/baton:event` names only `SKILL.md`. A title written with no quotes right after a file that is not its own fails too («skills/event/SKILL.md, Archiving sessions», which `templates/baton.json` had: F-1). Three more keep the table of answers true: each kind of `WAITING_KINDS` has its row, with files that exist; each button a question of the event skill offers is in it; and each row is there once, with the first file it names (rounds 2 and 3). Two more hold the paragraph's cases with the sessions ahead (rounds 3 and 4), and step 1's files by `closing.phase` (round 4); one more, the status beside each null (round 5); two, the usage limit in a phase and the phrase «whole in this conversation», which every file read once uses (the Critic's round); `scripts/test/state.test.mjs` holds the routes that keep the phase and those that end it. Outside the check of mentions: the README's list for a 0.6.0 run, which names 0.6.0's sections, and the mentions of an equal title of another text, listed in the test. It does not see a reference without the title («above», «step 2», «check 3b»): those were read one by one from the list of a one-off script.
@@ -1500,8 +1500,8 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 - **What an automated turn never asks for:** `set_session_effort` above the chat's effort, or `set_session_model` to anything but the chat's exact id or a cheaper family. It changes D-104 (a new session raised at its own start in whatever turn) and lifts D-81's and D-92's ceiling in a turn of the person, a `per-plan` run's FIX included.
   - **At the launch**, the parts above the chat take the `openAhead` places first, and a profile without the key opens those alone, up to 3. `openAhead: 0` written in a profile still opens none, so `templates/baton.json` no longer writes it. One line before the raises says how many approvals come.
     A yes whose words say they are leaving («lanza y me voy a dormir») calls none: the line names the parts left at the chat's effort.
-  - **The others** run at the chat's effort, and their raise is **offered, never made by itself**. In the person's next turn STATE prints `raiseDue` for the part at work, once per part (`implementer.raiseOffered`, which the script writes), and the line offers it. The call goes only in a turn whose words or button ask for it, last. The first version made it in any turn of theirs (review round 1, F-1): with «sigue sin parar, me voy a dormir», a real kind of message, the app would have waited for a click all night with the chat's turn open and the part's `done` unread. The raise is kept in `implementer.raised` (`effort`, `at`, and `refused: true` when denied); `implementer.actual` stays what the part started on.
-  - **For any raise, a turn of theirs that says they are leaving counts as an automated one**, a start's own raise included.
+  - **The others** run at the chat's effort, and their raise is **offered, never made by itself**. In the person's next turn STATE prints `raiseDue` for the part at work, once for each session and row (`implementer.raiseOffered`, which the script writes, and drops with a replacement session or a row whose effort goes up; a denial of the old row goes with it), and the line offers it. The call goes only in a turn whose words or button ask for it, last. The first version made it in any turn of theirs (review round 1, F-1): with «sigue sin parar, me voy a dormir», a real kind of message, the app would have waited for a click all night with the chat's turn open and the part's `done` unread. The raise is kept in `implementer.raised` (`effort`, `at`, and `refused: true` when denied); `implementer.actual` stays what the part started on.
+  - **For any raise, a turn of theirs that says they are leaving counts as an automated one**, a start's own raise included. The line of that same turn is the offer, and the script counts it so: it cannot read the words, and the part may end before they are back. When those words ask for the raise too («sube B, me voy a dormir»), no call goes and `implementer.raiseAsked` keeps them: their next turn offers it once more (review round 2).
   - **What the yes to a raise writes** is said once, in `models.md`, for a pending row, a part held and a FIX. Only the FIX's was written before. Decided under a delegation of `spending` in an automated turn, it stops at the chat's effort.
 - **A refused start goes with its next step** (1 e): the `session` event that starts the part, or the run left `waiting`, in the same event or a later one of the list. Alone it left a part at work with no session and nobody told. Refused from 0.7.0 (`atLeast`), so a run of 0.6 is asked from its `upgrade` on. A session opened ahead that was refused holds no part and is not asked.
 - **`chatBelow`** (2 d): the coordinator's effort that a start brings, below the one the state had and below a row that has not started. r0's chat went from `xhigh` to `high` unseen. It is said and the person asked; `set_session_effort` on `self` only on their word. A start by message brings the chat's effort too, since with `next-part` those are the usual starts, and in a `per-plan` run its `next` carries `actual`, without which `raiseDue` had nothing to compare.

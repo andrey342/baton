@@ -904,6 +904,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (raised !== undefined && raised !== null && (!isObj(raised) || typeof raised.effort !== 'string' || typeof raised.at !== 'string' || !TIME_RE.test(raised.at))) errors.push(`${label}.implementer.raised: { "effort", "at": "$now" }, the effort the part's session was raised to after its start, with "refused": true when the raise was denied (D-109)`);
     const offered = part.implementer?.raiseOffered;
     if (offered !== undefined && offered !== null && (typeof offered !== 'string' || !TIME_RE.test(offered))) errors.push(`${label}.implementer.raiseOffered: when the raise to the part's row was offered, in UTC, written by the script (D-109)`);
+    const asked = part.implementer?.raiseAsked;
+    if (asked !== undefined && asked !== null && (typeof asked !== 'string' || !TIME_RE.test(asked))) errors.push(`${label}.implementer.raiseAsked: "$now", when the person asked for the raise in a turn that says they are leaving (D-109)`);
     if (v031) for (const k of ['supervisorDecisions', 'rows']) if (!isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     checkPrep(part, label, errors);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
@@ -1454,7 +1456,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       // Another session for the part: what was said of the one before it is not its own (D-109).
       if (before !== null && before !== given.id && p === part) {
         delete p.monitorWait;
-        if (isObj(p.implementer)) delete p.implementer.raised;
+        if (isObj(p.implementer)) for (const k of ['raised', 'raiseOffered']) delete p.implementer[k];
       }
       retireSession(p, before);
     }
@@ -2401,22 +2403,42 @@ function chatBelowOf(before, state, ev) {
   return rows.length ? [{ from: EFFORTS[was], to: EFFORTS[now], rows }] : [];
 }
 
-const RAISE_DUE = `This part works below its approved row. Its raise is offered, never made by itself: the app waits for their click with this turn open, and until then nothing of the run is handled. Unless this turn makes it (a start's own raise, or their words ask for it), and unless get_session, read in this turn, shows the session at its row, say once, in this turn's line and in their language: «<part> works at <runs>, its row is <row>; say «raise <part>» and I ask the app, which waits for your click», with the button «Raise <part>» when the turn has a wrap_up. This state holds the offer ("implementer.raiseOffered"), so it is not printed again; without their word the part goes on as it is ("The pending raise" in ${PLUGIN}/skills/event/answer.md).`;
+const RAISE_DUE = `This part works below its approved row. Its raise is offered, never made by itself: the app waits for their click with this turn open, and until then nothing of the run is handled. Unless this turn makes it (a start's own raise, or their words ask for it), and unless get_session, read in this turn, shows the session at its row, say once, in this turn's line and in their language: «<part> works at <runs>, its row is <row>; say «raise <part>» and I ask the app, which waits for your click», with the button «Raise <part>» when the turn has a wrap_up. In a turn whose words say they are leaving, that line is the offer all the same, and no call goes; when those words ask for the raise too, write "implementer.raiseAsked": "$now" for the part, and it is offered again in their next turn. This state holds the offer ("implementer.raiseOffered"), so it is not printed again for this session and this row; without their word the part goes on as it is ("The pending raise" in ${PLUGIN}/skills/event/answer.md).`;
 
 /**
- * `raiseDue` (2b, D-109): in a turn of the person, the current part at work in a session below its row, once per part.
+ * `raiseDue` (2b, D-109): in a turn of the person, the current part at work in a session below its row, once per session and row.
  * It orders an offer and no call: a raise above this chat stops the run until they click, and the very message that
  * would bring it may be the one that says they are leaving. `applyFile` writes the offer with the state it prints it for.
+ * `raiseAsked`, their word for it as they left, is not spent by an offer: a later turn of theirs brings it once more.
  */
-function raiseDueOf(state, events) {
+function raiseDueOf(state, events, stamp) {
   if (state.version !== 2 || !personTurn(events) || !['running', 'reopened', 'waiting'].includes(state.status)) return null;
   const part = state.parts.find((p) => p.id === state.current);
   if (part?.status !== 'working' || sessionIdOf(part) === null || !part.startedAt) return null;
-  if (part.implementer?.raised?.refused === true || part.implementer?.raiseOffered) return null;
+  if (part.implementer?.raised?.refused === true) return null;
+  const asked = part.implementer?.raiseAsked;
+  if (asked) {
+    const turn = events.map((ev) => ev?.trace?.turn).find((x) => typeof x === 'string') ?? stamp;
+    if (!(Date.parse(turn) > Date.parse(asked))) return null;
+  } else if (part.implementer?.raiseOffered) return null;
   const row = part.implementer?.effort;
   const runs = part.implementer?.raised?.effort ?? part.implementer?.actual?.effort;
   if (EFFORTS.indexOf(runs) === -1 || EFFORTS.indexOf(runs) >= EFFORTS.indexOf(row)) return null;
   return { part: part.id, id: part.session.id, runs, row, why: RAISE_DUE };
+}
+
+/**
+ * A row whose effort went up is another raise (D-109): what was offered, or denied, for the one before it does not
+ * answer it. What these same events wrote is of the new row, and stays.
+ */
+function forgetOldRaise(before, state) {
+  for (const part of state.parts ?? []) {
+    const old = before?.parts?.find((p) => p.id === part.id)?.implementer;
+    const mine = part.implementer;
+    if (!isObj(old) || !isObj(mine) || EFFORTS.indexOf(old.effort) === -1 || EFFORTS.indexOf(mine.effort) <= EFFORTS.indexOf(old.effort)) continue;
+    if (mine.raiseOffered === old.raiseOffered) delete mine.raiseOffered;
+    if (mine.raised?.refused === true && mine.raised.at === old.raised?.at) delete mine.raised.refused;
+  }
 }
 
 /**
@@ -2535,8 +2557,13 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
       throw e;
     }
   });
-  const raise = raiseDueOf(next, events);
-  if (raise) next.parts.find((p) => p.id === raise.part).implementer.raiseOffered = stamp;
+  forgetOldRaise(state, next);
+  const raise = raiseDueOf(next, events, stamp);
+  if (raise) {
+    const { implementer } = next.parts.find((p) => p.id === raise.part);
+    implementer.raiseOffered = stamp;
+    delete implementer.raiseAsked;
+  }
   const errors = validateState(next, { now });
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
   refuseSilentStartWait(next, events);
