@@ -179,7 +179,7 @@ La 0.7 cierra lo que quedaba de `docs/analysis/backlog-0.7.es.md`: lo que un run
 }
 ```
 
-- `from` y `waiting`: el estado y la pregunta que había al pausar, que «continúa» restaura.
+- `from` y `waiting`: el estado y la pregunta que había al pausar, que «continúa» restaura. Una pregunta que surge durante la pausa (el silencio de una sesión, un mensaje retenido por la cuota) también va ahí: no termina la pausa (0.7, D-111).
 - `parts`: las partes que estaban trabajando y recibieron `baton · pausa`.
 - `next`: lo que sigue a una parte que cerró con `done` durante la pausa, el id de la parte siguiente o `"deliver"` si era la última. «continúa» lo trata como cualquier `done`: la pausa propia del plan con su entrega parcial, el arranque de la parte siguiente o la entrega.
 - `held`: los resultados que llegaron durante la pausa y no eran un `done` válido, o que eran de una fase de la entrega o del cierre (D-107), que «continúa» trata como si acabaran de llegar.

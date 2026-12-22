@@ -943,7 +943,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     const wait = part.monitorWait;
     if (wait !== undefined && wait !== null && (!isObj(wait) || !isCount(wait.n) || ['since', 'askedAt'].some((k) => wait[k] !== null && (typeof wait[k] !== 'string' || !TIME_RE.test(wait[k]))))) errors.push(`${label}.monitorWait: { n, since, askedAt }, the turn ends in a row with the session's own Monitor at work, when the first came and when the message went out, each null or in UTC (D-109)`);
     const miss = part.noBlock;
-    if (miss !== undefined && miss !== null && (!isObj(miss) || !isCount(miss.n) || !isCount(miss.asked) || (miss.askedAt !== null && (typeof miss.askedAt !== 'string' || !TIME_RE.test(miss.askedAt))))) errors.push(`${label}.noBlock: { n, asked, askedAt }, the turn ends in a row with no result, the messages that asked for it and when the first went out, null or in UTC (D-109)`);
+    if (miss !== undefined && miss !== null && (!isObj(miss) || !isCount(miss.n) || !isCount(miss.asked) || (miss.askedAt !== null && (typeof miss.askedAt !== 'string' || !TIME_RE.test(miss.askedAt))) || (miss.sentAt !== undefined && miss.sentAt !== null && (typeof miss.sentAt !== 'string' || !TIME_RE.test(miss.sentAt))) || (miss.skipped !== undefined && !isCount(miss.skipped)))) errors.push(`${label}.noBlock: { n, asked, askedAt, sentAt, skipped }, the turn ends in a row with no result, the messages that asked for it, when the first and the last went out, null or in UTC, and the "n" that came under a minute after one, if any (D-109)`);
     const raised = part.implementer?.raised;
     if (raised !== undefined && raised !== null && (!isObj(raised) || typeof raised.effort !== 'string' || typeof raised.at !== 'string' || !TIME_RE.test(raised.at))) errors.push(`${label}.implementer.raised: { "effort", "at": "$now" }, the effort the part's session was raised to after its start, with "refused": true when the raise was denied (D-109)`);
     const offered = part.implementer?.raiseOffered;
@@ -1296,6 +1296,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
   checkTrace(ev.trace, now);
   const turn = isObj(ev.trace) && typeof ev.trace.turn === 'string' ? ev.trace.turn : null;
+  state = markOldSilence(state);
   let s = state === null ? null : structuredClone(state);
   if (s !== null) keepDone(s);
 
@@ -1674,6 +1675,10 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (out) throw new StateError(`${out.name} of part ${out.h.holder} is lent to the worker at pause ${out.h.lent.pause}: it is recovered ("lock": { "recover": "${out.name}", "by": "${out.h.holder}" }) before a message goes to a session, «Go on past» included (D-95)`);
   }
   settleSilence(state, s, ev, now);
+  // A question asked in a pause does not end it: only «continúa», or the limit's wake, does, with `paused: null` (D-111).
+  if (atLeast(s.pluginVersion, '0.7.0') && state?.status === 'paused' && s.status === 'waiting' && isObj(s.paused)) {
+    throw new StateError(`the run is paused, and a question does not end the pause: write it in "set": { "paused.waiting": { … } }, with its "push", and no "status" or "waiting"; «continúa» goes on with it. When this turn is that «continúa», or the limit's wake, the same "set" carries "paused": null ("Resuming a paused run" in ${PLUGIN}/skills/event/resume.md)`);
+  }
   // While a reopening is at work, the run's "running" is "reopened" (every skill that sets running
   // after a wait means it); the delivery that follows it closes the reopening (5, D-80).
   const open = openReopening(s);
@@ -1752,12 +1757,22 @@ const silentPart = (state) => (isObj(state) && isObj(state.waiting) && state.wai
 /** Whether a wait is the findings register's own: `none` only adds its words to another escalation (D-86). */
 const registerHolds = (wait) => Boolean(wait.findings) && wait.findings !== 'none';
 
+/** The question that stands before the person, and where it is: `waiting` or, in a run `paused`, the one the pause keeps. */
+const standing = (state) => {
+  const paused = state?.status === 'paused';
+  const wait = paused ? state.paused?.waiting : state?.status === 'waiting' ? state.waiting : null;
+  return isObj(wait) ? { at: paused ? 'paused.waiting' : 'waiting', wait } : null;
+};
+
+/** The part whose silence that question is about, or null. */
+const silenceAsked = (state) => silentPart(state?.status === 'paused' ? state.paused : state);
+
 /** Whether the run waits on something else than a session's silence: that question is never replaced by one. */
-const otherWait = (state) => state.status === 'waiting' && isObj(state.waiting) && silentPart(state) === null;
+const otherWait = (state) => standing(state) !== null && silenceAsked(state) === null;
 
 /** The part whose silence a pause keeps (`paused.waiting`) when this event decides that part's result, or null: the wait ended. */
 function keptSilenceEnded(before, ev) {
-  const part = silentPart(isObj(ev.set?.paused) ? ev.set.paused : before?.paused);
+  const part = silentPart(isObj(ev.set?.paused) ? ev.set.paused : writesKept(before, ev) ? { waiting: ev.set['paused.waiting'] } : before?.paused);
   return part !== null && decidedParts(before, ev).has(part) ? part : null;
 }
 
@@ -1770,8 +1785,18 @@ function phaseDecided(before, ev) {
   return to !== undefined && (to !== before.closing.phase || ev.wake === true);
 }
 
-/** The parts whose result this event decides: its `done`, `resultAt` in its `parts`, or `current`, whose phase it moves on. */
-const decidedParts = (before, ev) => new Set([...(ev.event === 'done' ? [ev.part] : []), ...(phaseDecided(before, ev) ? [before.current] : []), ...Object.entries(isObj(ev.parts) ? ev.parts : {}).filter(([, f]) => isObj(f) && f.resultAt).map(([id]) => id)]);
+/** Whether this event writes the question of a run already `paused`, which stays so (D-111). */
+const writesKept = (before, ev) => before?.status === 'paused' && isObj(ev.set) && isObj(ev.set['paused.waiting']);
+
+/** The parts of the results this event puts in `paused.held`: they came, whatever «continúa» does with them. */
+function heldNow(before, ev) {
+  const list = (v) => (Array.isArray(v) ? v : isObj(v) ? [v] : []);
+  const old = new Set(list(before?.paused?.held).map((h) => JSON.stringify(h)));
+  return [ev.set?.['paused.held'], ev.set?.paused?.held, ev.push?.['paused.held']].flatMap(list).filter((h) => isObj(h) && h.part && !old.has(JSON.stringify(h))).map((h) => h.part);
+}
+
+/** The parts whose result this event decides: its `done`, `resultAt` in its `parts`, a result a pause holds, or `current`, whose phase it moves on. */
+const decidedParts = (before, ev) => new Set([...heldNow(before, ev), ...(ev.event === 'done' ? [ev.part] : []), ...(phaseDecided(before, ev) ? [before.current] : []), ...Object.entries(isObj(ev.parts) ? ev.parts : {}).filter(([, f]) => isObj(f) && f.resultAt).map(([id]) => id)]);
 
 /** Whether this event ends a wait on a session's silence by the result it decides, and not by a `waiting` of its own. */
 const endsSilence = (before, ev) => silentPart(before) !== null && decidedParts(before, ev).has(silentPart(before)) && !writesWaiting(ev);
@@ -1789,15 +1814,17 @@ function settleSilence(before, s, ev, now) {
     if (part) for (const k of ['monitorWait', 'noBlock']) delete part[k];
     if (part?.stalled && !(isObj(ev.parts?.[id]) && 'stalled' in ev.parts[id])) part.stalled = null;
   }
-  const was = silentPart(before);
-  const w = s.waiting;
-  if (writesWaiting(ev) && isObj(w) && w.kind === 'blocked') {
+  const was = silenceAsked(before);
+  const kept = writesKept(before, ev);
+  const w = kept ? s.paused?.waiting : s.waiting;
+  if ((kept || writesWaiting(ev)) && isObj(w) && w.kind === 'blocked') {
     const part = s.parts?.find((p) => isObj(p) && p.id === w.part);
     if (w.noResult === true && (decided.has(w.part) || (part?.status === 'done' && !(part.id === s.current && phaseOn(s))))) {
-      throw new StateError(`waiting.noResult: part ${w.part}'s result is decided, so its session is not silent: write "waiting": null, or the wait that result raises, with no "noResult" (D-109)`);
+      const at = kept ? 'paused.waiting' : 'waiting';
+      throw new StateError(`${at}.noResult: part ${w.part}'s result is decided, so its session is not silent: write "${at}": null, or the wait that result raises, with no "noResult" (D-109)`);
     }
     // Written again for the same silence only with the same question: with another, it asks something else.
-    const same = was === w.part ? w.question === before.waiting.question : part && silenceDue(part, w.question, Date.parse(now));
+    const same = was === w.part ? w.question === (kept ? before.paused : before).waiting?.question : part && silenceDue(part, w.question, Date.parse(now));
     if (part && same && !decided.has(w.part) && !registerHolds(w) && w.noResult === undefined) w.noResult = true;
   }
   // The same wait, kept by a pause: «continúa» asks it no more.
@@ -1809,11 +1836,11 @@ function settleSilence(before, s, ev, now) {
     s.paused.waiting = null;
     if (s.paused.from === 'waiting') s.paused.from = phaseOn(before) ? 'closing' : 'running';
   }
-  if (was === null) return;
+  if (was === null || keptPart !== null) return;
   if (endsSilence(before, ev)) {
     if (silentPart(s) === was) s.waiting = null;
     if (s.status === 'waiting') s.status = phaseOn(before) && s.closing?.phase ? 'closing' : 'running';
-  } else if (silentPart(s) !== was) {
+  } else if (silentPart(s) !== was && silentPart(s.paused) !== was) {
     const part = s.parts?.find((p) => isObj(p) && p.id === was);
     if (!part) return;
     for (const k of ['monitorWait', 'noBlock']) delete part[k];
@@ -1823,6 +1850,22 @@ function settleSilence(before, s, ev, now) {
 
 /** The question of a silence, as `next` and the watchdog's rule word it, in English or Spanish: it tells that wait from another `blocked` of a part with `stalled`. */
 const SILENCE_ASKED = /without a result|sin (un |ningún )?resultado/i;
+
+/**
+ * A state of 0.6 with the question of a session's silence, which that version wrote with no `noResult`: marked here, since
+ * the part's result may come before the `upgrade` event (D-111). Only that one: `blocked`, on a part at work with its
+ * `stalled` and no result since, in the watchdog's words, and not the register's.
+ */
+function markOldSilence(state) {
+  if (!isObj(state) || state.version !== 2 || atLeast(state.pluginVersion, '0.7.0')) return state;
+  const w = standing(state)?.wait;
+  if (w?.kind !== 'blocked' || w.noResult !== undefined || registerHolds(w) || !SILENCE_ASKED.test(w.question ?? '')) return state;
+  const part = state.parts?.find((p) => isObj(p) && p.id === w.part);
+  if (!isObj(part?.stalled) || !['working', 'paused'].includes(part.status) || Date.parse(part.resultAt) > Date.parse(part.stalled.at)) return state;
+  const s = structuredClone(state);
+  standing(s).wait.noResult = true;
+  return s;
+}
 
 /** Whether a part's own counts, or its `stalled` with that question, say that its session's silence is the person's now. */
 const silenceDue = (part, question, at) => (Boolean(part.stalled) && SILENCE_ASKED.test(question ?? '')) || (noBlockDue(part) && noBlockOver(part.noBlock, at))
@@ -2377,18 +2420,26 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
   };
 }
 
-/** What is said once the run waits on the person for this same silence (`waiting.noResult`). */
-const ASKED_ALREADY = 'the run already waits on the person for this session\'s silence ("waiting.noResult"): send nothing and push nothing. The quiet row of "Turn ends that need no reads" in /baton:event, and no more: the session\'s next result ends the wait.';
+/** What is said once the run waits on the person for this same silence (`noResult`). */
+const ASKED_ALREADY = 'the run already waits on the person for this session\'s silence ("noResult"): send nothing and push nothing. The quiet row of "Turn ends that need no reads" in /baton:event, and no more: the session\'s next result ends the wait.';
 
 /** What is said when the run waits on the person for something else: one question at a time. */
-const ASKED_ANOTHER = (wait) => `the run already waits on the person for something else ("waiting" of kind "${wait.kind}"), and that question is never replaced: escalate nothing and send nothing. The quiet row of "Turn ends that need no reads" in /baton:event, and no more: once it is answered, a turn end like this one goes on.`;
+const ASKED_ANOTHER = ({ at, wait }) => `the run already waits on the person for something else ("${at}" of kind "${wait.kind}"), and that question is never replaced: escalate nothing and send nothing. The quiet row of "Turn ends that need no reads" in /baton:event, and no more: once it is answered, a turn end like this one goes on.`;
+
+/**
+ * The `set` that puts a question before the person. A run `paused` keeps its status and takes it in `paused.waiting`:
+ * `status: waiting` would end the pause, which only «continúa» or its wake ends (D-111).
+ */
+const askSet = (state, wait) => (state.status === 'paused'
+  ? `"set": { "paused.waiting": ${wait} }, and no "status" or "waiting": the run stays paused, and the line says that «continúa» goes on with it`
+  : `"set": { "status": "waiting", "waiting": ${wait} }`);
 
 /** The escalation of a session's silence, with the exact wait (D-109). */
-const escalateSilence = (id, says) => `send no other. Escalate, with the session's link, its last words and the buttons «Start a new session for ${id}» / «I'll look at it» ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md), in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: "set": { "status": "waiting", "waiting": { "kind": "blocked", "part": "${id}", "noResult": true, "question": "Part ${id}'s session ${says} without a result. Start a new session for it, or will you look at it?", "push": "$now" } }, the question in the conversation's language.`;
+const escalateSilence = (state, id, says) => `send no other. Escalate, with the session's link, its last words and the buttons «Start a new session for ${id}» / «I'll look at it» ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md), in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "blocked", "part": "${id}", "noResult": true, "question": "Part ${id}'s session ${says} without a result. Start a new session for it, or will you look at it?", "push": "$now" }`)}, the question in the conversation's language.`;
 
 /** A message to the part's session or, with the quota at its hold, the wait that holds it ("The message quota" in /baton:event). */
 const sendOrHold = (state, id, message, row) => (quotaOf(state) === 'hold'
-  ? `the message to the part's session is held, since the quota is at its hold ("The message quota" in /baton:event): send nothing. Escalate, in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: "set": { "status": "waiting", "waiting": { "kind": "quota", "part": "${id}", "held": "<the message below, whole>", "question": "Nine messages or wakes since your last word: the app needs one from you to let baton go on.", "push": "$now" } }, with the button «Continuar». The message: "${message}"`
+  ? `the message to the part's session is held, since the quota is at its hold ("The message quota" in /baton:event): send nothing. Escalate, in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "quota", "part": "${id}", "held": "<the message below, whole>", "question": "Nine messages or wakes since your last word: the app needs one from you to let baton go on.", "push": "$now" }`)}, with the button «Continuar». The message: "${message}"`
   : `in this turn, SendMessage to the part's session: "${message}" With it, STATE "update" with "part": "${id}", "sent": 1, "rows": 1 and no "wake" (this turn end is counted), and one decisions.md row, in place of the quiet one: "obs: ${row}".`);
 
 /** `delivery.localCi`'s list of repos, `red` or `pending`; a state from before the lists has the pending ones in `checks`. */
@@ -2450,7 +2501,7 @@ function ciOf(state, what) {
 /** What the count of a part's `monitorWait` asks of this turn, read by a route that reads nothing else (8, D-109). */
 function monitorWaitOf(state, part, at) {
   const w = part.monitorWait;
-  const asked = silentPart(state) === part.id;
+  const asked = silenceAsked(state) === part.id;
   const due = monitorWaitOver(w, at);
   const other = due && (Boolean(w.askedAt) || quotaOf(state) === 'hold') && otherWait(state);
   const over = due && !asked && !other;
@@ -2460,19 +2511,19 @@ function monitorWaitOf(state, part, at) {
     next: asked
       ? ASKED_ALREADY
       : other
-        ? ASKED_ANOTHER(state.waiting)
+        ? ASKED_ANOTHER(standing(state))
       : w.askedAt && !w.n
         ? 'the message to go on in the foreground went out ("askedAt"): nothing to do until the next turn end.'
       : !over
         ? `work of the session's own runs: answer and escalate nothing. The silence ends at ${w.askedAt ? '' : `the turn end ${MONITOR_WAIT_MAX} in a row, or at `}the first ${minutes} minutes after "since".`
       : w.askedAt
-        ? `${minutes} minutes of that line since "since", and the message to go on in the foreground went out already ("askedAt"): ${escalateSilence(part.id, `has said for ${minutes} minutes that its own work still runs,`)}`
+        ? `${minutes} minutes of that line since "since", and the message to go on in the foreground went out already ("askedAt"): ${escalateSilence(state, part.id, `has said for ${minutes} minutes that its own work still runs,`)}`
         : `the silence is over: ${sendOrHold(state, part.id, `baton · part ${part.id}: go on, in the foreground: wait for that work inside your turn, with a command that blocks until it ends, never with the turn ended (rule 9 of implementer.md), and end with your baton-result block.`, `${w.n} turn ends with its own work running; told to go on in the foreground`)}`,
   };
 }
 
 /** Whether a turn end with no result sends nothing: the person was asked already, or, past the limit, is asked something else, or its part, opened ahead, has its start message still to come. The quota's hold is a limit too. */
-const noBlockQuiet = (state, part, at) => silentPart(state) === part.id || ((openedAhead(part) || otherWait(state)) && (noBlockOver(part.noBlock, at) || quotaOf(state) === 'hold'));
+const noBlockQuiet = (state, part, at) => silenceAsked(state) === part.id || ((openedAhead(part) || otherWait(state)) && (noBlockOver(part.noBlock, at) || quotaOf(state) === 'hold'));
 
 /** What about half of 159 real turn ends with no block were (D-109). */
 const REVIEWER_OUT = 'If a reviewer or a Critic of yours has not given its verdict yet, that block is the one with `status: reviewing`.';
@@ -2488,14 +2539,14 @@ function noBlockOf(state, part, at) {
     : part.monitorWait?.askedAt ? `${REVIEWER_OUT} Other work of yours that still runs is waited for inside the turn.` : `${REVIEWER_OUT} If other work of yours still runs (a Monitor, a background command), let the turn end with this line instead, first and alone in its paragraph, each time: ${waitingLine(part.id)}`;
   return {
     part: part.id, n: w.n, asked: w.asked, askedAt: w.askedAt, silent: quiet, escalate: over, ...(recent ? { recent } : {}),
-    next: silentPart(state) === part.id
+    next: silenceAsked(state) === part.id
       ? ASKED_ALREADY
       : quiet && !openedAhead(part)
-        ? ASKED_ANOTHER(state.waiting)
+        ? ASKED_ANOTHER(standing(state))
       : quiet
         ? `${w.asked} message(s) sent to a session opened ahead, whose part has not started: send nothing and escalate nothing, since nothing waits on it. The quiet row of "Turn ends that need no reads" in /baton:event; its start message opens its next turn, and the count starts again there.`
       : over
-        ? `${w.n} turn ends in a row with no result, and it was asked for one, the first time at ${w.askedAt}: ${escalateSilence(part.id, `has ended ${w.n} turns in a row`)}`
+        ? `${w.n} turn ends in a row with no result, and it was asked for one, the first time at ${w.askedAt}: ${escalateSilence(state, part.id, `has ended ${w.n} turns in a row`)}`
         : `${recent ? `the last message went out under a minute ago, so this may be the end of a turn that had not read it. Call get_session for that session. With "isRunning": true, send nothing: the quiet row of "Turn ends that need no reads" in /baton:event, and no more. Idle, it stopped after that message: ` : ''}${sendOrHold(state, part.id, `baton · part ${part.id}: end your turn with the baton-result block and save it as \`<the result file's name>\`. ${line}`, `turn end ${w.n} in a row with no result; asked for the block`)}`,
   };
 }
@@ -2584,14 +2635,15 @@ function startChainSteps(state, partId, events) {
   const automated = !personTurn(events);
   const liveFirst = automated && nextPartDelegated(state);
   const steps = [
-    (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in ${PLUGIN}/skills/event/start.md). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : `Part ${part} has not started.`)
+    (state.status === 'paused' ? 'The run is still "paused": the "set" of the step that is taken also carries "paused": null, with the rest of step 3 of "Resuming a paused run" in PLUGIN/skills/event/resume.md. '.replace('PLUGIN', PLUGIN) : '')
+      + (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in ${PLUGIN}/skills/event/start.md). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : `Part ${part} has not started.`)
       + ` What is left of "When the app will not start it" in ${PLUGIN}/skills/event/start.md, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written.${liveFirst ? ' (3) goes before (2) here: the person asked the run not to stop ("next-part" is delegated) and no one is in this turn, so the card, which waits for a click, is only for when no session takes it.' : ''} This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
     `(2) the card, ${liveFirst ? 'only when no session took it, and ' : ''}unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
     `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row${automated ? ', never above this chat' : ''}: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference)${automated ? ', to this chat\'s own model id or a cheaper family alone (any other asks the person, and the run waits)' : ''}, each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
       + (closing
-        ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat's { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" };`
-        : ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat\'s { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };')
+        ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat's { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" } (a question of another part keeps its "status" and its "waiting");`
+        : ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat\'s { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting for this start, "set" { "status": "running", "waiting": null };')
       + ` with it, set_session_title to "baton · <plan title> · ${closing ? '<final, ci, steps or close>' : part}" when the session's label says "(title set by an agent)";`,
     `(4) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": null, "push": "$now" } }, with a push notification.`,
   ];
@@ -2815,7 +2867,7 @@ function refuseSilentStartWait(state, events) {
   if (state.status === 'waiting' || lastStartWait(state, events) === -1) return;
   const chain = state.waiting.taskId ? null : { steps: startChainSteps(state, state.waiting.part ?? state.current, events), sessions: liveCandidates(state) };
   throw new StateError(
-    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, once it has started); nothing was written`,
+    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting"${state.status === 'paused' ? ' and "paused": null' : ''} in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, once it has started); nothing was written`,
     chain ? chainLines(chain) : [],
   );
 }
@@ -2891,7 +2943,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   let repaired = [];
   if (fs.existsSync(stateFile)) {
     const text = fs.readFileSync(stateFile, 'utf8');
-    state = parseJson(text, stateFile);
+    state = markOldSilence(parseJson(text, stateFile));
     // Written back through JSON.stringify, a key read twice is kept once (the last, as JSON.parse reads it).
     repaired = duplicateKeys(text);
   } else if (!isObj(events[0]) || events[0].event !== 'propose') {
@@ -2915,7 +2967,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
       dropped.push(...chatBelowOf(before, next, ev));
       if (endsSilence(before, ev)) ended = { part: before.waiting.part, status: next.status, why: `its result ended the wait on its session's silence ("waiting.noResult", D-109), whose question needs no answer now. This event goes on as its own case says, the next part included, and the line says that part ${before.waiting.part} answered by itself.` };
       const keptPart = keptSilenceEnded(before, ev);
-      if (keptPart !== null) ended = { part: keptPart, status: next.status, why: `its result ended the wait on its session's silence that the pause kept ("paused.waiting", D-109): «continúa» does not ask it again.${isObj(next.paused?.answered) ? ` The person had answered it («${next.paused.answered.words}»): "paused.answered" keeps their words for «continúa» (step 2 of "Resuming a paused run" in resume.md), and the line says so.` : ''}` };
+      if (keptPart !== null) ended = { part: keptPart, status: next.status, why: `its result ended the wait on its session's silence that the pause kept ("paused.waiting", D-109): «continúa» does not ask it again, and nothing starts until then.${isObj(next.paused?.answered) ? ` The person had answered it («${next.paused.answered.words}»): "paused.answered" keeps their words for «continúa» (step 2 of "Resuming a paused run" in resume.md), and the line says so.` : ''}` };
       trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;

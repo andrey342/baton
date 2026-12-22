@@ -3668,6 +3668,105 @@ test('outside a phase, a "session" event does not give a done part another sessi
   assert.equal(applyTo(last, { event: 'session', part: 'B', session: { id: 'local_x', name: 'baton-demo-final' }, set: { status: 'closing', 'closing.phase': 'review' } }, LATER2).status, 'closing');
 });
 
+test('a silence asked in a paused run does not end the pause, whose part\'s result starts nothing (the join, D-111)', () => {
+  const at = (min) => new Date(Date.parse(LATER) + min * 60000);
+  const iso = (min) => at(min).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const run = (more = {}) => {
+    const file = fileOf({ ...runningState(), ...more });
+    const r = { on: (ev, min) => applyFile(file, ev, { now: at(min) }), all: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+    return r;
+  };
+  const paused = (reason = 'person', more = {}) => ({ event: 'update', part: 'A', set: { status: 'paused', waiting: null, paused: { at: '$now', from: 'running', waiting: null, parts: ['A'], next: null, held: [], reason, ...more } }, parts: { A: { status: 'paused' } }, trace: { origin: 'session' } });
+  const end = { event: 'update', part: 'A', wake: true, noBlock: true, trace: { origin: 'session' } };
+  const line = { event: 'update', part: 'A', wake: true, monitor: true, trace: { origin: 'session' } };
+  const sent = { event: 'update', part: 'A', sent: 1, rows: 1, trace: { origin: 'session' } };
+  // The `set` that `next` prints, as the coordinator copies it.
+  const ordered = (next) => { const from = next.indexOf('{', next.indexOf('"set": ')); let n = 0; for (let i = from; ; i += 1) { if (next[i] === '{') n += 1; if (next[i] === '}') n -= 1; if (n === 0) return JSON.parse(next.slice(from, i + 1)); } };
+  const wait = { kind: 'blocked', part: 'A', noResult: true, question: 'q', push: '$now' };
+  const doneInPause = { ...END_A, wake: true, set: { 'paused.parts': [], 'paused.next': 'B' } };
+  for (const [what, setUp] of [
+    ['noBlock', (r) => { r.on(paused(), 1); r.on(end, 2); r.on(sent, 2); return r.on(end, 8).noBlock; }],
+    ['monitorWait', (r) => { r.on(paused(), 1); for (const m of [2, 3, 4]) r.on(line, m); r.on(sent, 4); r.on(line, 5); return r.on(line, 40).monitorWait; }],
+  ]) {
+    const r = run();
+    const o = setUp(r);
+    assert.equal(o.escalate, true, what);
+    assert.match(o.next, /the run stays paused/);
+    const set = ordered(o.next);
+    assert.deepEqual(Object.keys(set), ['paused.waiting'], what);
+    r.on({ event: 'update', part: 'A', rows: 1, set, trace: { origin: 'session' } }, 41);
+    assert.deepEqual([r.all().status, r.all().waiting, r.all().paused.waiting.noResult], ['paused', null, true], what);
+    assert.match(r.on(end, 42).noBlock.next, /already waits on the person for this session's silence/, what);
+    const d = r.on(doneInPause, 43);
+    assert.deepEqual([d.status, r.all().paused.waiting, partOf(r.all(), 'B').status, d.waitEnded.part], ['paused', null, 'pending', 'A'], what);
+    assert.match(d.waitEnded.why, /nothing starts until then/);
+    assert.doesNotMatch(d.waitEnded.why, /the next part included/);
+  }
+  // At the quota's hold the message waits in the pause too, and the next turn end is quiet.
+  let r = run({ messagesSinceUser: 9 });
+  r.on(paused(), 1);
+  const set = ordered(r.on(end, 2).noBlock.next);
+  assert.equal(set['paused.waiting'].kind, 'quota');
+  r.on({ event: 'update', part: 'A', rows: 1, set, trace: { origin: 'session' } }, 2);
+  assert.match(r.on(end, 3).noBlock.next, /"paused\.waiting" of kind "quota".*never replaced/);
+  assert.equal(r.on(doneInPause, 4).status, 'paused');
+  // With the limit's wake scheduled, which only a paused run may hold.
+  r = run({ authority: { allow: [], alwaysAsk: [], neverDelegate: [], delegated: [{ row: 'usage-limit-wake', scope: 'all', at: LATER, words: 'x' }] } });
+  r.on(paused('usage-limit', { resumeAt: iso(60) }), 1);
+  r.on({ event: 'update', set: { scheduledWake: { id: 'c1', resumeAt: iso(60), wakeAt: iso(65), scheduledAt: '$now', status: 'scheduled', endedAt: null, why: null } }, trace: { origin: 'session' } }, 2);
+  r.on({ event: 'update', part: 'A', set: { 'paused.waiting': wait }, trace: { origin: 'session' } }, 3);
+  assert.deepEqual([r.all().status, r.all().scheduledWake.status], ['paused', 'scheduled']);
+  // Another question the pause keeps is never replaced.
+  r = run();
+  r.on(paused('person', { waiting: { kind: 'question', part: 'A', question: 'which?' } }), 1);
+  r.on(end, 2); r.on(sent, 2);
+  assert.match(r.on(end, 8).noBlock.next, /"paused\.waiting" of kind "question".*never replaced/);
+  // Any question written over the pause is refused with what to write; «continúa» clears the pause and may ask it.
+  r = run();
+  r.on(paused(), 1);
+  for (const w of [wait, { kind: 'quota', part: 'A', held: 'x', push: '$now' }]) assert.throws(() => r.on({ event: 'update', part: 'A', set: { status: 'waiting', waiting: w }, trace: { origin: 'session' } }, 2), /a question does not end the pause: write it in "set": \{ "paused\.waiting"/);
+  // «I'll look at it» in the pause: the question goes, the counts too, and the run stays paused. Forgotten, the mark is written.
+  r.on(end, 2); r.on(sent, 2); r.on(end, 8);
+  r.on({ event: 'update', part: 'A', set: { 'paused.waiting': { ...wait, noResult: undefined } }, trace: { origin: 'session' } }, 8);
+  assert.equal(r.all().paused.waiting.noResult, true);
+  r.on({ event: 'update', person: 'lo miro yo', set: { 'paused.waiting': null }, trace: { origin: 'person', turn: iso(9) } }, 9);
+  assert.deepEqual([r.all().status, r.all().paused.waiting, partOf(r.all(), 'A').noBlock], ['paused', null, undefined]);
+  // Asked again, and restored by «continúa».
+  r.on({ event: 'update', part: 'A', set: { 'paused.waiting': wait }, trace: { origin: 'session' } }, 10);
+  r.on({ event: 'update', person: 'continúa', set: { status: 'waiting', waiting: { ...wait }, paused: null }, parts: { A: { status: 'working' } }, trace: { origin: 'person', turn: iso(11) } }, 11);
+  assert.deepEqual([r.all().status, r.all().waiting.noResult], ['waiting', true]);
+  // A result put in `paused.held` ends the silence, with no `resultAt` either; one of another part does not.
+  for (const [part, left] of [['B', true], ['A', null]]) {
+    r = run();
+    r.on(paused(), 1);
+    r.on({ event: 'update', part: 'A', set: { 'paused.waiting': wait }, trace: { origin: 'session' } }, 2);
+    r.on({ event: 'update', part: 'A', wake: true, push: { 'paused.held': { part, status: 'question' } }, trace: { origin: 'session' } }, 3);
+    assert.equal(r.all().paused.waiting?.noResult ?? null, left, part);
+  }
+});
+
+test('the question of a silence that 0.6 wrote ends with the part\'s result, before the upgrade or after it, and no other wait does (the join, D-111)', () => {
+  const at = (min) => new Date(Date.parse(LATER) + min * 60000);
+  const old = (question, part = {}, wait = {}) => {
+    const s = by061(runningState());
+    Object.assign(partOf(s, 'A'), { stalled: { at: NOW, nudged: 1 }, ...part });
+    const file = fileOf({ ...s, status: 'waiting', waiting: { kind: 'blocked', part: 'A', question, push: LATER, since: LATER, ...wait } });
+    return { on: (ev, min) => applyFile(file, ev, { now: at(min) }), all: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  };
+  const ASKED = "Part A's session stopped again without a result after one «continue»";
+  for (const first of [[], [{ event: 'upgrade', by: 'version' }]]) {
+    const r = old(ASKED);
+    first.forEach((ev) => r.on(ev, 1));
+    const o = r.on([{ ...END_A, wake: true }, { event: 'next', part: 'B', startSha: { root: SHA('b') } }], 2);
+    assert.deepEqual([o.status, r.all().waiting, o.waitEnded.part], ['running', null, 'A']);
+  }
+  for (const r of [old('The login is lost'), old(ASKED, { stalled: null }), old(ASKED, { resultAt: LATER }), old(ASKED, {}, { findings: 'start' })]) {
+    r.on({ event: 'upgrade', by: 'version' }, 1);
+    assert.equal(r.all().waiting.noResult, undefined);
+    assert.equal(r.on({ ...END_A, wake: true }, 2).status, 'waiting');
+  }
+});
+
 test('an upgrade may bring the `next-part` row of words an earlier version kept as `plan-pause` alone (D-109)', () => {
   const row = { row: 'next-part', scope: 'every phase', at: '$now', words: 'sin parar, no me preguntes cada fase' };
   applyTo({ ...runningState(), pluginVersion: '0.6.1' }, { event: 'upgrade', by: 'version', applied: [], pending: [], push: { 'authority.delegated': row } });

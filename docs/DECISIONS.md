@@ -1399,18 +1399,18 @@ D-59, D-60 and D-62 stay open.
 
 ## v0.7.0 (2026-12-22)
 
-**D-107 · The event skill in ten files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** *D-112 measured the cut, and when a skill does not come back at all.* Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,661 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
+**D-107 · The event skill in ten files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** *D-112 measured the cut, and when a skill does not come back at all.* Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,811 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
 
 | File | What it holds, by its former section | Characters |
 |---|---|---|
-| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,661 |
+| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,811 |
 | `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 20,022 |
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 58,689 |
-| `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 17,213 |
+| `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 17,586 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
-| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 33,956 |
+| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 34,037 |
 | `reopen.md` | "Reopening a delivered run" | 17,191 |
-| `resume.md` | "Resuming", "Resuming a paused run" | 18,574 |
+| `resume.md` | "Resuming", "Resuming a paused run" | 20,317 |
 | `resources.md` | "Resources" | 4,938 |
 | `deliver.md` | what it held, and "A phase's result", but for "The report" | 59,281 |
 | `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 6,150 |
@@ -1465,22 +1465,22 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
-| a turn end that needs no reads | 184,726 | 53,661 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **141,430** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 132,372 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 146,368 | and `resources.md` \* |
-| a `done`, and the pause waits for the person | 184,726 | 73,683 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 149,585 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 139,114 | `done.md`, `deliver.md`, `delivery-report.md` |
-| the final review's `done`, with a `closing` | 254,756 | 151,222 | `deliver.md`, `close.md`, `done.md` |
-| another result while a phase is on, with a `closing` | 254,756 | 131,200 | `deliver.md`, `close.md` |
-| a `question`, `blocked` or `failed` | 184,726 | 70,874 | `stops.md` |
-| a result `paused` for the usage limit; a card's first event | 184,726 | 112,350 | `start.md` |
-| the person's word | 184,726 | 87,617 | `answer.md` |
-| the same, and a part starts | 184,726 | 166,328 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 163,497 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 106,191 | `resume.md`, `answer.md` |
-| the usage limit's wake | 184,726 | 130,924 | `resume.md`, `start.md` |
+| a turn end that needs no reads | 184,726 | 53,811 | none |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **141,580** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 132,522 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 146,518 | and `resources.md` \* |
+| a `done`, and the pause waits for the person | 184,726 | 73,833 | `done.md` |
+| a `done`, and a delegated pause with work | 184,726 | 150,108 | `done.md`, `start.md`, `stops.md` \* |
+| the last part's `done` | 239,667 | 139,264 | `done.md`, `deliver.md`, `delivery-report.md` |
+| the final review's `done`, with a `closing` | 254,756 | 151,434 | `deliver.md`, `close.md`, `done.md` |
+| another result while a phase is on, with a `closing` | 254,756 | 131,412 | `deliver.md`, `close.md` |
+| a `question`, `blocked` or `failed` | 184,726 | 71,397 | `stops.md` |
+| a result `paused` for the usage limit; a card's first event | 184,726 | 112,500 | `start.md` |
+| the person's word | 184,726 | 87,848 | `answer.md` |
+| the same, and a part starts | 184,726 | 166,559 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 163,728 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 108,165 | `resume.md`, `answer.md` |
+| the usage limit's wake | 184,726 | 132,817 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
 - **Tests**, in `scripts/test/skills.test.mjs`: no file of `skills/event/` passes 60,000 characters; its map of sections is what the files hold (each title opens a heading, a paragraph or a point in its file and in no other, and no `##` is missing from it); and each quoted mention of one of those titles in `skills/`, `prompts/`, `agents/`, `templates/`, `scripts/` and the README names, beside it, the file that holds it. `/baton:event` names only `SKILL.md`. A title written with no quotes right after a file that is not its own fails too («skills/event/SKILL.md, Archiving sessions», which `templates/baton.json` had: F-1). Three more keep the table of answers true: each kind of `WAITING_KINDS` has its row, with files that exist; each button a question of the event skill offers is in it; and each row is there once, with the first file it names (rounds 2 and 3). Two more hold the paragraph's cases with the sessions ahead (rounds 3 and 4), and step 1's files by `closing.phase` (round 4); one more, the status beside each null (round 5); two, the usage limit in a phase and the phrase «whole in this conversation», which every file read once uses (the Critic's round); one, what a limit of the whole account stops, where the row is offered (its third); one, that `limit.mjs` is what the files call, with `scripts/test/limit.test.mjs` for the script, on made-up transcripts (its second round); `scripts/test/state.test.mjs` holds the routes that keep the phase and those that end it. Outside the check of mentions: the README's list for a 0.6.0 run, which names 0.6.0's sections, and the mentions of an equal title of another text, listed in the test. It does not see a reference without the title («above», «step 2», «check 3b»): those were read one by one from the list of a one-off script.
@@ -1602,7 +1602,9 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - the **findings register** failing while the run is `paused`: its escalation goes to `paused.waiting`;
   - **«Stop here» with no part done**: nothing to deliver, so the run stops.
 - **Where this part's rules meet those of parts 5, 7 and 8** (the join):
-  - **An answer kept in a pause, to a session's silence** (`paused.waiting.held` on a `noResult` wait, D-109): that part's result dropped the question and, with it, the person's words. The script moves them to `paused.answered`, and «continúa» uses them.
+  - **An answer kept in a pause, to a session's silence** (`paused.waiting.held` on a `noResult` wait, D-109): that part's result dropped the question and, with it, the person's words. The script moves them to `paused.answered`, and «continúa» uses them. With a phase on they go first: its held result publishes or closes, and the words were lost with `paused: null`. What can run again gets them with its own message (the final review, the replica, a step); what ran for good (the delivery, the close's hook) is not sent twice, and they are a reopening, a line for the next part, or an answer to that session before `closedAt`.
+  - **A question asked in a pause does not end it.** `noBlock` and `monitorWait` count a paused part, and what they printed ordered `status: waiting`: the part's `done` then started the next one in a run the person had paused, and with the limit's wake scheduled the escalation was refused, so nobody was told. The app revives a part's session after a 5-hour limit while the run stays `paused`, so it is no rare case. Both orders, and the message held at the quota, write `paused.waiting` there. From 0.7.0 the script refuses `waiting` over a pause without `paused: null`, of any kind. A result put in `paused.held` ends the silence too, with or without `resultAt`.
+  - **The question of a silence that 0.6 wrote** has no `noResult`, and the part's result left the run waiting on it with the next part at work. The script marks it at the first event it applies to that state, since the result may come before the `upgrade`: `blocked`, on a part at work with `stalled` and no result since, in the watchdog's words («without a result», «sin resultado»), and not the register's. One written in other words, or with no `question`, stays the person's.
   - **A question that leaves no `waiting`** (a red CI, a raise) can be asked over a run that waits on something else. Its answer leaves that wait as it is: the general rule read any word of theirs as the answer to the wait, and would have cleared it.
   - **Words on a session's silence that are neither of its buttons** («usa el puerto 5433») follow "any other wait": they go to the session.
   - **With `next-part`, a FIX of a close step, the part after a partial delivery and a session for the close's work** try a live session before the card, as any start does. Their own files said «its card».
