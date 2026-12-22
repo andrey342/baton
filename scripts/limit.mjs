@@ -26,7 +26,12 @@
 //   `pause`   the reset is ahead (`resumeAt`), or a result does not know it and nothing else does (`resumeAt` null)
 //   `send`    the reset is past: `message`, to the part's session, or that of `phase`; `pauseFile` when there is one
 //   `stop`    a cut turn with no reset known (credits, a spend limit), which waiting does not cure: a stop like any other
-//   `none`    no limit stopped it
+//   `none`    no limit stopped it; or it cut a turn that was not the run's work (`by: "waiting"`)
+// A run that waits on the person for that part (`waiting`, or `paused.waiting`; one that names no part counts too) has
+// its session idle by design. A turn there with no new result, opened by a background notice or by a word in its own
+// window, holds no work to go on with: cut or not, nothing is paused or sent, and the question stands. That is so for
+// every `kind` but two: `start`, whose session was not there yet (one that is there took the card), and a wait on the
+// session's own silence (`noResult`), which the limit explains.
 // The reset is the result's `resumeAt` when that is a time, then the cut turn's record; the record goes first when it
 // was written after the result. With neither, it counts as past when the app's own continue opened this turn
 // (--app-continue), when the person's word to go on did (--person), or when the session answered another turn after
@@ -39,14 +44,18 @@
 //   `hold`    nothing is sent and the pause stays as it is: `send` would work inside it
 //   `resume`  the pause ends in this turn: at the person's word, once no known reset is ahead; and, for a pause of the
 //             limit's own, at the app's continue, which shows the reset is over. Never the person's pause, nor one whose
-//             wake is scheduled (it comes by itself) or was cancelled by their word (they were told it would not go on).
+//             wake is scheduled (it comes by itself) or was cancelled by their word in this pause, whatever its reset
+//             (they were told it would not go on).
 // There the pause's own `resumeAt` (`by: "pause"`) counts when nothing newer names a reset.
 //
 // Which transcript: `<id>.jsonl` under --projects (by default the app's own folder, $CLAUDE_CONFIG_DIR/projects or
 // ~/.claude/projects) when --session gives the id, which is not the app's `local_…` one. Without it, or with no file
 // of that name, the sessions of the part, found as usage.mjs finds them, by title and run (D-84), under every title
-// they have had, and the part's `session.transcript` (its Claude Code session id, D-111, or a path). A session that holds several parts is found by any of them. Of
-// several (a replaced session, the close's), the one with the latest message.
+// they have had, and the part's `session.transcript` (its Claude Code session id, D-111, or a path). A session that
+// holds several parts is found by any of them. Of several, the one with the latest message, but never a session the
+// part no longer has: with `session.transcript`, none that began before it; without it, when sessions of that title
+// were replaced (`replacedSessions`, or another id in a `per-plan` run), the last to begin, and only when there are
+// more transcripts than replaced sessions. Else `found: false`: the state's id is the app's, and no transcript holds it.
 // The app writes lines of its own after the limit's record, some of them `user` or `assistant` records that open no
 // turn (a background task's notice, a `/model`, «No response requested.», a compaction's summary): the search passes over them all.
 // Node 18 or later, no dependencies.
@@ -158,7 +167,7 @@ function utcTime(s) {
 }
 
 // A `reason` that is the limit, as `implementer.md` words it or as a session did («usage limit reached before …»), and never one that only mentions it.
-const LIMIT_REASON = /^\W*(?:(?:paused|stopped|blocked|cut|interrupted) (?:by|for|on) )?(?:(?:the|my|account['’]s|app['’]s|session|5-hour|weekly) )*usage limit\b|^\W*(?:se (?:ha )?(?:alcanz|agot)\S+ )?(?:el )?l[ií]mite de uso\b|^\W*you['’]ve (?:hit|reached) your [^·]*limit\b/i;
+const LIMIT_REASON = /^\W*(?:(?:(?:paused|stopped|blocked|cut|interrupted) (?:by|for|on|at)|hit|reached) )?(?:(?:the|my|your|account(?:['’]s)?|app['’]s|session|5-hour|weekly|fable(?:['’]s)?) )*(?:usage[- ]limit\b|(?:session|5-hour|weekly|fable(?:['’]s)?) limit(?=\W*(?:$|reached|hit|resets|·|,|;)))|^\W*(?:(?:se (?:ha )?)?(?:alcanz|agot)\S+ )?(?:el )?l[ií]mite (?:de uso|semanal)\b|^\W*you['’]ve (?:hit|reached) your [^·]*limit\b/i;
 
 const PHASE_FILES = { review: ['final'], deliver: ['deliver'], 'local-ci': ['ci'], close: ['after-merge', 'close'] };
 
@@ -190,6 +199,12 @@ function pauseFileOf(state, part) {
   return file && fs.existsSync(file) && fs.statSync(file).mtimeMs > (time(part.resultAt) ?? 0) ? file : null;
 }
 
+/** Whether the run waits on the person for this part, so that its session has no work of the run in hand. */
+function waitsOnPerson(state, part) {
+  const wait = state?.status === 'paused' ? state.paused?.waiting : state?.waiting;
+  return Boolean(part && wait) && wait.kind !== 'start' && wait.noResult !== true && (!wait.part || wait.part === part.id);
+}
+
 const STALE = 5 * 60 * 1000;
 
 /** What a run that nobody paused does: the result and the cut turn against the time and who opened this turn. */
@@ -201,6 +216,7 @@ function decideRunning({ state, part, phase, result, read, wentOnAt, opener, sai
   if (read.limit && !(at !== null && sentAt !== null && at < sentAt - STALE)) cut = { by: 'transcript', at: at ?? now, reset: read.resetsAt };
   if (!read.found && said) cut = { by: 'said', at: now, reset: utcTime(said) };
   if (result ? !result.limit : !cut) return out;
+  if (!result && waitsOnPerson(state, part)) return { ...out, by: 'waiting' };
   const known = [result && { by: 'result', reset: result.reset }, cut].filter((x) => x?.reset);
   // The newer first when the session was cut again after its result.
   const reset = result && cut && cut.at > result.at ? known.at(-1) : known[0];
@@ -222,7 +238,9 @@ export function decide(input) {
   const own = pause.reason === 'usage-limit';
   const answer = (what, by, resumeAt = null) => ({ ...out, do: what, by, resumeAt, message: null, pauseFile: null, paused: own ? 'usage-limit' : 'person' });
   if (out.do === 'stop' || (out.do === 'none' && !own && !(opener === 'person'))) return answer(out.do, out.by);
-  const wake = state.scheduledWake?.resumeAt && state.scheduledWake.resumeAt === pause.resumeAt ? state.scheduledWake.status : null;
+  // The wake of this pause: the pause may have learnt another reset after it was cancelled.
+  const woken = state.scheduledWake;
+  const wake = woken && (woken.resumeAt === pause.resumeAt || time(woken.scheduledAt) >= (time(pause.at) ?? Infinity)) ? woken.status : null;
   if (out.do === 'pause' && out.resumeAt && out.resumeAt !== pause.resumeAt && wake !== 'scheduled') return answer('pause', out.by, out.resumeAt);
   // A new result of another kind is the event's, held or handled as in any pause.
   const stay = input.result && !input.result.limit ? 'none' : 'hold';
@@ -237,15 +255,28 @@ function byId(projects, id) {
   return fs.readdirSync(projects).map((dir) => path.join(projects, dir, `${id}.jsonl`)).filter((f) => fs.existsSync(f));
 }
 
-/** The transcripts of a part's sessions, by title and run; a file that cannot be read goes to `unread`. */
+/** When a transcript began: the first time in it. */
+const beganAt = (file) => time(/"timestamp":"([^"]+)"/.exec(fs.readFileSync(file, 'utf8'))?.[1]) ?? 0;
+
+/** The transcripts of the session a part has now, by title and run; a file that cannot be read goes to `unread`. */
 function byPart(state, id, projects, unread) {
   const parts = Array.isArray(state.parts) ? state.parts : [];
   const part = parts.find((p) => p?.id === id);
   if (!part) throw new LimitError(`the state has no part ${id}`);
+  const id0 = part.session?.id ?? null;
+  const replaced = (p) => (Array.isArray(p?.replacedSessions) ? p.replacedSessions : []);
+  if (id0 && parts.some((p) => replaced(p).includes(id0))) return [];
   // One session may hold several parts (`per-plan`, or a live one that took this part), under the title of the first.
-  const held = parts.filter((p) => p === part || (part.session?.id && p?.session?.id === part.session.id));
-  const own = transcriptFile(part.session?.transcript, projects);
-  const found = new Set(own ? [path.resolve(own)] : []);
+  // The title of a later one whose own session was replaced is that session's.
+  const same = parts.filter((p) => p === part || (id0 && p?.session?.id === id0));
+  const held = same.filter((p, n) => n === 0 || !replaced(p).length);
+  const perPlan = state.sessions === 'per-plan';
+  // A plan's one session is titled for the plan, whichever part it began with.
+  if (perPlan && !held.includes(parts[0])) held.push(parts[0]);
+  const others = new Set(perPlan ? parts.flatMap((p) => [p?.session?.id, ...replaced(p)]) : replaced(same[0]));
+  const before = [...others].filter((x) => x && x !== id0).length;
+  const own = same.map((p) => transcriptFile(p.session?.transcript, projects)).find(Boolean);
+  const found = new Set();
   for (const file of candidates(projects, state.startedAt)) {
     const heads = (everyTitle) => transcriptHead(file, state.run ? String(state.run) : null, runsFolder(state), { everyTitle });
     const holds = (head, some) => some.some((p) => titledFor(state, p, head.titles) || p.id === runSession(state, head, parts));
@@ -257,7 +288,10 @@ function byPart(state, id, projects, unread) {
       if (holds(head, held)) found.add(path.resolve(file));
     } catch { unread.push(file); }
   }
-  return [...found];
+  if (own) return [path.resolve(own), ...[...found].filter((f) => f !== path.resolve(own) && beganAt(f) >= beganAt(own))];
+  if (!before) return [...found];
+  const last = Math.max(...[...found].map(beganAt));
+  return found.size > before ? [...found].filter((f) => beganAt(f) === last) : [];
 }
 
 /** The answer for a session: by its id, else by the part it holds. */
@@ -283,7 +317,7 @@ export function limitOf({ state = null, part = null, session = null, result = nu
   const rest = { result: fresh?.file ?? null, decide: decide({ state, part: holder, phase, result: fresh, read, wentOnAt, opener, said, now }) };
   if (hit) return { ...read, ...rest };
   const sought = [session && `session ${session}`, state && `part ${part}`].filter(Boolean).join(' or ');
-  return { found: false, reason: `no transcript of ${sought} under ${projects}${unread.length ? `; could not read ${unread.join(', ')}` : ''}`, ...rest };
+  return { found: false, reason: `no transcript of ${sought} under ${projects}${unread.length ? `; could not read ${unread.join(', ')}` : ''}${state?.parts?.some((p) => p?.replacedSessions?.length) ? '; one that may be of a replaced session is not read' : ''}`, ...rest };
 }
 
 const USAGE = 'usage: node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--app-continue | --person] [--result <path>] [--said <UTC time | unknown>] [--projects <dir>] [--now <UTC time>]';

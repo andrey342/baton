@@ -2576,6 +2576,35 @@ test('what `limit.mjs` decides is written as `start.md` says: a send with no pau
   assert.deepEqual([readBack().status, readBack().paused.reason], ['paused', 'person']);
 });
 
+test('a question outlives the usage limit: the cut turn of a session that waits writes nothing, and a phase\'s pause keeps it, to the person\'s answer (the Critic of part 5, round 4, F-1)', () => {
+  // A part's: `none` by `waiting` is the quiet row, and the answer goes to the session as if no limit had come.
+  const wait = { kind: 'question', part: 'A', question: 'X or Y?', push: '$now' };
+  applyTo(runningState(), { event: 'update', wake: true, set: { status: 'waiting', waiting: wait }, parts: { A: { resultAt: LATER } } }, LATER);
+  applyTo(readBack(), { event: 'update', wake: true }, LATER2);
+  assert.deepEqual([readBack().status, readBack().waiting.question, partOf(readBack(), 'A').noBlock ?? null], ['waiting', 'X or Y?', null]);
+  applyTo(readBack(), { event: 'update', person: 'X', sent: 1, set: { status: 'running', waiting: null } }, LATER2);
+  assert.deepEqual([readBack().status, readBack().waiting, partOf(readBack(), 'A').status], ['running', null, 'working']);
+  // A phase's: a new result the limit stopped, with the question of `current` still asked. The pause keeps it whole and «continúa» asks it again.
+  const phase = closingStates().steps;
+  const asked = { kind: 'question', part: phase.current, question: 'one more round?', push: '$now' };
+  applyTo({ ...phase, status: 'closing' }, { event: 'update', wake: true, set: { status: 'waiting', waiting: asked } }, LATER);
+  const kept = readBack().waiting;
+  applyTo(readBack(), { event: 'update', wake: true, set: limitOf('closing', [], kept), parts: { [phase.current]: { resultAt: LATER } } }, LATER2);
+  assert.deepEqual([readBack().status, readBack().paused.waiting.question, readBack().closing.phase, partOf(readBack(), phase.current).status], ['paused', 'one more round?', 'steps', 'done']);
+  applyTo(readBack(), { event: 'update', person: 'continúa', set: { status: 'waiting', waiting: { ...kept, push: '$now' }, paused: null } }, '2026-12-04T11:00:00Z');
+  assert.deepEqual([readBack().status, readBack().waiting.question, readBack().closing.phase], ['waiting', 'one more round?', 'steps']);
+  applyTo(readBack(), { event: 'update', person: 'sí', sent: 1, set: { status: 'closing', waiting: null } }, '2026-12-04T11:01:00Z');
+  assert.deepEqual([readBack().status, readBack().waiting, readBack().closing.phase], ['closing', null, 'steps']);
+});
+
+test('a pause that learns its reset later takes the wake then (review round 12 of part 5, F-6)', () => {
+  const s = delegate(pausedForLimit(null), 'usage-limit-wake');
+  applyTo(s, { event: 'update', wake: true, set: { 'paused.resumeAt': '2026-12-04T10:30:00Z' } }, LATER2);
+  assert.equal(readBack().paused.reason, 'usage-limit');
+  applyTo(readBack(), { event: 'update', set: { scheduledWake: { id: 'cron-1', resumeAt: '2026-12-04T10:30:00Z', wakeAt: '2026-12-04T10:35:00Z', scheduledAt: '$now', status: 'scheduled', endedAt: null, why: null } } }, LATER2);
+  assert.equal(readBack().scheduledWake.status, 'scheduled');
+});
+
 test('a part ended that 0.6 left "paused" or "working" in a phase is done again at the first event, and the output says so (the Critic of part 5, F-1, D-107)', () => {
   for (const [phase, from, now] of phasesAtWork()) {
     const s = { ...structuredClone(now), pluginVersion: '0.6.1' };
