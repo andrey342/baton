@@ -213,3 +213,63 @@ test("another run's close session whose first lines name this run is not charged
   assert.deepEqual([found('baton · Demo · final', loose), found('baton · Other · final', loose)], [true, false]);
   assert.equal(found('baton · Other · final', loose, { ...state, title: undefined }), true);
 });
+
+// A projects folder of its own: each session its first message, its title and one message of 24 USD.
+function sessions(rows) {
+  const projects = path.join(tmpDir(), 'projects');
+  fs.mkdirSync(path.join(projects, 'C--repo'), { recursive: true });
+  for (const [id, title, content, after = []] of rows) {
+    fs.writeFileSync(path.join(projects, 'C--repo', `${id}.jsonl`), jsonl([{ type: 'user', message: { role: 'user', content } }, { type: 'custom-title', customTitle: title }, msg(id, 'claude-opus-5-5'), ...after]));
+  }
+  return projects;
+}
+const kept = (state, projects) => usage(state, { projects }).transcripts.map((t) => `${t.part} ${path.basename(t.file, '.jsonl')}`).sort();
+const runOf = (run, parts, runDir = `C:/repo/.baton/runs/${run}`) => ({ run, runDir, title: 'Demo', startedAt: '2020-01-01T00:00:00Z', parts: parts.map(([id, name, more]) => ({ id, status: 'done', session: { id: `local_${name}`, name }, ...more })) });
+const prompt = (folder, part, more = '') => `You are baton's implementer for part ${part} of the plan «Demo». Read \`${folder}/implementer.md\`, then do part ${part} from root ${'a'.repeat(40)}: read and follow \`${folder}/brief.md\`. ${more}`;
+
+test("a later run that reads an earlier one's results is not in the earlier one's cost, with the same part ids (D-104)", () => {
+  const [one, two] = ['C:/repo/.baton/runs/run-one', 'C:/repo/.baton/runs/run-two'];
+  const projects = sessions([
+    ['one-p1', 'baton · One · P1', prompt(one, 'P1')],
+    ['one-p2', 'baton · One · P2', prompt(one, 'P2')],
+    ['two-p1', 'baton · Two · P1', prompt(two, 'P1', `Parts done before yours: none; the earlier run is ${one}/brief.md.`)],
+    // Its start names its own folder, and it reads the earlier run's only in its work.
+    ['two-p2', 'baton · Two · P2', prompt(two, 'P2'), [{ type: 'user', message: { role: 'user', content: `${one}/implementer.md` } }]],
+    // A start that names no run folder counts as before, whatever the session reads later.
+    ['loose', 'baton · One · P2', 'baton · part P2 of run-one', [{ type: 'user', message: { role: 'user', content: 'C:/repo/.baton/runs/run-three/brief.md' } }]],
+  ]);
+  const parts = (p) => [['P1', `${p}-p1`], ['P2', `${p}-p2`]];
+  const first = runOf('run-one', parts('baton-run-one'));
+  assert.deepEqual(kept(first, projects), ['P1 one-p1', 'P2 loose', 'P2 one-p2']);
+  assert.deepEqual(kept(runOf('run-two', parts('baton-run-two')), projects), ['P1 two-p1', 'P2 two-p2']);
+  cents(usage(first, { projects }).total, 3 * 24);
+  // Two runs whose names, cut to 12 characters, are the same: an exact session name does not make it this run's.
+  const [a, b] = ['C:/repo/.baton/runs/plan-0-7-es-a', 'C:/repo/.baton/runs/plan-0-7-es-b'];
+  const same = sessions([['a', 'baton-plan-0-7-es-p1', prompt(a, 'P1')], ['b', 'baton-plan-0-7-es-p1', prompt(b, 'P1', `after ${a}`)]]);
+  const st = runOf('plan-0-7-es-a', [['P1', 'baton-plan-0-7-es-p1']]);
+  assert.deepEqual(kept(st, same), ['P1 a']);
+  // A transcript the state names is that part's, whatever its start names.
+  st.parts[0].session.transcript = path.join(same, 'C--repo', 'b.jsonl');
+  assert.deepEqual(kept(st, same), ['P1 a', 'P1 b']);
+});
+
+test("each kind of session of a run is its own: under .claude/runs, a FIX, an addendum's part, opened ahead, a card, one emptied (D-104)", () => {
+  for (const dir of ['C:/repo/.claude/runs/demo-run', 'C:\\repo\\.baton\\runs\\demo-run', 'C:/repo/plans/work/demo-run']) {
+    const other = dir.replace('demo-run', 'other'); // the folder that holds the runs is the profile's (runDir)
+    const projects = sessions([
+      ['p1', 'baton · Demo · P1', prompt(dir, 'P1')],
+      ['fix', 'baton · Demo · FIX-1', prompt(dir, 'FIX-1', `The plan it follows: ${other}/brief.md`)],
+      ['add', 'baton · Demo · A1', prompt(dir, 'A1')],
+      ['ahead', 'baton · Demo · P2', `You are baton's implementer for part P2. Read \`${dir}/implementer.md\` and \`${dir}/brief.md\`, do nothing yet: wait for the message that starts your part.`],
+      ['card', 'baton · Demo · P3', `Card for part P3, approved to run on claude-opus-5-6 at effort high. ${prompt(dir, 'P3')}`],
+      // Emptied, it took P5 in a second transcript, which starts at P5's message and keeps P4's title.
+      ['p4', 'baton · Demo · P4', prompt(dir, 'P4')],
+      ['p4-emptied', 'baton · Demo · P4', prompt(dir, 'P5')],
+      ['x-fix', 'baton · Other · FIX-1', prompt(other, 'FIX-1', `after ${dir}/brief.md`)],
+      ['x-p1', 'baton · Other · P1', prompt(other, 'P1', `after ${dir}/brief.md`)],
+    ]);
+    const state = runOf('demo-run', [['P1', 's1'], ['P2', 's2'], ['P3', 's3'], ['P4', 's4'], ['P5', 's4'], ['A1', 's6'], ['FIX-1', 's7']], dir.replace(/\\/g, '/'));
+    assert.deepEqual(kept(state, projects), ['A1 add', 'FIX-1 fix', 'P1 p1', 'P2 ahead', 'P3 card', 'P4 p4', 'P4 p4-emptied'], dir);
+    assert.deepEqual(usage(state, { projects }).partsWithoutTranscript, ['P5'], "P5's work counts in P4, whose title it keeps: P5 is said");
+  }
+});

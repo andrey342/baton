@@ -12,12 +12,14 @@
 // Which transcripts: under --projects (the app's projects folder, ~/.claude/projects), each top-level
 // <id>.jsonl changed since the run started whose title (its custom-title or agent-name record) is
 // a part's session name or ends with " · <part>", and whose first lines name the run (its id, as the
-// start prompt's brief path holds it): every one found is that part's, a session the coordinator
-// replaced included. One for the close's work (`baton-<run12>-final`, `-ci`, `-steps` or `-close`, or
-// titled so, D-104) is the current part's, whose session it became, and a `per-plan` run's one session is the
-// first part's; both only when their start names this run's folder. A part's `session.transcript`, when
-// the state has it, is taken as is. The coordinator's chats are found by their title (--coordinator-title, one per chat that led the run,
-// as get_session "self" gives it). --transcript adds any other file by hand. A subagent is in
+// start prompt's brief path holds it). One whose start names another run's folder first is that run's,
+// though it mentions this one: a later run reads the results of an earlier one. Every one found is that
+// part's, a session the coordinator replaced included. One for the close's work (`baton-<run12>-final`,
+// `-ci`, `-steps` or `-close`, or titled so, D-104) is the current part's, whose session it became, and a
+// `per-plan` run's one session is the first part's. A part's `session.transcript`, when the state has it,
+// is taken as is: it is one file, written down for that part. The coordinator's chats are found by their
+// title (--coordinator-title, one per chat that led the run, as get_session "self" gives it).
+// --transcript adds any other file by hand. A subagent is in
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
 // A review or Critic round run by `claude -p` on an exact model (D-91) is a process of its own, in none of
 // those transcripts: its USD, from the run's JSON, come from the part's `reviewerUsage` in the state, the
@@ -90,23 +92,24 @@ function* lines(file) {
   }
 }
 
-// The run folder a session's start names first, its own: `<runsDir>/<run>/implementer.md` or `brief.md`.
-const RUN_FOLDER = /runs[\\/]+([^\\/"'`\s<>]+)[\\/]+(?:implementer|brief)\.md/;
-
 /**
  * The titles a transcript gave itself (custom-title, agent-name), whether its first lines hold `needle`, and the
- * run whose folder they name first (null when they name none).
+ * run whose folder its start names first: `<runs>/<run>/implementer.md` or `brief.md`, before the session's first
+ * answer, `runs` being the folder that holds the runs. Null when the start names none.
  */
-export function transcriptHead(file, needle = null) {
+export function transcriptHead(file, needle = null, runs = 'runs') {
   const titles = new Set();
+  const folder = new RegExp(`[\\\\/]${runs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]+([^\\\\/"'\`\\s<>]+)[\\\\/]+(?:implementer|brief)\\.md`);
   let named = needle === null;
   let run = null;
+  let started = false;
   const text = fs.readFileSync(file, 'utf8');
   let n = 0;
   for (const l of text.split('\n')) {
     if (n++ >= HEAD_LINES) break;
     if (!named && l.includes(needle)) named = true;
-    if (run === null) run = RUN_FOLDER.exec(l)?.[1] ?? null;
+    if (l.includes('"type":"assistant"')) started = true;
+    if (!started && run === null) run = folder.exec(l)?.[1] ?? null;
     if (!l.includes('"custom-title"') && !l.includes('"agent-name"')) continue;
     try {
       const d = JSON.parse(l);
@@ -141,15 +144,15 @@ function startName(state, part) {
 /**
  * The part a session with no part of its own counts in: one for the close's work (D-104), the current part; a
  * `per-plan` run's one session, the first part. Null for any other, and for another run's: its name holds this
- * run's id, and the folder its start names is this run's. The plan's title is compared only when the start names no
- * folder, since the coordinator shortens it («R1 kit IA» for «R1 — La capa mínima…»).
+ * run's id, and the plan's title is this run's. The title is compared only when the start names no run folder,
+ * since the coordinator shortens it («R1 kit IA» for «R1 — La capa mínima…»).
  */
 function runSession(state, head, parts) {
   const run = String(state.run);
   let run12;
   try { ({ run12 } = runId(run)); } catch { return null; }
   const ours = (name, names, title) => (name === undefined || names.includes(name))
-    && (head.run !== null ? head.run === run : title === undefined || typeof state.title !== 'string' || title === state.title);
+    && (head.run !== null || title === undefined || typeof state.title !== 'string' || title === state.title);
   for (const t of head.titles) {
     const close = /^(?:baton-(.+)-|baton · (.+) · )(?:final|ci|steps|close)$/.exec(t);
     if (close) {
@@ -179,11 +182,15 @@ export function findTranscripts(state, { projects = null, coordinatorTitles = []
     if (typeof t === 'string' && fs.existsSync(t)) add(t, 'implementer', p.id);
   }
   const files = candidates(projects, state.startedAt);
+  const run = state.run ? String(state.run) : null;
+  const runs = typeof state.runDir === 'string' ? path.basename(path.dirname(state.runDir)) : '';
   for (const file of files) {
-    const head = transcriptHead(file, state.run ? String(state.run) : null);
+    const head = transcriptHead(file, run, runs || 'runs');
     if (!head.titles.length) continue;
     if (head.titles.some((t) => coordinatorTitles.includes(t))) { add(file, 'coordinator'); continue; }
     if (!head.named) continue;
+    // Another run's session that mentions this one: a part's id, and a name cut to 12 characters, repeat between runs.
+    if (run !== null && head.run !== null && head.run !== run) continue;
     const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t === startName(state, p) || t.endsWith(` · ${p.id}`)));
     const id = part ? part.id : runSession(state, head, parts);
     if (id) add(file, 'implementer', id);
