@@ -1376,8 +1376,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
     // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
     const how = isObj(ev.trace) ? ev.trace.start : null;
-    if ((how === 'start_session' || how === 'create_session') && given.id && !isObj(ev.coordinator) && atLeast(s.pluginVersion, '0.6.1')) {
-      throw new StateError(`a "session" event with "start": "${how}" needs "coordinator": { "sessionId", "model", "effort" }, this chat's as get_session gives them now ("Started" in "The next part's session" of /baton:event); its effort is the ceiling of the next start`);
+    if ((how === 'start_session' || how === 'create_session') && given.id && atLeast(s.pluginVersion, '0.6.1') && !(isObj(ev.coordinator) && typeof ev.coordinator.effort === 'string' && ev.coordinator.effort.trim())) {
+      throw new StateError(`a "session" event with "start": "${how}" needs "coordinator": { "sessionId", "model", "effort" }, this chat's as get_session gives them now ("Started" in "The next part's session" of /baton:event); its effort is the ceiling of the next start. When get_session fails, or gives no effort, write "effort": "unknown", never an earlier reading`);
     }
     // A card's session is adopted at its first event, after it started: `createdAt` is its creation
     // time as get_session gives it, the moment the part's start went out (D-86).

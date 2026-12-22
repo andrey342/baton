@@ -2285,6 +2285,9 @@ test('a session this chat started carries this chat\'s effort, in a state of 0.6
   for (const how of ['start_session', 'create_session']) {
     assert.throws(() => applyTo(launched, start(how)), new RegExp(`"start": "${how}" needs "coordinator": \\{ "sessionId", "model", "effort" \\}.*"Started" in "The next part's session" of /baton:event`));
     assert.equal(applyTo(launched, start(how, { coordinator: COORD })).startBelow, undefined);
+    // Without its effort the ceiling was not read; one that could not be read is said, and passes.
+    for (const effort of [undefined, null, '', ' ']) assert.throws(() => applyTo(launched, start(how, { coordinator: { ...COORD, effort } })), /needs "coordinator".*write "effort": "unknown"/, String(effort));
+    assert.equal(applyTo(launched, start(how, { startEffort: 'low', coordinator: { ...COORD, effort: 'unknown' } })).startBelow, undefined);
     // A state of 0.6.0, or of no version, is asked for nothing.
     for (const pluginVersion of ['0.6.0', null]) applyTo({ ...launched, pluginVersion }, start(how));
   }
