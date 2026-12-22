@@ -120,7 +120,7 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
   - **Lo que se vio.** `/baton:event` cargada antes de la primera lectura en un chat vacío; un arranque rechazado que llegó a la tarjeta, y otro que en 46 segundos llegó a la sesión viva; las cinco llamadas con su etiqueta, sin una denegación; nada por archivar al cerrar; el aviso de los 8 despertares una sola vez sin herramienta de push; y la nota del esfuerzo.
   - **Lo que no.** Una skill cortada por una compactación, la aprobación de la app para una subida, un push que llega y una ronda por `claude -p`.
   - **El coste.** El coordinador costó el 77 % de 5,32 USD. No encontró ningún fallo.
-- **De quién es un final de turno durante la entrega y el cierre** (D-107, 0.7.0): lo dice `closing.phase`, con la parte actual ya `done`, y no el estado del run, que puede estar `waiting` o `running`. El script la deja en null donde ninguna fase puede estar activa.
+- **De quién es un final de turno durante la entrega y el cierre** (D-107, 0.7.0): lo dice `closing.phase`, con la parte actual ya `done`, y no el estado del run, que puede estar `waiting` o `running`. El script la deja en null donde ninguna fase puede estar activa. Un límite de uso en una fase pausa la fase, con `paused.parts` vacío: la parte sigue `done`, y con «continúa» vuelve a salir el mensaje de la fase.
 
 ## El estado de una pausa
 
@@ -142,7 +142,7 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
 - `from` y `waiting`: el estado y la pregunta que había al pausar, que «continúa» restaura.
 - `parts`: las partes que estaban trabajando y recibieron `baton · pausa`.
 - `next`: lo que sigue a una parte que cerró con `done` durante la pausa, el id de la parte siguiente o `"deliver"` si era la última. «continúa» lo trata como cualquier `done`: la pausa propia del plan con su entrega parcial, el arranque de la parte siguiente o la entrega.
-- `held`: los resultados que llegaron durante la pausa y no eran un `done` válido, que «continúa» trata como si acabaran de llegar.
+- `held`: los resultados que llegaron durante la pausa y no eran un `done` válido, o que eran de una fase de la entrega o del cierre (D-107), que «continúa» trata como si acabaran de llegar.
 - `reason` y `resumeAt` (D-82): `person` para el «para» de la persona (o sin la clave, en un estado anterior a 0.4), y `usage-limit` para el límite de uso de la cuenta, con `resumeAt` la hora del reinicio en UTC, o `null` si la app no la dio. Antes de esa hora, «continúa» no manda nada salvo que la persona diga «ya». Con la fila `usage-limit-wake` delegada por su nombre (0.6, D-99) y una hora conocida que no haya pasado ya (más cinco minutos), el coordinador programa un solo despertar con `CronCreate` cinco minutos después y lo guarda en `scheduledWake` (`id`, `resumeAt`, `wakeAt`, `scheduledAt`, `status` `scheduled`, `fired` o `cancelled`, `endedAt`, `why`); su turno, con origen `scheduled` en la traza, retoma el run sin ser palabra de la persona: cuenta como despertar y no reinicia los contadores. Una palabra de la persona antes de esa hora, un stop o una pausa lo cancelan con `CronDelete`, y `state.mjs` rechaza la palabra de la persona que lo deja programado.
 
 ## Archivos de estado en Windows

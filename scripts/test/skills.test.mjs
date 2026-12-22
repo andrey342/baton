@@ -52,7 +52,7 @@ const MAP = {
   },
   'resources.md': { headings: ['Resources'], bold: ['Where the sessions compete, and where they do not', 'A part takes and releases', 'The worker'], points: [] },
   'deliver.md': {
-    headings: ['A result while the run is closing', ['0. The final review of the pull request (2, 19 and 26)', 'The final review of the pull request'],
+    headings: ['A phase\'s result', ['0. The final review of the pull request (2, 19 and 26)', 'The final review of the pull request'],
       '1. Gather, in one message', '1b. Size and e-mails, before anything is published', '2. The worktree', '3. Report and state, in one message',
       '4. Publish, repo by repo in the order', '4b. The CI after publishing (D13 of 0.3, D-93)', '5. Close, in one message', 'The report'],
     bold: ['With a deliver hook', 'The snapshot', 'A redelivery after a reopening', 'A partial delivery and its pause'],
@@ -247,10 +247,28 @@ test('whose turn an end is goes by `closing.phase`, never by the status `closing
   const files = skill.split('**while a phase is on** (`closing.phase` not null and `current` `done`), whatever the run\'s status')[1]?.split('\n')[0] ?? '';
   for (const [phase, file] of [['review', 'final'], ['deliver', 'deliver'], ['local-ci', 'ci'], ['steps', '<step>'], ['close', 'close']]) assert.match(files, new RegExp(`\`${phase}\`[^;]*\`result-<current>-(?:after-merge\\.md\` when it exists, else \`result-<current>-)?${file}\\.md\``), phase);
   for (const f of ['SKILL.md', 'resume.md', 'deliver.md']) assert.doesNotMatch(texts[f], /(?:while|when) the run is `closing`|the run is not `closing`|own file while `closing`/i, f);
-  assert.match(texts['deliver.md'].split('## A result while the run is closing')[1], /^\s+Any result while a phase is on [^\n]*whatever the run's status/);
+  assert.match(texts['deliver.md'].split('## A phase\'s result')[1], /^\s+While a phase is on [^\n]*whatever the run's status[^\n]*the session of `current`, or of one started for the phase[^\n]*one opened ahead that ends `blocked` during a partial delivery is no failed step/);
   // A run paused holds it, a `done` too, before the cases of a part's result (round 5).
   assert.match(skill, /\*\*any result while the run is `paused`\*\*[^\n]*\n  - \*\*a phase's\*\* \(step 1\), a `done` too, first: nothing is checked or sent\. `paused\.held` keeps it/);
-  assert.match(texts['deliver.md'], /goes by `closing\.phase` \(D-107\); only a run `paused` holds it first/);
+  assert.match(texts['deliver.md'], /goes by `closing\.phase` \(D-107\)[^\n]*Two cases go first: only a run `paused` holds the result[^\n]*"The account's usage limit" in `start\.md`/);
+});
+
+test('a usage limit in a phase pauses the phase, not the part, and its own message goes again (the Critic of part 5, F-1, D-107)', () => {
+  const limit = texts['start.md'].split('**With a phase on**')[1].split('- **Without the row')[0];
+  for (const said of ['`"parts": []`, `"from": "closing"` and `"waiting": null`', 'leaves `closing.phase` as it is', 'it stays `done`', 'the phase\'s own message goes again']) assert.ok(limit.includes(said), said);
+  assert.match(texts['start.md'], /at a run `running`, `reopened`, `closing` or `waiting`/);
+  const [again, paused] = [texts['resume.md'].split('**During the delivery or the close**')[1], texts['resume.md'].split('## Resuming a paused run')[1]];
+  for (const [phase, message] of [['review', 'final review'], ['deliver', 'entrega'], ['local-ci', 'local ci'], ['steps', 'close step'], ['close', 'close']]) assert.match(again, new RegExp(`- \`${phase}\`: \`baton · ${message}: `), phase);
+  assert.match(paused, /\*\*With a phase on\*\*[^\n]*\*\*the phase's own message goes again to its session\*\*, never «continue part <X>»/);
+  assert.match(paused, /with a phase on, `closing` in place of `paused\.from`/);
+  assert.match(texts['start.md'], /- \*\*No machine check\*\* \(D-107\)/);
+  // What this chat sends for a phase is in the quiet path's list, since a part's `done` reads the same.
+  for (const message of ['final review', 'entrega', 'local ci', 'close step', 'close:', 'after merge:']) assert.ok(texts['SKILL.md'].split('has sent that session nothing since')[1].split('\n')[0].includes(`\`${message}\``), message);
+});
+
+test('a file read once is read again after a compaction: one phrase says it (the Critic of part 5, F-2, D-107)', () => {
+  for (const [f, text] of Object.entries(texts)) assert.doesNotMatch(text, /(?:not yet|already) in this conversation(?!, as the last STATE printed)/, f);
+  assert.match(texts['SKILL.md'], /`supervisor\.md`, `models\.md`[^\n]*«whole in this conversation» means this/);
 });
 
 test('each place that ends a phase gives the run\'s status beside it (round 5 of the review of part 5, D-107)', () => {
