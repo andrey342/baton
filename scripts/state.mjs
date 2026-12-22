@@ -1310,7 +1310,6 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   if (!EVENTS.includes(ev.event)) throw new StateError(`"event" must be one of ${EVENTS.join(', ')}; got "${ev.event}"`);
   checkTrace(ev.trace, now);
   const turn = isObj(ev.trace) && typeof ev.trace.turn === 'string' ? ev.trace.turn : null;
-  state = markOldSilence(state);
   let s = state === null ? null : structuredClone(state);
   if (s !== null) keepDone(s);
 
@@ -1664,7 +1663,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (!isObj(ev.push)) throw new StateError('"push" is an object of "dotted.path": value to append');
     for (const [k, v] of Object.entries(ev.push)) {
       guard(k, PROTECTED, '"push"');
-      if (k.startsWith('waiting.push')) throw new StateError(PUSH_IS_STRING);
+      if (/^(paused\.)?waiting\.push/.test(k)) throw new StateError(PUSH_IS_STRING);
       const list = getPath(s, k);
       if (list === undefined || list === null) setPath(s, k, [v]);
       else if (Array.isArray(list)) list.push(v);
@@ -1690,7 +1689,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   }
   settleSilence(state, s, ev, now);
   // A question asked in a pause does not end it: only «continúa», or the limit's wake, does, with `paused: null` (D-111).
-  if (atLeast(s.pluginVersion, '0.7.0') && state?.status === 'paused' && s.status === 'waiting' && isObj(s.paused)) {
+  // With no `status` too: the run would stay paused with a question nobody sees. One of kind "start" has its own refusal, with the chain.
+  const asksOver = isObj(s.waiting) && s.waiting.kind !== 'start' && isObj(ev.set) && (writesWaiting(ev) || (!isObj(state?.waiting) && Object.keys(ev.set).some((k) => k.startsWith('waiting.'))));
+  if (atLeast(s.pluginVersion, '0.7.0') && state?.status === 'paused' && isObj(s.paused) && (s.status === 'waiting' || (s.status === 'paused' && asksOver))) {
     throw new StateError(`the run is paused, and a question does not end the pause: write it in "set": { "paused.waiting": { … } }, with its "push", and no "status" or "waiting"; «continúa» goes on with it. When this turn is that «continúa», or the limit's wake, the same "set" carries "paused": null ("Resuming a paused run" in ${PLUGIN}/skills/event/resume.md)`);
   }
   // While a reopening is at work, the run's "running" is "reopened" (every skill that sets running
@@ -1841,16 +1842,18 @@ function settleSilence(before, s, ev, now) {
     const same = was === w.part ? w.question === (kept ? before.paused : before).waiting?.question : part && silenceDue(part, w.question, Date.parse(now));
     if (part && same && !decided.has(w.part) && !registerHolds(w) && w.noResult === undefined) w.noResult = true;
   }
+  // What the person had answered to it in the pause (`held`, D-111) is not lost with the question, whatever this event writes in its place: «continúa» uses it.
+  if (before?.status === 'paused' && isObj(s.paused) && was !== null && decided.has(was)) {
+    const words = (silentPart(s.paused) === was && s.paused.waiting.held) || before.paused.waiting.held;
+    if (words) s.paused.answered = { part: was, words };
+  }
   // The same wait, kept by a pause: «continúa» asks it no more.
   const keptPart = keptSilenceEnded(before, ev);
   if (keptPart !== null && isObj(s.paused)) {
-    // What the person had answered to it (`held`, D-111) is not lost with the question: «continúa» uses it.
-    const words = s.paused.waiting?.held;
-    if (words) s.paused.answered = { part: keptPart, words };
     s.paused.waiting = null;
     if (s.paused.from === 'waiting') s.paused.from = phaseOn(before) ? 'closing' : 'running';
   }
-  if (was === null || keptPart !== null) return;
+  if (was === null) return;
   if (endsSilence(before, ev)) {
     if (silentPart(s) === was) s.waiting = null;
     if (s.status === 'waiting') s.status = phaseOn(before) && s.closing?.phase ? 'closing' : 'running';
@@ -2431,8 +2434,18 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
     ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer goes in "ciAnswered", the repos it is for' } } : {}),
     // A wait with no push said (15a, D-103).
-    ...(isObj(state.waiting) && !(typeof state.waiting.push === 'string' && state.waiting.push) ? { pushDue: `"waiting" (kind "${state.waiting.kind ?? '?'}") has no "push": ${PUSH_DUE}` } : {}),
+    ...pushDueOf(state),
   };
+}
+
+/** A question with no push said: the run's `waiting` and, in a run `paused`, the one the pause keeps, which may have come in it (D-111). */
+function pushDueOf(state) {
+  const [run, kept] = [state.waiting, state.status === 'paused' ? state.paused?.waiting : null];
+  // A pause of 0.6 left `waiting` where it was and copied it: the same question, whose push is said in one of them.
+  const copy = isObj(run) && isObj(kept) && run.kind === kept.kind && run.part === kept.part;
+  const asks = [['waiting', run], ...(copy ? [] : [['paused.waiting', kept]])];
+  const due = asks.find(([, w]) => isObj(w) && !(typeof w.push === 'string' && w.push));
+  return due ? { pushDue: `"${due[0]}" (kind "${due[1].kind ?? '?'}") has no "push": ${PUSH_DUE.replaceAll('"waiting.push"', `"${due[0]}.push"`)}` } : {};
 }
 
 /** What is said once the run waits on the person for this same silence (`noResult`). */
@@ -2711,11 +2724,11 @@ function startChainOf(state, events) {
   return { steps: startChainSteps(state, left.part, events), sessions: liveCandidates(state) };
 }
 
-// `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
+// `pushDue` (15a, D-103) looks at `waiting` (`paused.waiting` too in a run paused) and not at the status, since two escalations leave the run
 // `delivered` or as it was. A question that leaves no `waiting` is not seen here.
 const PUSH_DUE = 'when it asks the person, send the push notification and write "set": { "waiting.push": "$now" }, or "no tool" as its value in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set"); when a delegation decides this stop in this turn (the machine check), send none and write "set": { "waiting.push": "delegated" }';
 // `push` is also the event's field that appends to a list, so `"push": { "waiting.push": … }` would store one.
-const PUSH_IS_STRING = '"waiting.push" is a string, written with "set": { "waiting.push": "$now" } once the push notification is sent (or "no tool", or "delegated"), never with the event\'s "push", which appends to a list ("Escalating" in /baton:event)';
+const PUSH_IS_STRING = '"waiting.push" is a string, written with "set": { "waiting.push": "$now" } once the push notification is sent (or "no tool", or "delegated"; "paused.waiting.push" in a run paused), never with the event\'s "push", which appends to a list ("Escalating" in /baton:event)';
 const ARCHIVE_DUE = `Due for archiving, and not archived in this state: archive_session for each, with ${LABEL}, in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person's words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in ${PLUGIN}/skills/event/archive.md). One archived in this same message still shows here.`;
 
 /**

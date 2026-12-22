@@ -3777,6 +3777,12 @@ test('a silence asked in a paused run does not end the pause, whose part\'s resu
   r = run();
   r.on(paused(), 1);
   for (const w of [wait, { kind: 'quota', part: 'A', held: 'x', push: '$now' }]) assert.throws(() => r.on({ event: 'update', part: 'A', set: { status: 'waiting', waiting: w }, trace: { origin: 'session' } }, 2), /a question does not end the pause: write it in "set": \{ "paused\.waiting"/);
+  // With no `status` too, whole or by a path: nobody would see it, and it would outlive «continúa». The wait a pause of 0.6 left in place takes its own writes.
+  for (const set of [{ waiting: wait }, { waiting: { kind: 'question', part: 'A', question: 'which?', push: '$now' } }, { 'waiting.question': 'which?' }]) assert.throws(() => r.on({ event: 'update', part: 'A', set, trace: { origin: 'session' } }, 2), /a question does not end the pause: write it in "set": \{ "paused\.waiting"/);
+  const left = { ...r.all(), waiting: { kind: 'question', part: 'A', question: 'which?' } };
+  assert.equal(applyEvent(left, { event: 'update', set: { 'waiting.push': '$now' } }, { now: iso(2) }).waiting.push, iso(2));
+  // The silence of a part whose result is decided is refused where it was written.
+  assert.throws(() => r.on({ ...doneInPause, set: { ...doneInPause.set, 'paused.waiting': wait } }, 2), /^Error: paused\.waiting\.noResult: .*write "paused\.waiting": null/);
   // «I'll look at it» in the pause: the question goes, the counts too, and the run stays paused. Forgotten, the mark is written.
   r.on(end, 2); r.on(sent, 2); r.on(end, 8);
   r.on({ event: 'update', part: 'A', set: { 'paused.waiting': { ...wait, noResult: undefined } }, trace: { origin: 'session' } }, 8);
@@ -3797,6 +3803,36 @@ test('a silence asked in a paused run does not end the pause, whose part\'s resu
   }
 });
 
+test('the words answered to a silence in a pause outlive any write over its question, and a question kept with no push is told (the join, D-111)', () => {
+  const wait = { kind: 'blocked', part: 'A', noResult: true, question: 'q', push: NOW, since: NOW };
+  const s = (more = {}) => { const t = { ...runningState(), status: 'paused', waiting: null, paused: { at: NOW, from: 'running', waiting: { ...wait, held: 'usa el puerto 5433', ...more }, parts: ['A'], next: null, held: [], reason: 'person' } }; partOf(t, 'A').status = 'paused'; return t; };
+  const result = (set) => applyEvent(s(), { event: 'update', part: 'A', wake: true, set, parts: { A: { resultAt: LATER } } }, { now: LATER });
+  const words = { part: 'A', words: 'usa el puerto 5433' };
+  // The question that result raises takes the place of the silence's, and is not dropped with it.
+  const ask = { kind: 'question', part: 'A', question: 'which?', push: LATER };
+  for (const [set, kept] of [[{ 'paused.waiting': ask }, ask], [{ 'paused.waiting': null }, null], [{ 'paused.held': [{ part: 'A', status: 'question' }] }, null]]) {
+    const { paused } = result(set);
+    assert.deepEqual([paused.waiting, paused.answered], [kept, words], JSON.stringify(set));
+  }
+  // Their last word, when it comes with the result.
+  assert.equal(result({ 'paused.waiting.held': 'mejor el 5434' }).paused.answered.words, 'mejor el 5434');
+  // Not decided by this event: nothing is answered yet.
+  assert.equal(applyEvent(s(), { event: 'update', set: { 'paused.waiting': ask } }, { now: LATER }).paused.answered, undefined);
+  const told = applyTo(s({ push: undefined }), { event: 'update', part: 'A', rows: 1 }).pushDue;
+  assert.match(told, /^"paused\.waiting" \(kind "blocked"\).*"set": \{ "paused\.waiting\.push": "\$now" \}/);
+  assert.equal(told.includes('"waiting.push"'), false);
+  assert.equal(applyTo(s({ push: undefined }), { event: 'update', set: { 'paused.waiting.push': '$now' } }).pushDue, undefined);
+  assert.throws(() => applyTo(s(), { event: 'update', push: { 'paused.waiting.push': '$now' } }), /is a string/);
+});
+
+test('a start refused in the turn that takes a run out of its pause says to end the pause with it (the join, D-111)', () => {
+  const s = { ...runningState(), status: 'paused', paused: { at: NOW, from: 'running', waiting: null, parts: ['A'], next: null, held: [], reason: 'person' } };
+  Object.assign(partOf(s, 'A'), { status: 'paused', session: null, startedAt: null });
+  const refused = { event: 'update', part: 'A', trace: { origin: 'session', start: 'refused' } };
+  assert.match(applyTo(s, refused).startChain.steps[0], /^The run is still "paused": the "set" of the step that is taken also carries "paused": null/);
+  assert.throws(() => applyTo(s, { event: 'update', set: { waiting: { kind: 'start', part: 'A', taskId: null, push: '$now' } } }), /write "status": "waiting" and "paused": null in the same "set"/);
+});
+
 test('the question of a silence that 0.6 wrote ends with the part\'s result, before the upgrade or after it, and no other wait does (the join, D-111)', () => {
   const at = (min) => new Date(Date.parse(LATER) + min * 60000);
   const old = (question, part = {}, wait = {}) => {
@@ -3812,9 +3848,10 @@ test('the question of a silence that 0.6 wrote ends with the part\'s result, bef
     const o = r.on([{ ...END_A, wake: true }, { event: 'next', part: 'B', startSha: { root: SHA('b') } }], 2);
     assert.deepEqual([o.status, r.all().waiting, o.waitEnded.part], ['running', null, 'A']);
   }
-  for (const r of [old('The login is lost'), old(ASKED, { stalled: null }), old(ASKED, { resultAt: LATER }), old(ASKED, {}, { findings: 'start' })]) {
+  for (const r of [old('The login is lost'), old(ASKED, { stalled: null }), old(ASKED, { resultAt: LATER }), old(ASKED, {}, { findings: 'start' }), old(ASKED, { status: 'pending' })]) {
     r.on({ event: 'upgrade', by: 'version' }, 1);
     assert.equal(r.all().waiting.noResult, undefined);
+    if (partOf(r.all(), 'A').status === 'pending') continue;
     assert.equal(r.on({ ...END_A, wake: true }, 2).status, 'waiting');
   }
 });
