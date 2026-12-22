@@ -1,0 +1,179 @@
+// The event skill's files (D-107): each fits in what a compaction gives back and in one Read, and each mention
+// of one of their sections names the file that holds it today.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const EVENT = 'skills/event';
+const eventFiles = fs.readdirSync(path.join(root, EVENT)).filter((f) => f.endsWith('.md')).sort();
+const LIMIT = 60000;
+
+// Title -> file. `headings` are every `##` heading; `bold`, titles in bold that open a paragraph; `points`, those of
+// a point of a list that another file cites. A title moved, renamed or added is changed here too. An array holds the
+// title as its file writes it, then the shorter names it is cited by.
+const MAP = {
+  'SKILL.md': {
+    headings: ['State versions', 'Turn ends that need no reads', '1. Read, in one message', '2. Decide', '3. Write, in one message'],
+    bold: ['Loading this skill', 'Every event is three calls', 'The state is written only by STATE',
+      ['The app\'s calls on a session carry session from the first one', 'The app\'s calls on a session'],
+      'The result block', 'A shared session', 'A result already handled', ['Reconciling with the app\'s list', 'Reconciling'],
+      'The watchdog', 'Nothing new', 'The row\'s model', 'Logging findings', 'Every decision and escalation', 'The message quota',
+      'Escalating', 'Settled answers', 'A lesson is written as a class'],
+    points: [],
+  },
+  'done.md': { headings: [], bold: ['Then the next part'], points: [] },
+  'start.md': {
+    headings: ['The next part\'s session'],
+    bold: ['A session opened ahead', 'The cwd', 'The folder\'s sentences', 'A replacement', 'When the app will not start it',
+      'A session for the close\'s work', 'The machine check before a part', 'A prep pause', 'The account\'s usage limit'],
+    points: ['Started', 'Failed on its own arguments', 'Ahead of time'],
+  },
+  'stops.md': {
+    headings: ['A part stopped without a result', 'A question, a block or a failure'],
+    bold: ['A file missing from workerRunDir'],
+    points: ['The pause worker\'s call', 'needs: coordinator'],
+  },
+  'archive.md': { headings: [], bold: ['Archiving sessions', 'Terminal tabs'], points: [] },
+  'answer.md': {
+    headings: ['The person\'s answer'],
+    bold: ['Words that delegate'],
+    points: ['a card still waiting', 'no card taken', 'the findings register', 'the implementer as a subagent'],
+  },
+  'reopen.md': { headings: [['Reopening a delivered run (5)', 'Reopening a delivered run']], bold: ['Which run, and when not', 'After it'], points: [] },
+  'resume.md': {
+    headings: ['Resuming', 'Resuming a paused run'],
+    bold: ['The usage limit\'s scheduled wake'],
+    points: ['Which chat', 'What it left open', 'baton updated with the run alive'],
+  },
+  'resources.md': { headings: ['Resources'], bold: ['Where the sessions compete, and where they do not', 'A part takes and releases', 'The worker'], points: [] },
+  'deliver.md': {
+    headings: ['A result while the run is closing', ['0. The final review of the pull request (2, 19 and 26)', 'The final review of the pull request'],
+      '1. Gather, in one message', '1b. Size and e-mails, before anything is published', '2. The worktree', '3. Report and state, in one message',
+      '4. Publish, repo by repo in the order', '4b. The CI after publishing (D13 of 0.3, D-93)', '5. Close, in one message', 'The report'],
+    bold: ['With a deliver hook', 'The snapshot', 'A redelivery after a reopening', 'A partial delivery and its pause'],
+    points: ['By the session'],
+  },
+  'close.md': {
+    headings: ['When it runs', 'The state, the session and the messages', 'The steps', 'A step\'s result', 'After a FIX the close opened', 'The end'],
+    bold: [],
+    points: ['One STATE for a step and the next', 'Words held for the step'],
+  },
+};
+
+// The same title in another text of baton's, which is the one the mention means: [the file of the mention, title, the other text].
+const OTHER_TEXTS = [
+  ['skills/run/SKILL.md', 'A session opened ahead', 'implementer.md, rule 4'],
+  ['skills/run/SKILL.md', 'Words that delegate', 'its own step 3'],
+  ['prompts/supervisor.md', 'Words that delegate', 'step 3 of /baton:run'],
+];
+// The list for a run on 0.6.0 names the sections of 0.6.0's skill, which was one file.
+const LIST_060 = /\*\*A 0\.6\.0 run that cannot restart\*\*[\s\S]*?(?=\n\n(?!\d+\. ))/;
+
+const plain = (s) => s.replaceAll('`', '').replaceAll("\\'", "'");
+const bare = (s) => plain(s).replace(/\s*[.:,]+$/, '').toLowerCase();
+const list = (t) => (Array.isArray(t) ? t : [t]);
+const entries = Object.entries(MAP).flatMap(([file, kinds]) => Object.entries(kinds).flatMap(([kind, titles]) => titles.map((t) => ({ file, kind, title: list(t)[0], names: list(t) }))));
+
+/** The titles a text opens, by kind: its `##` headings, its paragraphs that open in bold, and the points of its lists. */
+function opened(text) {
+  const lines = plain(text).split('\n');
+  const all = (re) => lines.map((l) => re.exec(l)?.[1]).filter(Boolean).map(bare);
+  return { headings: all(/^#{2,} (.+)$/), bold: all(/^\s*\*\*(.+?)\*\*/), points: lines.filter((l) => /^\s*(?:-|\d+[a-z]?\.) /.test(l)).map((l) => l.replace(/^\s*(?:-|\d+[a-z]?\.) /, '')) };
+}
+const opensPoint = (point, title) => point.replace(/^\*\*/, '').startsWith(title) || point.includes(`**${title}**`);
+
+/** What is wrong with the map, given each file's text. */
+export function mapErrors(texts) {
+  const errors = [];
+  const found = Object.fromEntries(Object.entries(texts).map(([f, t]) => [f, opened(t)]));
+  for (const { file, kind, title } of entries) {
+    const count = (f) => (kind === 'points' ? found[f].points.filter((p) => opensPoint(p, title)).length : found[f][kind].filter((t) => t === bare(title)).length);
+    const here = found[file] ? count(file) : 0;
+    if (kind === 'points' ? here < 1 : here !== 1) errors.push(`"${title}" opens ${here} of the ${kind} of ${file}: once, or change MAP`);
+    for (const f of Object.keys(found)) if (f !== file && count(f)) errors.push(`"${title}" is ${file}'s in MAP and opens one of the ${kind} of ${f} too`);
+  }
+  for (const [f, { headings }] of Object.entries(found)) {
+    for (const h of headings) if (!entries.some((e) => e.kind === 'headings' && e.file === f && bare(e.title) === h)) errors.push(`${f}: the heading "${h}" is not in MAP`);
+  }
+  return errors;
+}
+
+// How a mention names its file: `"<title>"[, step 3] in `start.md``, `"<title>" in step 2 of `/baton:event``,
+// `"<title>" in "<another>" of `start.md``, `"<title>" and "<another>" in `start.md``, or the file first: `(`start.md`, "<title>")`.
+const FILE = String.raw`((?:[\w$.{}-]+\/)*[\w-]+\.md|\/baton:\w+)`;
+const QUOTED = String.raw`["«][^"«»]{1,70}["»]`;
+const AFTER = new RegExp(String.raw`^(?:,? \(?steps? \w+\)?|,? \("[^"]{1,40}"\)|,? (?:and |or |or in |in |of )?${QUOTED})*,? (?:both )?(?:in|of)(?: step \d of)?(?: the same)? (?:${FILE}|(that file))`, 'i');
+const BEFORE = new RegExp(String.raw`${FILE}(?:,| \()? ?$`);
+const target = (name) => {
+  if (name === '/baton:event') return 'SKILL.md';
+  if (name.startsWith('/baton:')) return name;
+  const base = name.split('/').at(-1);
+  if (base === 'SKILL.md') return /(^|\/)event\/SKILL\.md$/.test(name) ? 'SKILL.md' : name;
+  return base;
+};
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Quoted anywhere, as written; in bold only inside the skill, with any first letter (**a shared session**).
+const patterns = new Map();
+function pattern(name, inSkill) {
+  const key = `${inSkill ? 1 : 0}${name}`;
+  if (!patterns.has(key)) {
+    const t = escape(name);
+    const first = escape(name[0]);
+    const anyFirst = /[a-z]/i.test(name[0]) ? `[${first.toLowerCase()}${first.toUpperCase()}]${escape(name.slice(1))}` : t;
+    patterns.set(key, new RegExp(inSkill ? `["«]${t}[.:,]?["»]|\\*\\*${anyFirst}[.:]?\\*\\*` : `["«]${t}[.:,]?["»]`, 'g'));
+  }
+  return patterns.get(key);
+}
+
+/** Each mention of a title of MAP in a text: its place, the title's file and the file the mention names (null when it names none). */
+export function mentions(rel, text) {
+  const own = rel.startsWith(`${EVENT}/`) ? rel.slice(EVENT.length + 1) : null;
+  const out = [];
+  plain(rel === 'README.md' ? text.replace(LIST_060, (l) => l.replace(/[^\n]/g, ' ')) : text).split('\n').forEach((line, n) => {
+    const seen = new Set();
+    for (const { file, title, names } of entries) {
+      for (const name of [...names, ...names.map((x) => x.replace(/^\d+b?\. /, ''))]) {
+        for (const m of line.matchAll(pattern(name, own))) {
+          if (seen.has(m.index)) continue;
+          // A title that opens its own paragraph or point is no mention.
+          if (m[0].startsWith('**') && (/^\s*(?:-|\d+[a-z]?\.)?\s*$/.test(line.slice(0, m.index)) || file === own)) continue;
+          seen.add(m.index);
+          if (OTHER_TEXTS.some(([f, t]) => f === rel && t === title)) continue;
+          const after = AFTER.exec(line.slice(m.index + m[0].length));
+          const before = line.slice(0, m.index);
+          const last = [...before.matchAll(new RegExp(FILE, 'g'))].at(-1)?.[1];
+          const named = after ? after[1] ?? last : BEFORE.exec(before)?.[1];
+          out.push({ where: `${rel}:${n + 1}`, own, file, title, names: named ? target(named) : null, text: line.slice(Math.max(0, m.index - 60), m.index + m[0].length + 60) });
+        }
+      }
+    }
+  });
+  return out;
+}
+export const wrong = (list_) => list_
+  .filter((m) => (m.names === null ? m.own !== m.file : m.names !== m.file))
+  .map((m) => `${m.where}: "${m.title}" is in ${m.file === 'SKILL.md' ? '/baton:event' : m.file} and the mention names ${m.names ?? 'no file'}: …${m.text}…`);
+
+const walk = (rel) => (fs.statSync(path.join(root, rel)).isDirectory() ? fs.readdirSync(path.join(root, rel)).flatMap((f) => walk(`${rel}/${f}`)) : [rel]);
+const texts = Object.fromEntries(eventFiles.map((f) => [f, read(`${EVENT}/${f}`)]));
+
+test('no file of the event skill passes the 60,000 characters a compaction and one Read give back (0b, D-107)', () => {
+  for (const [f, text] of Object.entries(texts)) assert.ok(text.length <= LIMIT, `${f}: ${text.length} characters, ${LIMIT} at most: move a section to the file of the event that needs it`);
+});
+
+test('the map of the event skill\'s sections is what its files hold (0b, D-107)', () => {
+  assert.deepEqual(Object.keys(MAP).sort(), eventFiles);
+  assert.deepEqual(mapErrors(texts), []);
+});
+
+test('every mention of a section of the event skill names the file that holds it (0b, D-107)', () => {
+  const files = ['skills', 'prompts', 'agents', 'templates', 'scripts', 'README.md'].flatMap(walk).filter((f) => /\.(md|mjs|json)$/.test(f) && !f.startsWith('scripts/test/'));
+  const all = files.flatMap((f) => mentions(f, read(f)));
+  assert.ok(all.length > 150, `${all.length} mentions`);
+  assert.deepEqual(wrong(all), []);
+});
