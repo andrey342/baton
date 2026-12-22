@@ -2110,6 +2110,8 @@ function fileOf(state) {
 }
 const applyTo = (state, events, at = NOW) => applyFile(fileOf(state), events, { now: new Date(at) });
 const partOf = (s, id) => s.parts.find((p) => p.id === id);
+// The same run launched by 0.6.1, which takes a refused start written alone (0.7.0 refuses it, D-109) and prints the chain.
+const by061 = (s) => ({ ...s, pluginVersion: '0.6.1' });
 const END_A = { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: USAGE(1) };
 const doneA = (s = runningState()) => applyEvent(s, END_A, { now: NOW });
 
@@ -2184,7 +2186,7 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.match(live, /approved implementer row, never above this chat.*set_session_effort.*set_session_model only when.*another version of the alias.*still above the row.*try the next.*the message that starts the part.*"actual": \{ "model", "effort" \}/);
   for (const step of [card, alone]) assert.match(step, /"push": "\$now" \} \}, with a push notification/);
   // A refused start written alone, before the next step of the chain, prints it too.
-  assert.ok(applyTo(r1, { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain);
+  assert.ok(applyTo(by061(r1), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain);
   // r0's list of 2026-12-16T22:07:35Z: the refused start, then the session event of the live session that takes the part.
   const r0 = [
     { event: 'update', part: 'FIX-2', sent: -1, trace: { origin: 'session', decision: 'start_session refused; no card taken', start: 'refused' } },
@@ -2194,11 +2196,11 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.equal(took.startChain, undefined);
   assert.equal(took.status, 'reopened');
   // In the other order, the start came before the refusal: nothing carries the part.
-  assert.ok(applyTo(r1, [r0[1], r0[0]], R1_AT).startChain);
+  assert.ok(applyTo(by061(r1), [r0[1], r0[0]], R1_AT).startChain);
   // Another part's start does not carry this one.
-  assert.ok(applyTo(r1, [r0[0], { ...r0[1], part: 'FIX-1' }], R1_AT).startChain);
+  assert.ok(applyTo(by061(r1), [r0[0], { ...r0[1], part: 'FIX-1' }], R1_AT).startChain);
   // A session with no id yet has started nothing.
-  assert.ok(applyTo(r1, [r0[0], { event: 'session', part: 'FIX-2', session: { id: null, name: 'baton-demo-f2' } }], R1_AT).startChain);
+  assert.ok(applyTo(by061(r1), [r0[0], { event: 'session', part: 'FIX-2', session: { id: null, name: 'baton-demo-f2' } }], R1_AT).startChain);
   // The subagent, on the person's yes, carries it; the card taken leaves nothing of the chain.
   assert.equal(applyTo(r1, [r0[0], { event: 'next', part: 'FIX-2', startSha: { root: SHA('d') }, trace: { start: 'subagent' } }], R1_AT).startChain, undefined);
   assert.equal(applyTo(r1, [r0[0], { event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'FIX-2', taskId: 'task_1' } } }], R1_AT).startChain, undefined);
@@ -2225,7 +2227,7 @@ test('the chain of a -final, -ci, -steps or -close session gives it to the part 
   // What the chain orders: the live session becomes part B's, the message counted, the run back to closing and not "running".
   const sent = { event: 'session', part: 'B', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'opus', effort: 'low' }, set: { status: 'closing', waiting: null }, push: { 'closing.sessions': 'local_a' }, sent: 1, trace: { origin: 'session', start: 'message' } };
   for (const [phase, s] of Object.entries(closingStates())) {
-    const said = applyTo(s, refused, LATER2).startChain;
+    const said = applyTo(by061(s), refused, LATER2).startChain;
     const [head, card, live, alone] = said.steps;
     assert.match(head, new RegExp(`the work of "closing.phase": "${phase}" \\("A session for the close's work" in skills/event/start\\.md\\). Part B stays "done"`), phase);
     for (const step of [card, alone]) assert.match(step, /"kind": "start", "part": "B"/);
@@ -2240,14 +2242,14 @@ test('the chain of a -final, -ci, -steps or -close session gives it to the part 
     const after = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.deepEqual([after.closing.phase, after.closing.sessions, partOf(after, 'B').session.id, partOf(after, 'B').status], [phase, ['local_a'], 'local_a', 'done'], phase);
     // The refusal after it leaves the chain.
-    assert.ok(applyTo(waits, [sent, refused], LATER2).startChain, phase);
+    assert.ok(applyTo(by061(waits), [sent, refused], LATER2).startChain, phase);
     // A silent wait is refused with the same words.
     assert.throws(() => applyTo(s, { event: 'update', set: { waiting: { kind: 'start', part: 'B', taskId: null } } }, LATER2), (e) => /Part B stays "done"/.test(e.errors.join('\n')), phase);
   }
   // A part's own start keeps the chain of a part, and so does a delivered run's with no phase on.
-  assert.match(applyTo(r1State(), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2], /a "session" event for the part/);
+  assert.match(applyTo(by061(r1State()), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2], /a "session" event for the part/);
   // With live-session-clear, the emptied session gets the whole prompt of the one refused.
-  assert.match(applyTo(delegate(closingStates().review, 'live-session-clear'), refused, LATER2).startChain.steps[2], /clear_session on it.*the whole prompt the refused session would have had.*without emptying\. Then the message/);
+  assert.match(applyTo(by061(delegate(closingStates().review, 'live-session-clear')), refused, LATER2).startChain.steps[2], /clear_session on it.*the whole prompt the refused session would have had.*without emptying\. Then the message/);
 });
 
 // The phase first: no `sent`, and the session the last part lost gives way, as a replacement's does (D-104).
@@ -2337,12 +2339,12 @@ test('a close step\'s FIX whose start and card are refused is taken by the -step
     return applyEvent(on, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER2 });
   };
   const refused = { event: 'update', part: 'FIX-1', trace: { origin: 'session', start: 'refused' } };
-  const offered = (name) => applyTo(failed(name), refused, LATER2).startChain.sessions.map((x) => x.id);
+  const offered = (name) => applyTo(by061(failed(name)), refused, LATER2).startChain.sessions.map((x) => x.id);
   assert.deepEqual(['steps', 'ci', 'final', 'close'].map((k) => offered(`baton-demo-${k}`)), [['local_x'], ['local_x'], [], []]);
   // A run of 0.6.0 that crosses in the middle of its close holds no id of a -final in `closing.sessions`.
   const crossed = failed('baton-demo-final');
   crossed.closing.sessions = [];
-  assert.deepEqual(applyTo(crossed, refused, LATER2).startChain.sessions, []);
+  assert.deepEqual(applyTo(by061(crossed), refused, LATER2).startChain.sessions, []);
   const file = fileOf(failed('baton-demo-steps'));
   const took = applyFile(file, [refused, { event: 'session', part: 'FIX-1', session: { id: 'local_x', name: 'baton-demo-steps' }, actual: { model: 'opus', effort: 'high' }, sent: 1, trace: { origin: 'session', start: 'message' } }], { now: new Date(LATER2) });
   assert.deepEqual([took.status, took.startChain], ['reopened', undefined]);
@@ -2381,7 +2383,7 @@ test('archiveDue: the session that took the close\'s work is due once, at the cl
 
 test('what the script says of a call on a session names its "session", the label of get_session (13, D-104)', () => {
   const label = /"session": the "label" that session's get_session gave in this turn/;
-  const live = applyTo(delegate(r1State(), 'live-session-clear'), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2];
+  const live = applyTo(by061(delegate(r1State(), 'live-session-clear')), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2];
   assert.match(live, /set_session_effort when.*set_session_model only when.*each with "session": the "label".*clear_session on it, alone in its message, with the same "session"/);
   const s = closingStates().review;
   s.archiveSessions = true;
@@ -2389,7 +2391,7 @@ test('what the script says of a call on a session names its "session", the label
 });
 
 test('the chain empties the live session first when live-session-clear is delegated by name (1a, D-103)', () => {
-  const live = (s) => applyTo(s, { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2];
+  const live = (s) => applyTo(by061(s), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2];
   assert.match(live(delegate(r1State(), 'live-session-clear')), /Then get_session again.*"live-session-clear" is delegated.*clear_session on it, alone in its message.*complete start.*refused.*without emptying.*Then the message that starts the part/);
   // Off by default, and words that delegate every row do not turn it on.
   assert.ok(!live(r1State()).includes('clear_session'));
@@ -2401,7 +2403,7 @@ test('the chain empties the live session first when live-session-clear is delega
 test('the chain\'s sessions: the last part done first, once each, none archived or replaced (1a, D-103)', () => {
   const s = r1State();
   const refused = { event: 'update', part: 'FIX-2', trace: { start: 'refused' } };
-  const of = (st) => applyTo(st, refused, R1_AT).startChain.sessions.map((x) => [x.part, x.id]);
+  const of = (st) => applyTo(by061(st), refused, R1_AT).startChain.sessions.map((x) => [x.part, x.id]);
   assert.deepEqual(of(s), [['FIX-1', 'local_f1']]);
   partOf(s, 'A').session.archived = false;
   partOf(s, 'B').session.archived = false;
@@ -2526,9 +2528,10 @@ test('startBelow: a start asked for less than its row and than this chat is said
     return applyTo(st, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort, coordinator: { ...COORD, effort }, trace: { start: 'start_session' } }).startBelow;
   };
   const said = at('xhigh', 'high', 'xhigh');
-  assert.deepEqual(said.starts, [{ part: 'A', startEffort: 'high', row: 'xhigh', coordinator: 'xhigh' }]);
-  assert.match(said.why, /"Started" in "The next part's session" of skills\/event\/start\.md/);
-  assert.deepEqual(at('max', 'medium', 'high').starts[0].startEffort, 'medium');
+  assert.deepEqual(said.starts, [{ part: 'A', startEffort: 'high', row: 'xhigh', coordinator: 'xhigh', raiseTo: 'xhigh' }]);
+  assert.match(said.why, /Raise it now to its "raiseTo", in any turn.*set_session_effort with "session": the "label".*"Started" in "The next part's session" of skills\/event\/start\.md/);
+  // The raise is ordered whether the row is at this chat's effort, below it or above it, up to what asks no one (D-109).
+  assert.deepEqual([at('medium', 'low', 'high'), at('high', 'medium', 'high'), at('max', 'medium', 'high')].map((x) => [x.starts[0].startEffort, x.starts[0].raiseTo]), [['low', 'medium'], ['medium', 'high'], ['medium', 'high']]);
   // At its row, or at the chat's when the row is above it: nothing to say.
   assert.equal(at('medium', 'medium', 'xhigh'), undefined);
   assert.equal(at('xhigh', 'high', 'high'), undefined);
@@ -2798,4 +2801,171 @@ test('a row may carry its reserve, checked as a row; the Fable question waits on
   const paused = applyEvent(asked, { event: 'update', person: 'Wait for the reset', set: { status: 'paused', waiting: null, paused: { at: '$now', from: 'running', parts: [], next: 'B', held: [], waiting: null, reason: 'usage-limit', resumeAt: '2999-01-01T03:00:00Z' } } }, { now: NOW });
   assert.equal(paused.paused.next, 'B');
   assert.deepEqual(validateState(paused), []);
+});
+
+// ---- the starts, the effort and the wakes of 0.7.0 (D-109)
+
+const REFUSED = { event: 'update', part: 'FIX-2', trace: { origin: 'session', start: 'refused' } };
+
+test('a refused start is written with the step that came after it, in the same list, from 0.7.0 (1e, D-109)', () => {
+  const r1 = r1State();
+  const took = { event: 'session', part: 'FIX-2', session: { id: 'local_f1', name: 'baton-demo-f1' }, actual: { model: 'opus', effort: 'medium' }, sent: 1, trace: { origin: 'session', start: 'message' } };
+  const waits = (waiting) => ({ event: 'update', set: { status: 'waiting', waiting: { part: 'FIX-2', push: '$now', ...waiting } } });
+  const file = fileOf(r1);
+  const before = fs.readFileSync(file, 'utf8');
+  // With nothing behind it: refused, with the chain and its sessions, and understood without the skill in front.
+  assert.throws(() => applyFile(file, REFUSED, { now: new Date(R1_AT) }), (e) => {
+    assert.match(e.message, /"trace": \{ "start": "refused" \} leaves part FIX-2 with no session, in a run "reopened".*"When the app will not start it" in skills\/event\/start\.md.*in the same event or a later one of the same list: the "session" event that starts the part.*"set": \{ "status": "waiting", "waiting"/);
+    assert.match(e.errors.join('\n'), /\(2\) the card[\s\S]*\(3\) a live session[\s\S]*\(4\) only with[\s\S]*baton-demo-f1 \(part FIX-1, local_f1\)/);
+    return true;
+  });
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'nothing was written');
+  // r0's list: the refusal taken back, then the live session that takes the part. In the other order nothing carries it.
+  const r0 = { ...REFUSED, sent: -1 };
+  assert.equal(applyTo(r1, [r0, took], R1_AT).status, 'reopened');
+  assert.throws(() => applyTo(r1, [took, REFUSED], R1_AT), /leaves part FIX-2 with no session/);
+  assert.throws(() => applyTo(r1, [REFUSED, { ...took, part: 'FIX-1', session: { id: 'local_f1', name: 'baton-demo-f1' } }], R1_AT), /leaves part FIX-2/);
+  // The card's STATE, the question, and a message the app refused held as the quota's or as blocked: in the same event or in a later one.
+  for (const w of [{ kind: 'start', taskId: 'task_1' }, { kind: 'start', taskId: null }, { kind: 'quota', held: 'the start of FIX-2' }, { kind: 'blocked' }]) {
+    assert.equal(applyTo(r1, { ...REFUSED, sent: -1, set: waits(w).set }, R1_AT).status, 'waiting', w.kind);
+    assert.equal(applyTo(r1, [r0, waits(w)], R1_AT).status, 'waiting', w.kind);
+  }
+  // The same in the close's work, which is the done part's.
+  const s = closingStates().review;
+  assert.throws(() => applyTo(s, { event: 'update', trace: { start: 'refused' } }, LATER2), (e) => /leaves part B with no session, in a run "closing"/.test(e.message) && /Part B stays "done"/.test(e.errors.join('\n')));
+  // A session opened ahead that was refused holds no part.
+  assert.equal(applyTo(runningState(), { event: 'update', part: 'B', trace: { start: 'refused' } }).status, 'running');
+  // A run of 0.6 goes on as before, until its update to 0.7.0; one of no version too.
+  for (const v of ['0.6.0', '0.6.1', null, undefined]) assert.ok(applyTo({ ...r1, pluginVersion: v }, REFUSED, R1_AT).startChain, String(v));
+  const up = { ...r1, pluginVersion: '0.6.1' };
+  assert.throws(() => applyTo(up, [{ event: 'upgrade', by: 'version', applied: [], pending: [] }, REFUSED], R1_AT), /leaves part FIX-2/);
+});
+
+test('with next-part delegated, an automated turn offers the live session before the card (D-81, D-109)', () => {
+  const order = (s, ev = REFUSED) => applyTo(by061(s), ev, R1_AT).startChain.steps.slice(1).map((x) => x.slice(0, 3));
+  assert.deepEqual(order(r1State()), ['(2)', '(3)', '(4)']);
+  for (const row of ['next-part', '*']) assert.deepEqual(order(delegate(r1State(), row)), ['(3)', '(2)', '(4)'], row);
+  // Another delegation is not that word, and allow is.
+  assert.deepEqual(order(delegate(r1State(), 'plan-pause')), ['(2)', '(3)', '(4)']);
+  const allowed = r1State();
+  allowed.authority = { ...allowed.authority, allow: ['next-part'] };
+  assert.deepEqual(order(allowed), ['(3)', '(2)', '(4)']);
+  // In a turn of the person someone is there to click: D-81's order.
+  const mine = { event: 'update', part: 'FIX-2', person: 'sigue', trace: { origin: 'person', turn: R1_AT, start: 'refused' } };
+  assert.deepEqual(order(delegate(r1State(), 'next-part'), mine), ['(2)', '(3)', '(4)']);
+  // Each step says its order, in the reminder and in both refusals.
+  const steps = applyTo(by061(delegate(r1State(), 'next-part')), REFUSED, R1_AT).startChain.steps;
+  assert.match(steps[0], /\(3\) goes before \(2\) here.*"next-part" is delegated.*the card, which waits for a click, is only for when no session takes it/);
+  assert.match(steps[2], /^\(2\) the card, only when no session took it, and unless the app refused the card itself/);
+  for (const ev of [REFUSED, R1_WRITE]) assert.throws(() => applyTo(delegate(r1State(), 'next-part'), ev, R1_AT), (e) => /\(3\)[\s\S]*\n\(2\)[\s\S]*\n\(4\)/.test(e.errors.join('\n')), JSON.stringify(ev.set));
+  // The model: what an automated turn may set without asking anyone.
+  assert.match(steps[1], /to this chat's own model id or a cheaper family alone \(any other asks the person, and the run waits\)/);
+  assert.ok(!applyTo(by061(r1State()), mine, R1_AT).startChain.steps[2].includes('asks the person'));
+  // No part to name: words, never "null".
+  assert.throws(() => applyTo({ ...deliveredState(), current: null }, { event: 'update', set: { waiting: { kind: 'start', taskId: null } } }, LATER2), (e) => /Part <part> has not started/.test(e.errors.join('\n')) && !/\bnull has/.test(e.errors.join('\n')));
+});
+
+test('chatBelow: the coordinator\'s effort dropped below a row that has not started (2d, D-109)', () => {
+  // A at work, B pending on opus high; the chat was at high.
+  const start = (effort, over = {}) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort: 'medium', coordinator: { ...COORD, effort }, trace: { start: 'start_session' }, ...over });
+  const said = applyTo(launchedState(), start('medium')).chatBelow;
+  assert.deepEqual([said.from, said.to, said.rows], ['high', 'medium', [{ part: 'B', row: 'high' }]]);
+  assert.match(said.why, /ask the person to put this chat back.*set_session_effort on "self" only when they ask/);
+  // No drop, a drop that stays at the rows, a rise, or an effort nobody knows: nothing.
+  const at = (from, to, row = 'high') => {
+    const s = launchedState();
+    s.coordinator.effort = from;
+    partOf(s, 'B').implementer.effort = row;
+    return applyTo(s, start(to)).chatBelow;
+  };
+  for (const [from, to, row] of [['high', 'high', 'xhigh'], ['xhigh', 'high', 'high'], ['medium', 'high', 'xhigh'], ['unknown', 'medium'], ['high', 'unknown']]) assert.equal(at(from, to, row), undefined, `${from} to ${to}`);
+  assert.deepEqual(at('xhigh', 'high', 'max').rows, [{ part: 'B', row: 'max' }]);
+  // The part that starts counts too; one done, or one opened ahead, whose effort was set at the launch, does not.
+  const own = launchedState();
+  partOf(own, 'A').implementer.effort = 'high';
+  partOf(own, 'B').session = { id: 'local_b', name: 'n', openedBy: 'local_coord1', openedAt: NOW };
+  assert.deepEqual(applyTo(own, start('medium')).chatBelow.rows, [{ part: 'A', row: 'high' }]);
+  // Said once: the next start compares with the reading this one left.
+  const file = fileOf(launchedState());
+  assert.ok(applyFile(file, start('medium'), { now: new Date(NOW) }).chatBelow);
+  assert.equal(applyFile(file, start('medium'), { now: new Date(NOW) }).chatBelow, undefined);
+});
+
+test('raiseDue: in a turn of the person, the part at work below its row; never in an automated one (2b, D-109)', () => {
+  const s = launchedState();
+  partOf(s, 'A').implementer.effort = 'xhigh';
+  const file = fileOf(applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' } }, { now: NOW }));
+  const apply = (ev, at = NOW) => applyFile(file, ev, { now: new Date(at) });
+  for (const origin of ['session', 'notification', 'scheduled']) assert.equal(apply({ event: 'update', trace: { origin } }).raiseDue, undefined, origin);
+  const mine = (sec, more = {}) => apply({ event: 'update', person: 'sigue', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` }, ...more }, `2026-12-03T12:00:0${sec}Z`).raiseDue;
+  const due = mine(0);
+  assert.deepEqual([due.part, due.id, due.runs, due.row], ['A', 'local_a', 'high', 'xhigh']);
+  assert.match(due.why, /set_session_effort to the row's effort, with "session": the "label".*implementer\.raised.*"The pending raise" in skills\/event\/answer\.md/);
+  // Raised, or denied: written on the part, and not asked again.
+  const raise = (effort, more = {}) => ({ parts: { A: { 'implementer.raised': { effort, at: '$now', ...more } } } });
+  assert.ok(mine(1, raise('high')));
+  assert.equal(mine(2, raise('high', { refused: true })), undefined);
+  assert.equal(mine(3, raise('xhigh')), undefined);
+  assert.throws(() => mine(4, { parts: { A: { 'implementer.raised': 'xhigh' } } }), (e) => /implementer\.raised: \{ "effort", "at": "\$now" \}/.test(e.errors.join('\n')));
+  // A replacement starts below its row again.
+  assert.ok(apply({ event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' }, trace: { origin: 'person', turn: '2026-12-03T12:00:03Z' } }, '2026-12-03T12:00:05Z').raiseDue);
+});
+
+test('monitorWait: a turn end with the session\'s own Monitor is silent up to three in a row or 30 minutes, then one message (8b, D-109)', () => {
+  const end = { event: 'update', part: 'A', wake: true, monitor: true, trace: { origin: 'session' } };
+  const at = (min) => `2026-12-03T12:${String(min).padStart(2, '0')}:00Z`;
+  const open = () => {
+    const file = fileOf(runningState());
+    return { on: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }).monitorWait, state: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
+  };
+  // Three in a row: the third is no longer silent.
+  const three = open();
+  assert.deepEqual([0, 5, 6].map((min) => three.on(end, min)).map((x) => [x.n, x.silent]), [[1, true], [2, true], [3, false]]);
+  assert.match(three.on({ event: 'update' }, 6).next, /SendMessage to the part's session: "baton · part A: go on, in the foreground.*"sent": 1/);
+  // The message starts the count again, and no other silence follows it until a result.
+  let w = three.on({ event: 'update', part: 'A', sent: 1, rows: 1 }, 7);
+  assert.deepEqual([w.n, w.since, w.askedAt], [0, null, at(7)]);
+  w = three.on(end, 8);
+  assert.deepEqual([w.n, w.silent], [1, false]);
+  assert.match(w.next, /no longer silent: "Nothing new" in \/baton:event.*escalates the second time in a row/);
+  // A result decided ends it.
+  assert.equal(three.on({ event: 'update', part: 'A', parts: { A: { resultAt: at(8) } } }, 9), undefined);
+  assert.equal(three.state().monitorWait, undefined);
+  assert.equal(three.on(end, 10).n, 1);
+  // Thirty minutes from the first, whichever comes first.
+  const slow = open();
+  assert.equal(slow.on(end, 0).silent, true);
+  assert.equal(slow.on(end, 29).silent, true);
+  const late = open();
+  late.on(end, 0);
+  assert.deepEqual([late.on(end, 30)].map((x) => [x.n, x.silent]), [[2, false]]);
+  // A message sent before the limit (an answer, «continue») starts it again, with its silence.
+  const early = open();
+  early.on(end, 0);
+  assert.equal(early.on({ event: 'update', sent: 1 }, 1), undefined);
+  assert.deepEqual([early.on(end, 40)].map((x) => [x.n, x.silent]), [[1, true]]);
+  // A done and a replacement end it too.
+  const file = fileOf(applyEvent(runningState(), end, { now: at(0) }));
+  assert.equal(applyFile(file, END_A, { now: new Date(at(1)) }).monitorWait, undefined);
+  assert.equal(partOf(applyEvent(applyEvent(runningState(), end, { now: at(0) }), { event: 'session', part: 'A', session: { id: 'local_a2', name: 'n' } }, { now: at(1) }), 'A').monitorWait, undefined);
+  // Only a turn end of a part at work counts, and the count is the script's.
+  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'A', monitor: true }), /"monitor": true goes with "wake": true and "part"/);
+  assert.throws(() => applyTo(doneA(), end), /part A is "done".*"Turn ends that need no reads" in \/baton:event/);
+  assert.throws(() => applyTo(runningState(), { event: 'update', parts: { A: { monitorWait: { n: 0 } } } }), /monitorWait/);
+});
+
+test('outside a phase, a "session" event does not give a done part another session, from 0.7.0 (D-109)', () => {
+  const s = doneA();
+  const other = { event: 'session', part: 'A', session: { id: 'local_b', name: 'baton-demo-b' } };
+  assert.throws(() => applyTo(s, other), /part A is done and keeps its session \(local_a\).*only while "closing\.phase" is set.*For the start of the next part, write its "next"/);
+  // Its own session again, one never written, and a run of 0.6 go on.
+  assert.equal(applyTo(s, { ...other, session: { id: 'local_a', name: 'baton-demo-a', transcript: 't' } }).status, 'running');
+  const lost = structuredClone(s);
+  partOf(lost, 'A').session = { name: 'baton-demo-a', id: null };
+  assert.equal(applyTo(lost, other).status, 'running');
+  assert.equal(applyTo(by061(s), other).status, 'running');
+  // The phase in the same event is the close's work.
+  const last = closingStates().review;
+  last.closing.phase = null;
+  assert.equal(applyTo(last, { event: 'session', part: 'B', session: { id: 'local_x', name: 'baton-demo-final' }, set: { status: 'closing', 'closing.phase': 'review' } }, LATER2).status, 'closing');
 });

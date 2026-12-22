@@ -87,6 +87,13 @@ export const USAGE_LIMIT_WAKE = 'usage-limit-wake';
 export const WAKE_CAP = 'wake-cap';
 // Emptying a live session before it takes a part (L10, D-100): off in the same way.
 export const LIVE_SESSION_CLEAR = 'live-session-clear';
+// The person's word not to stop between parts (D-109): a start refused in an automated turn goes to a live
+// session before the card, which waits for a click. A delegation of every row (`*`) covers it: it is no bet.
+export const NEXT_PART = 'next-part';
+// A turn end with the session's own Monitor at work (8, D-109) is silent up to here: the third in a row, or the
+// first that comes 30 minutes after the first one, gets a message.
+export const MONITOR_WAIT_MAX = 3;
+export const MONITOR_WAIT_MS = 30 * 60 * 1000;
 // start_session, the card, a message to a live session of the run, create_session, the implementer
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
@@ -112,7 +119,7 @@ const SESSION_NAME_MAX = 24;
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'inventory', 'batches']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'inventory', 'batches', 'monitorWait']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -579,6 +586,9 @@ export function rowDelegated(state, row) {
   return Array.isArray(a.delegated) && a.delegated.some((d) => isObj(d) && d.row === row);
 }
 
+/** Whether the person's word lets the run go on without stopping between parts (`next-part`, D-109), by its row or with every row. */
+export const nextPartDelegated = (state) => rowDelegated(state, NEXT_PART) || (isObj(state.authority) && Array.isArray(state.authority.delegated) && state.authority.delegated.some((d) => isObj(d) && d.row === '*'));
+
 /**
  * `pluginVersion` and `upgrades` (L11, D-101): the version of the plugin that proposed the run (null when its
  * plugin.json could not be read; absent in a state written before 0.6), and each update of baton with the
@@ -883,6 +893,10 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
       else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
     }
+    const wait = part.monitorWait;
+    if (wait !== undefined && wait !== null && (!isObj(wait) || !isCount(wait.n) || ['since', 'askedAt'].some((k) => wait[k] !== null && (typeof wait[k] !== 'string' || !TIME_RE.test(wait[k]))))) errors.push(`${label}.monitorWait: { n, since, askedAt }, the turn ends in a row with the session's own Monitor at work, when the first came and when the message went out, each null or in UTC (D-109)`);
+    const raised = part.implementer?.raised;
+    if (raised !== undefined && raised !== null && (!isObj(raised) || typeof raised.effort !== 'string' || typeof raised.at !== 'string' || !TIME_RE.test(raised.at))) errors.push(`${label}.implementer.raised: { "effort", "at": "$now" }, the effort the part's session was raised to after its start, with "refused": true when the raise was denied (D-109)`);
     if (v031) for (const k of ['supervisorDecisions', 'rows']) if (!isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     checkPrep(part, label, errors);
     if (part.status === 'working' || part.status === 'paused' || part.status === 'done') {
@@ -1415,11 +1429,21 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     // A part already done takes the session that does the delivery's or the close's work (D-104), and stays as it
     // ended: its `startedAt`, and the model it ran on. That session's own model is written beside its id.
     const ofPart = part.status !== 'done' || (sessionIdOf(part) === given.id && !part.implementer?.actual && !(s.closing?.sessions ?? []).includes(given.id));
+    // Outside a phase a part done keeps the session it ended with (D-109): another id is the next part's, or a lapse.
+    const phaseSet = isObj(ev.set) && (ev.set['closing.phase'] || (isObj(ev.set.closing) && ev.set.closing.phase));
+    if (part.status === 'done' && given.id && sessionIdOf(part) !== null && sessionIdOf(part) !== given.id && !phaseOn(s) && !phaseSet && atLeast(s.pluginVersion, '0.7.0')) {
+      throw new StateError(`part ${part.id} is done and keeps its session (${sessionIdOf(part)}): a "session" event gives it another ("id": "${given.id}") only while "closing.phase" is set ("A session for the close's work" in skills/event/start.md). For the start of the next part, write its "next" and give that part's id in "part"`);
+    }
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
       const before = sessionIdOf(p);
       const was = isObj(p.session) && p.session.id === given.id ? p.session : {};
       p.session = { archived: false, archiveTries: 0, ...was, ...given, ...(opened || {}) };
+      // Another session for the part: what was said of the one before it is not its own (D-109).
+      if (before !== null && before !== given.id && p === part) {
+        delete p.monitorWait;
+        if (isObj(p.implementer)) delete p.implementer.raised;
+      }
       retireSession(p, before);
     }
     if (ev.actual !== undefined) {
@@ -1461,6 +1485,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     releaseHolder(s, part.id, '"done"');
     if (usage !== null) part.reviewerUsage = usage;
     Object.assign(part, checks);
+    delete part.monitorWait;
     part.status = 'done';
     part.endSha = ev.endSha;
     part.rounds = ev.rounds;
@@ -1488,6 +1513,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     personSpoke(s, ev.person, now, turn);
   }
   if (ev.wake === true) s.wakesSinceUser = (s.wakesSinceUser ?? 0) + 1;
+  if (ev.monitor !== undefined) countMonitorWait(s, ev, now);
   if (ev.sent !== undefined) {
     if (!Number.isInteger(ev.sent)) throw new StateError('"sent" is a whole number of messages or starts');
     // A part's start by message that the app refused (`sent` < 0 with `trace.start: "refused"`) never
@@ -1498,6 +1524,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     }
     s.messagesSinceUser = Math.max(0, (s.messagesSinceUser ?? 0) + ev.sent);
     if (ev.sent > 0) s.lastSentAt = now;
+    if (ev.sent > 0) messageEndsMonitorWait(s, ev, now);
   }
   for (const k of ['rows', 'supervisorDecisions']) {
     if (ev[k] === undefined) continue;
@@ -1539,6 +1566,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
         guard(k, PART_PROTECTED, `"parts.${id}"`);
         setPath(part, k, v);
       }
+      // A result decided ends the wait on the session's own Monitor (8, D-109).
+      if ('resultAt' in fields) delete part.monitorWait;
       retireSession(part, before);
     }
   }
@@ -1578,6 +1607,30 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   s.updatedAt = now;
   return s;
 }
+
+/**
+ * `monitorWait` (8, D-109): the turn ends in a row of a part at work that brought no result and said that a
+ * Monitor of the session still runs. `{ n, since, askedAt }`: how many, when the first came, and when the
+ * message that ends the silence went out. Written only by `"monitor": true`, a message, and a result.
+ */
+function countMonitorWait(s, ev, now) {
+  if (ev.monitor !== true || ev.wake !== true) throw new StateError('"monitor": true goes with "wake": true and "part": a turn end with no result whose text says that a Monitor of the session still runs ("Turn ends that need no reads" in /baton:event)');
+  const part = findPart(s, ev.part, '"monitor"');
+  if (part.status !== 'working') throw new StateError(`"monitor" is a turn end of a part at work; part ${part.id} is "${part.status}" ("Turn ends that need no reads" in /baton:event)`);
+  const old = isObj(part.monitorWait) ? part.monitorWait : {};
+  part.monitorWait = { n: (old.n ?? 0) + 1, since: old.since ?? now, askedAt: old.askedAt ?? null };
+}
+
+/** A message to the part's session starts the count again; the one that ends the silence is kept, so that no other silence follows it. */
+function messageEndsMonitorWait(s, ev, now) {
+  const part = s.parts?.find((p) => isObj(p) && p.id === (ev.part ?? s.current));
+  if (!isObj(part?.monitorWait)) return;
+  if (monitorWaitOver(part.monitorWait, Date.parse(now))) part.monitorWait = { n: 0, since: null, askedAt: now };
+  else delete part.monitorWait;
+}
+
+/** Whether the silence is over: three in a row, 30 minutes since the first, or the message already sent once. */
+const monitorWaitOver = (w, at) => Boolean(w.askedAt) || w.n >= MONITOR_WAIT_MAX || (typeof w.since === 'string' && at - Date.parse(w.since) >= MONITOR_WAIT_MS);
 
 /**
  * A phase of the delivery or the close is on (D-107): `closing.phase` set and the current part done, whatever
@@ -2033,7 +2086,7 @@ export function quotaOf(state) {
 }
 
 /** What the coordinator needs back after a write: the status and the quota (D10). */
-export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
+export function summary(state, { pluginVersion = loadedPluginVersion(), at = Date.now() } = {}) {
   const msgs = state.messagesSinceUser ?? 0;
   // The plugin that runs this script is not the one the state names (L11, D-101): baton was updated with the
   // run alive, or the state was written before 0.6 and names none. The coordinator writes the `upgrade` event.
@@ -2061,8 +2114,24 @@ export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
     // The sessions to archive, not archived yet (5, D-103).
     ...(archiveDueOf(state).length ? { archiveDue: { why: ARCHIVE_DUE, sessions: archiveDueOf(state) } } : {}),
+    // The silence of a turn end with the session's own Monitor at work, and its end (8, D-109).
+    ...(current?.status === 'working' && isObj(current.monitorWait) ? { monitorWait: monitorWaitOf(current, at) } : {}),
     // A wait with no push said (15a, D-103).
     ...(isObj(state.waiting) && !(typeof state.waiting.push === 'string' && state.waiting.push) ? { pushDue: `"waiting" (kind "${state.waiting.kind ?? '?'}") has no "push": ${PUSH_DUE}` } : {}),
+  };
+}
+
+/** What the count of a part's `monitorWait` asks of this turn, read by a route that reads nothing else (8, D-109). */
+function monitorWaitOf(part, at) {
+  const w = part.monitorWait;
+  const over = monitorWaitOver(w, at);
+  return {
+    part: part.id, n: w.n, since: w.since, askedAt: w.askedAt, silent: !over,
+    next: !over
+      ? `the session's own Monitor runs: answer and escalate nothing. The silence ends at the turn end ${MONITOR_WAIT_MAX} in a row, or at the first ${MONITOR_WAIT_MS / 60000} minutes after "since".`
+      : w.askedAt
+        ? 'the message to go on in the foreground went out already ("askedAt"), so a turn end with no result is no longer silent: "Nothing new" in /baton:event, whose message asks for the baton-result block, and which escalates the second time in a row.'
+        : `the silence is over. In this turn, SendMessage to the part's session: "baton · part ${part.id}: go on, in the foreground: wait for that work inside your turn, with a command that blocks until it ends, never with a Monitor and the turn ended (rule 9 of implementer.md), and end with your baton-result block." With it, STATE "update" with "part": "${part.id}", "sent": 1 and "rows": 1, and a decisions.md row "obs: ${w.n} turn ends with its own Monitor at work; told to go on in the foreground".`,
   };
 }
 
@@ -2135,22 +2204,30 @@ function closingStart(state, partId) {
   return phaseOn(state) && state.parts.find((p) => p.id === partId)?.status === 'done' ? { part: partId, phase: state.closing.phase } : null;
 }
 
+/** Whether these events come from a turn of the person: their word in it, or the origin its trace gives. */
+const personTurn = (events) => events.some((ev) => isObj(ev) && (ev.person !== undefined || ev.trace?.origin === 'person'));
+
 // The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the
 // start itself. With `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing.
-function startChainSteps(state, part) {
-  const closing = closingStart(state, part);
+// With `next-part` delegated and nobody in the turn, (3) goes before (2) (D-109): a card the app takes waits for a click.
+function startChainSteps(state, partId, events) {
+  const part = partId ?? '<part>';
+  const closing = closingStart(state, partId);
   const what = closing ? 'work' : 'part';
-  return [
+  const automated = !personTurn(events);
+  const liveFirst = automated && nextPartDelegated(state);
+  const steps = [
     (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in skills/event/start.md). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : `Part ${part} has not started.`)
-      + ` What is left of "When the app will not start it" in skills/event/start.md, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
-    `(2) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
-    `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
+      + ` What is left of "When the app will not start it" in skills/event/start.md, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written.${liveFirst ? ' (3) goes before (2) here: the person asked the run not to stop ("next-part" is delegated) and no one is in this turn, so the card, which waits for a click, is only for when no session takes it.' : ''} This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
+    `(2) the card, ${liveFirst ? 'only when no session took it, and ' : ''}unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
+    `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference)${automated ? ', to this chat\'s own model id or a cheaper family alone (any other asks the person, and the run waits)' : ''}, each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
       + (closing
         ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" };`
         : ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };'),
     `(4) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": null, "push": "$now" } }, with a push notification.`,
   ];
+  return liveFirst ? [steps[0], steps[2], steps[1], steps[3]] : steps;
 }
 
 /**
@@ -2196,7 +2273,7 @@ function startChainOf(state, events) {
   if (wrote !== -1 && !waiting.taskId) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)));
   if (!left) return null;
-  return { steps: startChainSteps(state, left.part), sessions: liveCandidates(state) };
+  return { steps: startChainSteps(state, left.part, events), sessions: liveCandidates(state) };
 }
 
 // `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
@@ -2243,7 +2320,7 @@ function archiveDueOf(state) {
   return due;
 }
 
-const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it as "Started" in "The next part\'s session" of skills/event/start.md says, and ask the next start for the lower of its row\'s effort and this chat\'s.';
+const START_BELOW = `Started below its row and below this chat: the ceiling of a start is this chat's effort, read with get_session in the turn that starts it. Raise it now to its "raiseTo", in any turn, since at or below this chat's effort the app asks no one: set_session_effort with ${LABEL} ("Started" in "The next part's session" of skills/event/start.md). A row still above that is raised in a turn of the person. Ask the next start for the lower of its row's effort and this chat's.`;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /**
@@ -2256,7 +2333,42 @@ function startBelowOf(state, ev) {
   const row = state.parts.find((p) => p.id === ev.part)?.implementer?.effort;
   const [asked, rowRank, chat] = [ev.startEffort, row, ev.coordinator.effort].map((e) => EFFORTS.indexOf(e));
   if (asked === -1 || rowRank === -1 || chat === -1 || asked >= Math.min(rowRank, chat)) return [];
-  return [{ part: ev.part, startEffort: ev.startEffort, row, coordinator: ev.coordinator.effort }];
+  return [{ part: ev.part, startEffort: ev.startEffort, row, coordinator: ev.coordinator.effort, raiseTo: EFFORTS[Math.min(rowRank, chat)] }];
+}
+
+const CHAT_BELOW = 'This chat\'s effort dropped since its last reading, and these rows ask for more: their parts would start below their row. Say it in the line and ask the person to put this chat back at its effort; call set_session_effort on "self" only when they ask for it ("Started" in "The next part\'s session" of skills/event/start.md).';
+
+/**
+ * `chatBelow` (2d, D-109): the coordinator's effort an event brings is lower than the one the state had, and below
+ * the row of a part that has not started, or of the one this event starts. r0's chat went from xhigh to high in the
+ * middle of the run, and two parts ran below their rows. One opened ahead has its effort already. An unknown one compares with nothing.
+ */
+function chatBelowOf(before, state, ev) {
+  if (!isObj(ev.coordinator) || !isObj(before?.coordinator)) return [];
+  const [was, now] = [before.coordinator.effort, ev.coordinator.effort].map((e) => EFFORTS.indexOf(e));
+  if (now === -1 || was <= now) return [];
+  const starts = ev.event === 'session' && SESSION_STARTS.includes(ev.trace?.start) ? ev.part : null;
+  const rows = state.parts
+    .filter((p) => (p.status === 'pending' || (p.id === starts && p.status === 'working')) && typeof p.session?.openedBy !== 'string')
+    .filter((p) => EFFORTS.indexOf(p.implementer?.effort) > now)
+    .map((p) => ({ part: p.id, row: p.implementer.effort }));
+  return rows.length ? [{ from: EFFORTS[was], to: EFFORTS[now], rows }] : [];
+}
+
+const RAISE_DUE = `This part works below its approved row, and this turn is the person's, the one in which the app's approval of a raise has someone to give it. Unless this same message raises it: get_session for its session, and, still below, set_session_effort to the row's effort, with ${LABEL}; it counts from the session's next turn. Then "parts": { "<part>": { "implementer.raised": { "effort": "<the effort it has now>", "at": "$now" } } } in the next STATE, with "refused": true when they or the app said no, and it is not asked again ("The pending raise" in skills/event/answer.md).`;
+
+/**
+ * `raiseDue` (2b, D-109): in a turn of the person, the current part at work in a session below its row. An
+ * automated turn never asks for a raise above this chat, since the app waits there for an approval nobody gives.
+ */
+function raiseDueOf(state, events) {
+  if (state.version !== 2 || !personTurn(events) || !['running', 'reopened', 'waiting'].includes(state.status)) return null;
+  const part = state.parts.find((p) => p.id === state.current);
+  if (part?.status !== 'working' || sessionIdOf(part) === null || !part.startedAt || part.implementer?.raised?.refused === true) return null;
+  const row = part.implementer?.effort;
+  const runs = part.implementer?.raised?.effort ?? part.implementer?.actual?.effort;
+  if (EFFORTS.indexOf(runs) === -1 || EFFORTS.indexOf(runs) >= EFFORTS.indexOf(row)) return null;
+  return { part: part.id, id: part.session.id, runs, row, why: RAISE_DUE };
 }
 
 /**
@@ -2270,12 +2382,36 @@ function startBelowOf(state, ev) {
  */
 function refuseSilentStartWait(state, events) {
   if (state.status === 'waiting' || lastStartWait(state, events) === -1) return;
-  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state, state.waiting.part ?? state.current), sessions: liveCandidates(state) };
-  const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
+  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state, state.waiting.part ?? state.current, events), sessions: liveCandidates(state) };
   throw new StateError(
     `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, once it has started); nothing was written`,
-    chain ? [...chain.steps, sessions] : [],
+    chain ? chainLines(chain) : [],
   );
+}
+
+/** The chain as the lines of a refusal: its steps, then its sessions. */
+const chainLines = ({ steps, sessions }) => [...steps, `"sessions", the last done first: ${sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}`];
+
+// The statuses in which a run goes on by itself, with nobody asked anything.
+const GOES_ON = ['running', 'reopened', 'closing'];
+
+/**
+ * A start the app refused goes with what came after it (1e, D-109), from 0.7.0: in the same event or a later one of the
+ * list, the event that starts the part (the live session, the card's session, …) or the run left "waiting" (the card,
+ * the question, a message held). Written alone it leaves a part at work with no session and nobody told, as a silent
+ * wait does. A run left "paused" or over holds it too. A session opened ahead that was refused holds no part (D-92).
+ */
+function refuseLoneRefusedStart(state, events) {
+  if (state.version !== 2 || !atLeast(state.pluginVersion, '0.7.0') || !GOES_ON.includes(state.status)) return;
+  events.forEach((ev, n) => {
+    if (!isObj(ev) || !isObj(ev.trace) || ev.trace.start !== 'refused') return;
+    const id = ev.part ?? state.current;
+    if ((state.parts || []).find((p) => p.id === id)?.status === 'pending' || events.slice(n + 1).some((later) => startsPartOf(later, id))) return;
+    throw new StateError(
+      `"trace": { "start": "refused" } leaves part ${id ?? '<part>'} with no session, in a run "${state.status}": a refused start is written with the next step of "When the app will not start it" in skills/event/start.md, once that step has answered, in the same event or a later one of the same list: the "session" event that starts the part ("trace": { "start": "message" }, or the start that went in), or "set": { "status": "waiting", "waiting": { … } } (the card with its "taskId", or the question). Nothing was written; the decisions.md row of the refusal can go now`,
+      chainLines({ steps: startChainSteps(state, id, events), sessions: liveCandidates(state) }),
+    );
+  });
 }
 
 // ---------------------------------------------------------------- run id
@@ -2335,12 +2471,14 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   const trace = [];
   let startsPart = false;
   const below = [];
+  const dropped = [];
   events.forEach((ev, n) => {
     try {
       const before = next;
       next = applyEvent(next, ev, { now: stamp });
       startsPart = startsPart || remindsEventSkill(before, next, ev);
       below.push(...startBelowOf(next, ev));
+      dropped.push(...chatBelowOf(before, next, ev));
       trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;
@@ -2350,12 +2488,16 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   const errors = validateState(next, { now });
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
   refuseSilentStartWait(next, events);
+  refuseLoneRefusedStart(next, events);
   writeAtomic(stateFile, next);
-  const out = summary(next);
+  const out = summary(next, { at: Date.parse(stamp) });
   if (startsPart) out.eventSkill = EVENT_SKILL;
   const chain = startChainOf(next, events);
   if (chain) out.startChain = chain;
   if (below.length) out.startBelow = { why: START_BELOW, starts: below };
+  if (dropped.length) out.chatBelow = { why: CHAT_BELOW, ...dropped.at(-1) };
+  const raise = raiseDueOf(next, events);
+  if (raise) out.raiseDue = raise;
   if (repaired.length) out.repaired = repaired.map((k) => `duplicate key kept once: ${k}`);
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
   const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');
