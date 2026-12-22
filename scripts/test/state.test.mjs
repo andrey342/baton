@@ -2218,6 +2218,8 @@ test('a wait for a start that leaves the run going is refused, with the chain in
   assert.throws(() => applyTo(r1, { event: 'update', set: { 'waiting.kind': 'start' } }, R1_AT), /leaves the run "reopened"/);
   // The status may come in another event of the list, or be there already.
   applyTo(r1, [R1_WRITE, { event: 'update', set: { status: 'waiting' } }], R1_AT);
+  // A list that waits and then goes on in a later event was not silent.
+  applyTo(r1, [{ event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'FIX-2', taskId: null } } }, { event: 'update', set: { status: 'running' } }], R1_AT);
   // A waiting already answered that stayed in the state does not block what comes after it.
   applyTo({ ...r1, waiting: { kind: 'start', part: 'FIX-2', taskId: 'task_1' } }, { event: 'update', wake: true }, R1_AT);
 });
@@ -2341,8 +2343,11 @@ test('archiveDue: the sessions due and not archived, by session, after every app
   // No archiving in this run; a per-plan run before its close; a run of 0.2.
   assert.deepEqual(change(() => {}, { archiveSessions: false }), []);
   assert.deepEqual(change((s) => { for (const p of s.parts) p.session.id = 'local_plan'; }, { sessions: 'per-plan' }), []);
+  assert.deepEqual(change(() => {}, { sessions: 'per-plan' }), [], 'a plan\'s session replaced half way too');
   assert.equal(summary({ ...base(), version: 1 }).archiveDue, undefined);
   assert.equal(summary({ status: 'running', worker: { sessionId: 'local_w' }, archiveSessions: true }).archiveDue, undefined);
+  // A run stopped and closed: the part left unfinished is not said, since the state cannot tell its session is idle.
+  assert.deepEqual(applyTo({ ...base(), status: 'stopped' }, { event: 'update', set: { closedAt: '$now' } }, AT).archiveDue.sessions.map((x) => x.part), ['A', 'B', 'C']);
   // The close: the last one too, and the plan's one session.
   const closed = (extra, f = () => {}) => { const s = base(extra); ended(s); f(s); return applyTo({ ...s, status: 'delivered', current: null, delivery: { mode: 'branch' } }, { event: 'update', set: { closedAt: '$now' } }, AT).archiveDue?.sessions.map((x) => x.part); };
   assert.deepEqual(closed(), ['A', 'B', 'C', 'D']);
