@@ -69,6 +69,23 @@ test('the ratios are what their rule gives from the sources: the geometric mean,
       return Math.max(...r) / Math.min(...r) > 1.25 ? `${text} †` : text;
     }), ratios.get(name), name);
   }
+  // The weights: each model's cost at `high` against the one below it, in the sources that have both.
+  const usd = new Map(table(DATA, '### What each source measured').map(([name, source, ...c]) => [`${name.split(' ')[0]} ${source}`, Number(c[2].split(' · ')[0])]));
+  const weight = Object.fromEntries(models.map((m) => [m.name.split(' ')[0], Number(m.weight)]));
+  const pairs = [...DATA.matchAll(/(\w+)\/(\w+) ([\d.]+) \(([\d.]+) to ([\d.]+)\)/g)];
+  assert.deepEqual(pairs.map(([, a, b]) => `${a}/${b}`), ['Opus/Sonnet', 'Fable/Opus', 'Fable/Sonnet']);
+  const ratio = {};
+  for (const [, a, b, mean, low, top] of pairs) {
+    const r = ['AA', 'FC', 'CB', 'BH'].filter((s) => usd.has(`${a} ${s}`) && usd.has(`${b} ${s}`)).map((s) => usd.get(`${a} ${s}`) / usd.get(`${b} ${s}`));
+    const got = Math.exp(r.reduce((t, x) => t + Math.log(x), 0) / r.length);
+    assert.deepEqual([got, Math.min(...r), Math.max(...r)].map((x) => x.toFixed(2)), [mean, low, top], `${a}/${b}`);
+    ratio[`${a}/${b}`] = got;
+  }
+  assert.equal(weight.Sonnet, 1);
+  assert.equal(weight.Opus, Math.round(ratio['Opus/Sonnet']), 'the weight of Opus');
+  const far = (w) => Math.abs(Math.log(w / weight.Opus / ratio['Fable/Opus'])) + Math.abs(Math.log(w / ratio['Fable/Sonnet']));
+  const closest = Array.from({ length: 20 }, (_, i) => i + 1).reduce((best, w) => (far(w) < far(best) ? w : best));
+  assert.equal(weight.Fable, closest, 'the weight of Fable: the integer closest to both of its ratios');
   // Haiku's come from one source's output tokens, rounded.
   const tokens = DATA.match(/thousands of output tokens in AA: ([\d., ]+)\./)[1].split(', ').map(Number);
   ratios.get('Haiku 5.5').forEach((c, i) => assert.ok(Math.abs(Number(c) / (tokens[i] / tokens[2]) - 1) < 0.05, `Haiku ${EFFORTS[i]}: ${c}`));
