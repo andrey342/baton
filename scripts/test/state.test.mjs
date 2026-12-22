@@ -2975,7 +2975,7 @@ test('chatBelow: the coordinator\'s effort dropped below a row that has not star
   const start = (effort, over = {}) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort: 'medium', coordinator: { ...COORD, effort }, trace: { start: 'start_session' }, ...over });
   const said = applyTo(launchedState(), start('medium')).chatBelow;
   assert.deepEqual([said.from, said.to, said.rows], ['high', 'medium', [{ part: 'B', row: 'high' }]]);
-  assert.match(said.why, /ask the person to put this chat back.*set_session_effort on "self" only when they ask/);
+  assert.match(applyTo(launchedState(), start('medium', { person: 'sí', trace: { origin: 'person', turn: NOW, start: 'start_session' } })).chatBelow.why, /ask the person to put this chat back.*set_session_effort on "self" only when they ask/);
   // No drop, a drop that stays at the rows, a rise, or an effort nobody knows: nothing.
   const at = (from, to, row = 'high') => {
     const s = launchedState();
@@ -2994,6 +2994,26 @@ test('chatBelow: the coordinator\'s effort dropped below a row that has not star
   const file = fileOf(launchedState());
   assert.ok(applyFile(file, start('medium'), { now: new Date(NOW) }).chatBelow);
   assert.equal(applyFile(file, start('medium'), { now: new Date(NOW) }).chatBelow, undefined);
+});
+
+test('chatBelow: seen in an automated turn, it is kept for the person\'s next turn (D-109)', () => {
+  const start = (effort) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort: 'medium', coordinator: { ...COORD, effort }, trace: { origin: 'session', start: 'start_session' } });
+  const mine = (sec) => ({ event: 'update', person: 'sigue', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` } });
+  const on = (file, ev, sec) => applyFile(file, ev, { now: new Date(`2026-12-03T12:00:0${sec}Z`) }).chatBelow;
+  let file = fileOf(launchedState());
+  assert.match(on(file, start('medium'), 0).why, /decisions\.md row says it.*person's next turn/);
+  assert.equal(on(file, { event: 'update', trace: { origin: 'session' } }, 1), undefined);
+  const said = on(file, mine(2), 2);
+  assert.match(said.why, /ask the person to put this chat back/);
+  assert.deepEqual([said.from, said.to, said.rows], ['high', 'medium', [{ part: 'B', row: 'high' }]]);
+  assert.equal(on(file, mine(3), 3), undefined);
+  // Put back at its effort before they were told: nothing is below, and it is dropped.
+  file = fileOf(launchedState());
+  on(file, start('medium'), 0);
+  on(file, { ...start('high'), session: { id: 'local_a2', name: 'baton-demo-a' } }, 1);
+  assert.equal(on(file, mine(2), 2), undefined);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).chatBelowDue, undefined);
+  assert.throws(() => applyTo(launchedState(), { event: 'update', set: { chatBelowDue: null } }), /chatBelowDue/);
 });
 
 test('raiseDue: in a turn of the person, the raise of the part at work is offered once and never ordered (2b, D-109)', () => {
@@ -3071,12 +3091,77 @@ test('a part started by message says what it runs on and what this chat runs at 
   assert.throws(() => applyTo(a, next({ actual: 'medium' }), LATER), /"actual" needs/);
 });
 
+// The 27 turn ends with no block of `r0-kit-ia`'s P2, 2026-12-15 (its coordinator's transcript).
+const R0_ENDS = ['16:24:13', '16:24:50', '16:25:17', '16:25:49', '16:26:05', '16:26:15', '17:08:34', '17:09:10', '17:09:46', '17:11:07', '17:11:21', '17:12:23', '17:13:33', '17:14:56', '17:16:06', '17:16:37', '17:17:35', '17:17:47', '17:18:08', '17:18:37', '17:19:09', '17:19:44', '17:20:20', '17:20:56', '17:21:38', '17:22:24', '17:42:55'].map((t) => `2026-12-15T${t}Z`);
+
+test('noBlock: a turn end with no result is asked each time, and escalated at the fourth in a row or 5 minutes after the first message (D-109)', () => {
+  const end = { event: 'update', part: 'A', wake: true, noBlock: true, trace: { origin: 'session' } };
+  const line = { event: 'update', part: 'A', wake: true, monitor: true, trace: { origin: 'session' } };
+  const sent = { event: 'update', part: 'A', sent: 1, rows: 1, trace: { origin: 'session' } };
+  const open = () => {
+    const file = fileOf({ ...runningState(), updatedAt: '2026-12-15T16:00:00Z' });
+    return { on: (ev, at) => applyFile(file, ev, { now: new Date(at) }), a: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
+  };
+  const plus = (sec) => new Date(Date.parse(R0_ENDS[0]) + sec * 1000).toISOString().replace('.000', '');
+  // What each of r0's turn ends asks for, by what the session says at each: null for no line.
+  const night = (says) => {
+    const r = open();
+    const out = [];
+    for (const [i, at] of R0_ENDS.entries()) {
+      const o = r.on(says(i) ? line : end, at);
+      let ask = o.noBlock;
+      if (o.monitorWait && !o.monitorWait.silent && says(i)) {
+        if (o.monitorWait.askedAt) ask = r.on({ ...end, wake: undefined }, at).noBlock;
+        else { out.push('foreground'); r.on(sent, at); continue; }
+      }
+      if (!ask) { out.push('silent'); continue; }
+      if (ask.escalate) { out.push('escalate'); break; }
+      out.push('ask');
+      r.on(sent, at);
+    }
+    return out;
+  };
+  assert.deepEqual(night(() => false), ['ask', 'ask', 'ask', 'escalate']);
+  assert.deepEqual(night((i) => i > 0).slice(0, 4), ['ask', 'silent', 'silent', 'foreground']);
+  // Three in 26 seconds do not escalate; the message teaches the line.
+  let r = open();
+  const asks = [0, 10, 26].map((s) => { const o = r.on(end, plus(s)).noBlock; r.on(sent, plus(s)); return [o.n, o.escalate]; });
+  assert.deepEqual(asks, [[1, false], [2, false], [3, false]]);
+  r = open();
+  assert.match(r.on(end, plus(0)).noBlock.next, /end your turn with the baton-result block.*baton-result: waiting-monitor · part A.*"sent": 1/);
+  assert.equal(r.on(sent, plus(1)).noBlock, undefined);
+  // Five minutes after the first message, the second one escalates.
+  const late = r.on(end, plus(302)).noBlock;
+  assert.deepEqual([late.n, late.escalate], [2, true]);
+  assert.match(late.next, /send no other\. Escalate/);
+  // The person's answer starts it again, and so does any other turn end of the session.
+  r.on({ event: 'update', person: 'sigue', part: 'A', sent: 1, trace: { origin: 'person', turn: plus(400) } }, plus(400));
+  assert.equal(r.on(end, plus(500)).noBlock.n, 1);
+  r.on(sent, plus(500));
+  r.on({ event: 'update', wake: true, trace: { origin: 'session' } }, plus(600));
+  assert.equal(r.a().noBlock, undefined);
+  // The message does not end a count of `monitorWait` that runs.
+  r = open();
+  r.on(line, plus(0)); r.on(end, plus(20)); r.on(sent, plus(20));
+  assert.equal(r.a().monitorWait.n, 1);
+  assert.equal(r.on(line, plus(40)).monitorWait.n, 2);
+  assert.equal(r.a().noBlock, undefined);
+  // A result ends it; only a part at work, or a phase, is asked.
+  r.on(end, plus(50));
+  r.on({ event: 'update', part: 'A', parts: { A: { resultAt: plus(60) } } }, plus(60));
+  assert.equal(r.a().noBlock, undefined);
+  assert.throws(() => applyTo(doneA(), end), /part A is "done"/);
+  const phase = applyEvent({ ...doneA(), current: 'A', status: 'closing', closing: { phase: 'review' } }, end, { now: plus(0) });
+  assert.equal(partOf(phase, 'A').noBlock.n, 1);
+  assert.throws(() => applyTo(runningState(), { ...end, noBlock: 1 }), /"noBlock" is true/);
+});
+
 test('monitorWait: a turn end with the session\'s own Monitor is silent up to three in a row or 30 minutes, then one message (8b, D-109)', () => {
   const end = { event: 'update', part: 'A', wake: true, monitor: true, trace: { origin: 'session' } };
   const at = (min) => `2026-12-03T12:${String(min).padStart(2, '0')}:00Z`;
   const open = () => {
     const file = fileOf(runningState());
-    return { on: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }).monitorWait, state: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
+    return { raw: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }), all: () => JSON.parse(fs.readFileSync(file, 'utf8')), on: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }).monitorWait, state: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
   };
   // Three in a row: the third is no longer silent.
   const three = open();
@@ -3087,7 +3172,13 @@ test('monitorWait: a turn end with the session\'s own Monitor is silent up to th
   assert.deepEqual([w.n, w.since, w.askedAt], [0, null, at(7)]);
   w = three.on(end, 8);
   assert.deepEqual([w.n, w.silent], [1, false]);
-  assert.match(w.next, /no longer silent: "Nothing new" in \/baton:event.*escalates the second time in a row/);
+  assert.match(w.next, /not silent.*"noBlock": true, with no "wake"/);
+  // The same turn end goes on as one with no result, counted once, and is not offered the line again.
+  const wakes = () => three.all().wakesSinceUser;
+  const before = wakes();
+  assert.match(three.raw({ event: 'update', part: 'A', noBlock: true }, 8).noBlock.next, /baton-result block.*waited for inside the turn/);
+  assert.equal(wakes(), before);
+  assert.match(three.on({ event: 'update', part: 'A', sent: 1 }, 8).next, /nothing to do until the next turn end/);
   // A result decided ends it.
   assert.equal(three.on({ event: 'update', part: 'A', parts: { A: { resultAt: at(8) } } }, 9), undefined);
   assert.equal(three.state().monitorWait, undefined);
