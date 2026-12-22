@@ -97,7 +97,7 @@ test('each kind of `obs:` row is one line, with its count, its parts and an exam
     '- `obs: start_session` × 2 (parts A, B): refused in an automated turn',
     '- `obs: archive_session` × 1 (part B): | still has live work',
   ]);
-  assert.equal(lines.at(-1), 'The rows themselves: [decisions.md](C:/repo/.baton/runs/demo/decisions.md)');
+  assert.equal(lines.at(-1), 'The rows themselves: `.baton/runs/demo/decisions.md`');
   assert.doesNotMatch(lines.join('\n'), /keep the table/);
   assert.deepEqual(observationsBlock(null, 'x'), ['None.']);
   const kinds = { "FIX-2's start_session refused in this turn": 'start_session', 'P3 started in a session of its own': 'part started', 'quiet wake, part P2 (reviewing)': 'quiet wake', 'turn end 2 in a row with no result; asked for the block': 'turn end with no result', '3 turn ends with its own work running; told to go on in the foreground': 'turn ends with its own work running', 'the stack was down': null };
@@ -302,8 +302,82 @@ test('a comment of baton quoted inside a line is text, and the next rebuild take
   assert.throws(() => rebuild(once.replace('- «the', '<!-- /baton:observations -->\n- «the'), { needed: ['x'] }), /hold|go once each/);
 });
 
+// A made-up home folder, on any system: the shell's HOME is one of those the script reads.
+const HOME = 'C:/Users/Jo Doe';
+const NAMES_IT = /jo(?: |%20|-)doe|users[\\/]/i;
+
+test('the whole report leaves with no folder of the machine in it, what a hand wrote included (0.7.0, D-111)', () => {
+  const l = lab({ report: template.replace('## Reviews\n', '## Reviews\n\nMine: C:\\\\Users\\\\Jo Doe\\\\shop\\\\out\\\\a.log and /c/users/jo doe/notes.txt\n') });
+  const shop = `${HOME}/shop`;
+  l.write('state.json', JSON.stringify({
+    ...l.state, checkout: shop, runDir: 'C:\\Users\\Jo Doe\\shop\\.baton\\runs\\demo', plan: 'docs/plans/demo.md',
+    repos: { root: { ...l.state.repos.root, path: shop }, api: { ...l.state.repos.root, path: `${shop}/api` } },
+    presses: [{ at: '2026-12-04T09:01:00Z', turn: '2026-12-04T09:00:20Z', what: 'look at C:\\Users\\Jo Doe\\Desktop\\shot.png' }],
+  }));
+  l.write('decisions.md', DECISIONS.replace('still has live work', 'C:/Users/Jo Doe/shop/x still has live work'));
+  const before = process.env.HOME;
+  process.env.HOME = HOME;
+  try {
+    const { out } = l.run();
+    assert.equal(out.pathsCleaned, 2);
+    const text = l.read();
+    assert.doesNotMatch(text, NAMES_IT);
+    assert.match(text, /Mine: out\/a\.log and ~\/notes\.txt/);
+    assert.match(inside(text, 'header'), /\(once you have merged, from the checkout\): `git switch main` · `git -C api switch main`/);
+    assert.match(inside(text, 'observations'), /The rows themselves: `\.baton\/runs\/demo\/decisions\.md`/);
+    assert.match(inside(text, 'cost'), /\*\*Trace:\*\* `\.baton\/runs\/demo\/events\.jsonl`, 3 lines/);
+    assert.match(inside(text, 'needed'), /look at ~\/Desktop\/shot\.png/);
+    // Its own text, cleaned, is still its own: no copy the next time.
+    const again = l.run().out;
+    assert.deepEqual([again.before, again.pathsCleaned], [undefined, undefined]);
+    // A worktree run: its folder is said from the checkout.
+    l.write('state.json', JSON.stringify({ ...l.state, checkout: shop, worktree: `${shop}/.claude/worktrees/baton-demo` }));
+    l.run();
+    assert.match(inside(l.read(), 'header'), /worktree `\.claude\/worktrees\/baton-demo`/);
+  } finally {
+    if (before === undefined) delete process.env.HOME; else process.env.HOME = before;
+  }
+});
+
+test('the commits a report cites are looked up in the run\'s repos, and a repo with none of its own has nothing to publish (0.7.0, D-111)', () => {
+  const dir = tmpDir();
+  const git = (repo, ...args) => {
+    const r = spawnSync('git', ['-C', path.join(dir, repo), '-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const commit = (repo, text) => { git(repo, 'commit', '--allow-empty', '-q', '-m', text); return git(repo, 'rev-parse', 'HEAD'); };
+  const repos = {};
+  for (const n of ['api', 'root']) {
+    fs.mkdirSync(path.join(dir, n));
+    git(n, 'init', '-q', '-b', 'main');
+    repos[n] = { path: path.join(dir, n), branch: 'baton/demo', base: 'main', baseSha: commit(n, 'base') };
+    git(n, 'switch', '-q', '-c', 'baton/demo');
+  }
+  const [one, two] = [commit('api', 'one'), commit('api', 'two')];
+  git('api', 'switch', '-q', '-c', 'other', 'main');
+  const elsewhere = commit('api', 'elsewhere');
+  const l = lab({ report: template.replace(/## Parts\n[\s\S]*?\n(?=## Added)/, `## Parts\n\n- **Commits:** \`api ${one.slice(0, 7)}\` one · \`${elsewhere.slice(0, 8)}\` · \`abc1234\` · \`20261222\`\n\n`) });
+  const put = (delivery) => l.write('state.json', JSON.stringify({ ...l.state, repos, reopens: [], delivery: { mode: 'pr', repos: {}, ...delivery } }));
+  const root = () => /  - root: (.*)/.exec(inside(l.read(), 'header'))[1].trim();
+  put({});
+  const { commits } = l.run('--delivering', `api=${two}`).out;
+  assert.deepEqual([commits.notOnBranch, commits.unknown, commits.headNotCited], [[elsewhere.slice(0, 8)], ['abc1234'], [`api ${two.slice(0, 8)}`]]);
+  assert.equal(root(), 'nothing to publish: no commit of the run');
+  // The next report, with the state's word for that repo, says the same.
+  put({ repos: { api: { outcome: 'pr', url: 'https://example.test/pr/7', head: two }, root: { outcome: 'branch' } } });
+  l.write('report.md', l.read().replace(elsewhere.slice(0, 8), two.slice(0, 7)).replace('`abc1234` · ', ''));
+  assert.equal(l.run('--delivering', `api=${two}`).out.commits, undefined);
+  assert.equal(root(), 'nothing to publish: no commit of the run');
+  // A repo git cannot read is said, never taken as good.
+  fs.renameSync(path.join(dir, 'api'), path.join(dir, 'gone'));
+  assert.deepEqual(l.run('--delivering', `api=${two}`).out.commits.notChecked, ['api']);
+});
+
 test('the template holds the four pairs of comments and the script\'s order of sections (7, D-111)', () => {
   for (const key of ['header', 'observations', 'cost', 'needed']) assert.equal(rebuild(template, { [key]: ['x'] }).replaced.length, 0, key);
   assert.deepEqual([...template.matchAll(/^## (.+)$/gm)].map((m) => m[1]), ORDER);
+  // It is published: it asks for no path of the machine.
+  assert.doesNotMatch(template, /<(?:runDir|checkout|workerRunDir)>/);
   assert.deepEqual(['claude-opus-5-6', 'claude-fable-5', 'claude-haiku-4-5-20251001', 'other'].map(modelName), ['Opus 5.6', 'Fable 5', 'Haiku 4.5', 'other']);
 });

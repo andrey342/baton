@@ -243,6 +243,31 @@ test('a wait whose file gives its answer no step has one, "any other wait" (the 
   for (const words of ['They ask something, or settle nothing', 'It is mended, or try again', 'How to do it', 'Go on without it, or take it as it is']) assert.ok(said.includes(`**${words}**`), words);
 });
 
+test('every body and comment baton writes for gh is cleaned right before it goes, and its brief tells a session so (0.7.0, D-111)', () => {
+  const all = ['skills', 'prompts'].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true }).map((f) => `${d}/${String(f).replace(/\\/g, '/')}`)).filter((f) => f.endsWith('.md'));
+  let sent = 0;
+  for (const f of all) for (const line of read(f).split('\n')) {
+    for (const m of line.matchAll(/gh pr (?:create|edit|comment|review)[^`]*--body(?:-file)?[ =]([^`\s]+)/g)) {
+      if (m[1] === '<runDir>/report.md') continue; // report.mjs cleans it
+      sent += 1;
+      const file = m[1].split('/').pop();
+      const before = line.slice(0, m.index);
+      const at = before.lastIndexOf('clean it');
+      assert.ok(at > before.lastIndexOf(`${file}`) && before.includes(file), `${f}: ${m[0]} goes out with no cleaning after it is written`);
+    }
+  }
+  assert.equal(sent, 3);
+  const step = texts['deliver.md'].split('## 4. Publish, repo by repo in the order')[1].split('\n## ')[0];
+  assert.match(step, /scripts\/clean\.mjs" "<runDir>\/state\.json" <file>/);
+  assert.match(step, /--title "<the title printed>"/);
+  assert.match(read('templates/brief.md'), /"\{\{scripts\}\}\/clean\.mjs" "\{\{worktree\}\}" <file>/);
+});
+
+test('a check not seen on the base, and a reviewed HEAD with nothing after it, ask nothing of anyone (0.7.0, D-111)', () => {
+  assert.match(texts['reopen.md'], /«On the base: green \| red \| not seen»[^\n]*\*\*Green, or not seen\*\*[^\n]*judged by its own log[^\n]*no question about the base/);
+  assert.match(texts['done.md'], /`reviewedHead:` alone that names each repo's HEAD[^\n]*holds:[^\n]*Otherwise, one without the other:/);
+});
+
 test('step 4 sends the report after every pull request is checked, and nowhere before (F-1 of round 2 of part 9, D-111)', () => {
   const step = texts['deliver.md'].split('## 4. Publish, repo by repo in the order')[1].split('\n## ')[0];
   const at = ['gh pr create --base', '- After a pull request is created or updated, check it', '- **The report goes out last**', '- A step that fails stops the delivery there'].map((w) => step.indexOf(w));

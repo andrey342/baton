@@ -90,6 +90,12 @@ test('a review read whole: its verdict, and fenced headings are not findings', (
   assert.equal(parseRound('Veredicto: NO\nModel: x\n\n### F-01 · P2 · tests · a:1 · t\n').verdict, 'NO');
 });
 
+test('a heading for what there is not is no finding, and one that only lacks its fields still is (0.7.0, D-111)', () => {
+  const ids = (body) => parseRound(`Verdict: OK\nModel: x\n\n${body}\n\n### Criteria\n- none\n`).findings.map((f) => f.id);
+  for (const none of ['### F-01 notes\nNone. No finding of P1, P2 or P3.', '### F-01 notes\n\n- None', '### F-01 · None', '### F-00\n**No findings.**', '### F-01 notas\n\nNinguno.']) assert.deepEqual(ids(none), [], none);
+  for (const real of ['### F-01 the total is wrong\nNone of the callers rounds it.', '### F-01 the total is wrong', '### F-01 · P2 · tests · a.js:1 · t\nNone.', '### F-01 notes\nThe total is not rounded.']) assert.deepEqual(ids(real), ['F-01'], real);
+});
+
 test('log, over a NO review and a FAIL Critic, writes one line per ### F- heading, in one format, with its round\'s at', () => {
   const dir = runFolder();
   const register = path.join(tmpDir(), 'findings.jsonl');

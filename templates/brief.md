@@ -35,6 +35,7 @@ Run the gates of your part's repos (its **Repos:** line), and give the reviewer 
 
 These are this repo's own scripts and steps, as its profile writes them. A step for every part runs in every part, and a delivery step runs only on a `baton · entrega` message. Each step names the shell it runs from: `pwsh` (the PowerShell tool) or `bash` (the Bash tool); a step that names none runs from Bash. A step run from another shell than its own can lose characters on the way (`—` and emoji, seen live), so a session without the PowerShell tool runs a `pwsh` step from Bash as `pwsh -NoProfile -Command "<the step>"` and names it in its result's `deviations`.
 A `deliver` step may hold three markers that only the delivery knows (L14), each a name in double braces: `mergeOrder`, which you fill from the `baton · entrega` message's `merge order:`, and `siblingPrs` and `snapshotSha`, which you leave as written in each pull request's body: the coordinating chat fills them once every pull request exists.
+**What gets published names no folder of this machine** (D-111). A commit's message, in any part, writes a path relative to its repo. A body or a comment you write for `gh` is cleaned right before it goes, alone in its call: `node "{{scripts}}/clean.mjs" "{{worktree}}" <file>`.
 
 ## Already decided (from the plan)
 

@@ -1,7 +1,7 @@
 # <Plan title> — baton report
 
 <!-- baton:header -->
-<Written by `node PLUGIN/scripts/report.mjs` (D-111), never by hand, as is every text between two comments like these: the plan, the branch and its base, the repos, each one's delivery, each redelivery, the merge with squash when a removed e-mail address stays in the commits, the order, the way back to the base, and when it started and was delivered. A note of yours goes after the closing comment.>
+<Written by `node PLUGIN/scripts/report.mjs` (D-111), never by hand, as is every text between two comments like these (every path of this file, a hand's too, goes relative to the checkout, or with `~`: it is published): the plan, the branch and its base, the repos, each one's delivery, each redelivery, the merge with squash when a removed e-mail address stays in the commits, the order, the way back to the base, and when it started and was delivered. A note of yours goes after the closing comment.>
 <!-- /baton:header -->
 
 ## Parts
@@ -41,7 +41,7 @@
 | 20:12 | A | question | answered from the plan | The plan's "Already decided" says … |
 | 20:40 | B | question | passed to you | Touches delivery, which is always yours |
 
-Every row, observations included: [decisions.md](<runDir>/decisions.md)
+Every row, observations included: `.baton/runs/<run>/decisions.md`
 
 ## Observations
 
@@ -101,14 +101,14 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Close
 
-<The close's steps (`skills/event/close.md`, D-94), from `state.closing.steps`: each with its outcome, its why when skipped, and the `FIX-<n>` parts its failures went to; links to `qa-matrix.md`, the steps' `result-<part>-<step>.md` and `report-short.md`. "None: the profile has no closing" otherwise. With `pr`, `branch` or `none` the report is written and published before the close ends: each step as `state.closing.steps` has it, which at the first delivery is every step `pending` (the person's answers are not in yet, whatever was said earlier in the chat) and at a step's FIX redelivery the steps done before it with their outcomes; `close.md` fills the rest at its end.>
+<The close's steps (`skills/event/close.md`, D-94), from `state.closing.steps`: each with its outcome, its why when skipped, and the `FIX-<n>` parts its failures went to; the paths of `qa-matrix.md`, the steps' `result-<part>-<step>.md` and `report-short.md`. "None: the profile has no closing" otherwise. With `pr`, `branch` or `none` the report is written and published before the close ends: each step as `state.closing.steps` has it, which at the first delivery is every step `pending` (the person's answers are not in yet, whatever was said earlier in the chat) and at a step's FIX redelivery the steps done before it with their outcomes; `close.md` fills the rest at its end.>
 
 | Step | Outcome | FIX |
 |---|---|---|
 | freshReviewPerRepo | done: the final review of <at>, not run again | — |
 | userReview | done: «<the person's words>» | FIX-2 |
 | qaMatrix | done: 14 pass, 1 not run | — |
-| shortReport | done: [report-short.md](<runDir>/report-short.md) | — |
+| shortReport | done: `.baton/runs/<run>/report-short.md` | — |
 
 ## Repeated findings
 

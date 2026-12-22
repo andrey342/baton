@@ -7,7 +7,8 @@
 //
 // It rebuilds four sections of <runDir>/report.md, and nothing else: the header, "Observations", "Cost" and
 // "What needed you", from state.json, events.jsonl, decisions.md and the transcripts (usage.mjs). The rest of the
-// report is the coordinator's, and stays byte for byte. Its sections go between two comments, which Markdown does
+// report is the coordinator's, and stays byte for byte but for one thing: the report is published, so in the whole of it
+// each path of this machine is written relative to the checkout, or with `~` (clean.mjs). Its sections go between two comments, which Markdown does
 // not show: `<!-- baton:cost -->` … `<!-- /baton:cost -->` (`header`, `observations`, `cost`, `needed`). With them,
 // only the text between is replaced; the opening one carries a mark of that text (`<!-- baton:cost 1a2b3c4d -->`), so
 // the next run knows whether a hand changed it. A report without them (written by hand, or by 0.6) gets them: the
@@ -21,15 +22,20 @@
 // delivered, and the state says so only after. What a run's files do not say is left out or said as "not measured",
 // never as 0.
 //
+// It looks at the commits the text cites too, in the run's repos: `commits` in what it prints names those on no branch
+// of the run, those no repo has, and a head to publish that the text does not cite.
+//
 // The report is published, as a pull request's body: a message of the person that `presses` does not hold goes in it
 // by its time alone, and its first words only in what the script prints, for the coordinator.
 // In the foreground; Node 18 or later, no dependencies.
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkoutOf, cleanText, rootsOf } from './clean.mjs';
 import { nowIso } from './decisions.mjs';
 import { UsageError, usage } from './usage.mjs';
 
@@ -176,8 +182,8 @@ export function asDelivered(state, delivering, now) {
   return { ...state, status: 'delivered', delivery: { ...d, repos }, reopens: list(state.reopens).map((r) => (r.deliveredAt ? r : { ...r, deliveredAt: now })) };
 }
 
-/** The header; `deliveredAt`, the time of a delivery the trace does not hold yet. */
-export function headerBlock(state, events, { prs = {}, deliveredAt = null } = {}) {
+/** The header; `deliveredAt`, the time of a delivery the trace does not hold yet; `idle`, the repos where the run left no commit. */
+export function headerBlock(state, events, { prs = {}, deliveredAt = null, idle = [] } = {}) {
   const d = isObj(state.delivery) ? state.delivery : {};
   const repos = Object.entries(isObj(state.repos) ? state.repos : {});
   const order = [...list(d.order).filter((n) => state.repos?.[n]), ...repos.map(([n]) => n).filter((n) => !list(d.order).includes(n))];
@@ -185,7 +191,7 @@ export function headerBlock(state, events, { prs = {}, deliveredAt = null } = {}
   const version = state.pluginVersion ? `baton ${state.pluginVersion}` : 'baton: version not recorded';
   const ups = list(state.upgrades).map((u) => `${u.from ?? 'an earlier version'} → ${u.to} on ${at(u.at)}`);
   out.push(`- **Plan:** \`${state.plan ?? state.run}\` · iteration ${state.iteration ?? 1} · mode ${state.mode ?? 'normal'} · ${version}${ups.length ? ` (updated with the run alive: ${ups.join(', ')})` : ''}`);
-  const place = state.worktree ? `worktree \`${state.worktree}\` (${d.worktree ?? 'in use'})` : 'checkout (no worktree)';
+  const place = state.worktree ? `worktree \`${state.worktree.replace(/\\/g, '/').replace(/^.*\/(?=\.claude\/worktrees\/)/, '')}\` (${d.worktree ?? 'in use'})` : 'checkout (no worktree)';
   const branches = [...new Set(repos.map(([, r]) => r?.branch).filter(Boolean))];
   const from = (r) => `from \`${r?.base ?? '?'}\` (${short(r?.baseSha) || 'base not recorded'})`;
   out.push(`- **Branch:** ${branches.map((b) => `\`${b}\``).join(', ') || 'not recorded'}${repos.length === 1 ? ` ${from(repos[0][1])}` : ''} · ${place}`);
@@ -196,6 +202,8 @@ export function headerBlock(state, events, { prs = {}, deliveredAt = null } = {}
     const r = isObj(done[n]) ? done[n] : typeof done[n] === 'string' ? { outcome: done[n] } : null;
     const url = prs[n] ?? r?.url ?? (repos.length === 1 ? d.url : null);
     const extra = [r?.head ? `head \`${short(r.head)}\`` : null, r?.merged ? `merged as \`${short(r.merged)}\`` : null].filter(Boolean).join(', ');
+    // Nothing went out of it, nor will: said so in the first report and in the next, whatever the state calls it.
+    if (!url && idle.includes(n) && ['pr', 'merge'].includes(d.mode)) return 'nothing to publish: no commit of the run';
     if (!r && !url) return state.status === 'delivered' && ['branch', 'none'].includes(d.mode) ? (d.mode === 'branch' ? 'branch left as is' : 'nothing published') : 'not delivered yet';
     // `pr`, `pr created`, `pull request created`: the link says the rest, before the state is written and after.
     const outcome = r?.outcome && !(url || d.mode === 'pr' ? /^(pr|pull request)\b[a-z ]*$/i : /^$/).test(r.outcome) ? oneLine(r.outcome) : 'pull request';
@@ -218,7 +226,7 @@ export function headerBlock(state, events, { prs = {}, deliveredAt = null } = {}
   const partial = list(d.partial).map((p) => `partial on ${at(p.at)}: ${list(p.repos).join(', ')}${p.outcome ? ` (${oneLine(p.outcome)})` : ''}`);
   if (repos.length > 1 || partial.length) out.push(`- **Delivery order:** ${[order.join(' → '), ...snapshot.map(([n, s]) => `snapshot \`${short(s)}\` before ${n}`), ...partial].join(' · ')}`);
   if (!state.worktree && ['pr', 'branch', 'none'].includes(d.mode) && !state.closedAt && repos.length) {
-    out.push(`- **Back to the base** (once you have merged): ${repos.map(([, r]) => `\`git -C ${r.path} switch ${r.base}\``).join(' · ')}`);
+    out.push(`- **Back to the base** (once you have merged, from the checkout): ${repos.map(([n, r]) => `\`git ${n === 'root' ? '' : `-C ${r.path} `}switch ${r.base}\``).join(' · ')}`);
   }
   const last = [...again.keys()].filter(Boolean).sort().at(-1) ?? firstDelivery(events) ?? deliveredAt;
   const ended = list(state.parts).map((p) => p.doneAt).filter(Boolean).sort().at(-1);
@@ -262,7 +270,7 @@ export function obsKind(text) {
   return tool ?? KINDS.find(([re]) => re.test(text))?.[1] ?? null;
 }
 
-export function observationsBlock(decisions, link) {
+export function observationsBlock(decisions, file) {
   const kinds = new Map();
   for (const r of tableRows(decisions)) {
     const tagged = /^obs:\s*/i.test(r.decision);
@@ -282,7 +290,7 @@ export function observationsBlock(decisions, link) {
   return [
     ...rows.map(([kind, k]) => `- ${kind === null ? 'Other notes' : `\`obs: ${kind}\``} × ${k.n}${k.parts.length ? ` (part${k.parts.length > 1 ? 's' : ''} ${k.parts.join(', ')})` : ''}: ${kind === null && k.n > 1 ? 'for one, ' : ''}${k.example}`),
     '',
-    `The rows themselves: [decisions.md](${link})`,
+    `The rows themselves: \`${file}\``,
   ];
 }
 
@@ -312,7 +320,7 @@ const percent = (n, total) => {
   return p > 0 && p < 0.1 ? '<0.1 %' : `${p > 0 && p < 1 ? p.toFixed(1) : Math.round(p)} %`;
 };
 
-export function costBlock(state, u, { planUsage = null, trace = null, traceLink = 'events.jsonl', now }) {
+export function costBlock(state, u, { planUsage = null, trace = null, traceFile = 'events.jsonl', now }) {
   const measured = u.transcripts.length > 0;
   const out = ['| Role | USD | % | Messages | Models |', '|---|---|---|---|---|'];
   for (const [role, name] of Object.entries(ROLE_NAMES)) {
@@ -339,7 +347,7 @@ export function costBlock(state, u, { planUsage = null, trace = null, traceLink 
   out.push(`- **Each part's own count** (\`reviewer_usage\`; an entry in tokens is that subagent's context at its last turn, not its spend): ${own.join(' · ') || 'none recorded'}`);
   if (u.claudeP.rounds.length) out.push(`- **Rounds run by \`claude -p\`**, in the reviewers' and the Critics' rows: ${usd(u.claudeP.usd)} USD (${u.claudeP.rounds.join(', ')})`);
   out.push(`- **Your plan's usage** (\`get_usage\`, at the delivery): ${planUsage ? oneLine(planUsage) : 'not read'}`);
-  out.push(`- **Trace:** ${trace === null ? 'no events.jsonl' : `[events.jsonl](${traceLink}), ${trace} lines: one per event, with what opened it, the part, the decision, the counters and the start or card`}`);
+  out.push(`- **Trace:** ${trace === null ? 'no events.jsonl' : `\`${traceFile}\`, ${trace} lines: one per event, with what opened it, the part, the decision, the counters and the start or card`}`);
   return out;
 }
 
@@ -413,6 +421,55 @@ export function neededBlock(state, compared) {
   return out;
 }
 
+// ---------------------------------------------------------------- the commits
+
+const git = (dir, args, input) => {
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 ? r.stdout : null;
+};
+
+/** Each repo of the run that git can read here: its folder, its branch and the branch's head. */
+export function branchesOf(state) {
+  const out = {};
+  for (const [n, r] of Object.entries(isObj(state.repos) ? state.repos : {})) {
+    // A worktree run's root is in the checkout once the worktree is gone.
+    for (const dir of [r?.path, n === 'root' ? checkoutOf(state) : null]) {
+      const head = dir && r?.branch ? git(dir, ['rev-parse', '-q', '--verify', `refs/heads/${r.branch}^{commit}`])?.trim() : null;
+      if (head) { out[n] = { dir, branch: r.branch, head }; break; }
+    }
+  }
+  return out;
+}
+
+/** The commits a report cites, outside the script's own sections: `<sha>`, or `<repo> <sha>`. */
+export function citedCommits(text) {
+  const own = text.replace(/<!-- baton:(\w+)(?: \w+)? -->[\s\S]*?<!-- \/baton:\1 -->/g, '');
+  return [...new Set([...own.matchAll(/`(?:[^`\s]+ )?([0-9a-f]{7,40})`/g)].map((m) => m[1]))];
+}
+
+/** The cited commits that are on no branch of the run, those that no repo has, and the heads to publish left uncited; null when all is well. */
+export function checkCommits(text, branches, delivering = null, idle = []) {
+  const cited = citedCommits(text);
+  const found = new Map();
+  for (const b of Object.values(branches)) {
+    const lines = cited.length ? (git(b.dir, ['cat-file', '--batch-check=%(objectname) %(objecttype)'], cited.map((c) => `${c}^{commit}\n`).join('')) ?? '').split(/\r?\n/) : [];
+    const here = cited.map((c, i) => [c, /^([0-9a-f]{40,64}) commit$/.exec(lines[i] ?? '')?.[1]]).filter(([, full]) => full);
+    const off = here.length ? (git(b.dir, ['rev-list', ...new Set(here.map(([, full]) => full)), `^refs/heads/${b.branch}`]) ?? '').split(/\r?\n/) : [];
+    for (const [c, full] of here) found.set(c, { on: found.get(c)?.on || !off.includes(full), fulls: [...(found.get(c)?.fulls ?? []), full] });
+  }
+  const seen = [...found.values()].flatMap((f) => f.fulls);
+  const all = Object.keys(branches).length > 0;
+  const out = {
+    notOnBranch: [...found].filter(([, f]) => !f.on).map(([c]) => c),
+    // A word or a number can look like one: what no repo has is said only when it is surely meant as a commit.
+    unknown: all ? cited.filter((c) => !found.has(c) && /\d/.test(c) && /[a-f]/.test(c)) : [],
+    headNotCited: Object.keys(delivering ?? {}).filter((n) => branches[n] && !idle.includes(n) && !seen.includes(branches[n].head)).map((n) => `${n} ${short(branches[n].head)}`),
+    notChecked: Object.keys(delivering ?? {}).filter((n) => !branches[n]),
+  };
+  const some = Object.entries(out).filter(([, v]) => v.length);
+  return some.length ? Object.fromEntries(some) : null;
+}
+
 // ---------------------------------------------------------------- the whole
 
 const readText = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
@@ -427,17 +484,24 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
   if (before === null) throw new UsageError(`${file} does not exist: write it from templates/report.md first ("The report" in delivery-report.md); this script rebuilds its own sections of it`);
   for (const [option, given] of [['--pr', prs], ['--delivering', delivering ?? {}]]) for (const n of Object.keys(given)) if (!state.repos?.[n]) throw new UsageError(`${option} ${n}: the run has no repo "${n}" (${Object.keys(state.repos ?? {}).join(', ')})`);
   const events = readText(path.join(dir, 'events.jsonl'));
-  const link = (name) => `${(typeof state.runDir === 'string' ? state.runDir : dir).replace(/\\/g, '/')}/${name}`;
+  const named = (name) => `${(typeof state.runDir === 'string' ? state.runDir : dir).replace(/\\/g, '/')}/${name}`;
+  const clean = (t) => cleanText(t, { roots: rootsOf(state) });
+  const branches = branchesOf(state);
+  const idle = Object.keys(branches).filter((n) => branches[n].head === state.repos[n].baseSha);
   const u = usage(state, { projects, coordinatorTitles, extra });
   const chats = u.transcripts.filter((t) => t.role === 'coordinator').map((t) => t.file);
   const messages = personMessages(chats.flatMap((f) => jsonLines(readText(f))));
   const compared = chats.length ? comparePresses(list(state.presses).filter(isObj), messages, state.closedAt ?? null) : null;
-  const { text, replaced } = rebuild(before, {
-    header: headerBlock(delivering ? asDelivered(state, delivering, now) : state, jsonLines(events), { prs, deliveredAt: delivering ? now : null }),
-    observations: observationsBlock(readText(path.join(dir, 'decisions.md')), link('decisions.md')),
-    cost: costBlock(state, u, { planUsage, trace: events === null ? null : events.split('\n').filter((l) => l.trim()).length, traceLink: link('events.jsonl'), now }),
+  const own = {
+    header: headerBlock(delivering ? asDelivered(state, delivering, now) : state, jsonLines(events), { prs, deliveredAt: delivering ? now : null, idle }),
+    observations: observationsBlock(readText(path.join(dir, 'decisions.md')), named('decisions.md')),
+    cost: costBlock(state, u, { planUsage, trace: events === null ? null : events.split('\n').filter((l) => l.trim()).length, traceFile: named('events.jsonl'), now }),
     needed: neededBlock(state, compared),
-  });
+  };
+  // Cleaned before their marks are taken, then the whole: what a hand wrote is published with them.
+  const { text: whole, replaced } = rebuild(before, Object.fromEntries(Object.entries(own).map(([k, block]) => [k, block.map((l) => clean(l).text)])));
+  const { text, count: pathsCleaned } = clean(whole);
+  const commits = checkCommits(text, branches, delivering, idle);
   let kept = null;
   if (replaced.length) {
     kept = path.join(dir, `report-before-${now.replace(/[-:]/g, '')}.md`);
@@ -451,6 +515,8 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
     rebuilt: ['header', ...Object.values(OWN)],
     ...(kept ? { before: kept, next: `The text of ${replaced.map((k) => OWN[k] ?? 'the header').join(', ')} was replaced and was not this script's: what a hand wrote there is in "before"; put it back after the section's closing comment` } : {}),
     ...(oldNames(text).length ? { oldNames: oldNames(text), oldNamesNext: 'These say, by another name, what this script\'s sections say, and their figures are not rebuilt: take them out, or say in the line that they are old' } : {}),
+    ...(pathsCleaned ? { pathsCleaned } : {}),
+    ...(commits ? { commits: { ...commits, next: 'Cited and not on the branch, in no repo, or a head to publish that the report does not cite: mend the report and run this again before it is published; one that is rightly another\'s is said so beside it' } } : {}),
     total: u.total,
     notMeasured: { coordinator: !u.coordinatorFound, parts: u.partsWithoutTranscript, rounds: u.claudeP.unmeasured },
     presses: list(state.presses).length,

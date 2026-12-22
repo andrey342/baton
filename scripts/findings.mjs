@@ -20,6 +20,7 @@
 // result file (`status: question`), escalated to the person, as a line of category `question`.
 // A line already in the file is not written again, so `log` can run at every event; a final,
 // audit or question line is known by its file, so a part-less final round is logged once.
+// A heading with no more than a title, over «None», is no finding (0.7.0).
 // The register is the one of the run's state, the `findings.jsonl` of the folder that holds the
 // run's folder: with another path, or without a `--state` that exists, `log` writes nothing, says
 // the good path and exits 2 (D-105), so the caller repeats the call with it.
@@ -42,6 +43,8 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const FENCE_RE = /^\s*(```|~~~)/;
 const VERDICT_RE = /^\s*(?:Verdict|Veredicto)\s*:\s*\**\s*([A-Za-z]+)/;
 const MODEL_RE = /^\s*(?:Model|Modelo)\s*:\s*[`*]*\s*([\w.[\]-]+)/;
+// What a section says when it holds no finding: «None», «None. No finding of P1, P2 or P3.», and not «None of the callers…».
+const NONE_RE = /^[\s*_(>-]*(?:none|nothing|no findings?|n\/a|ningun[oa]?|ningún|nada|(?:sin|ningún) hallazgos?)[\s*_)]*(?:[.:;,—]|$)/i;
 const HEADING_RE = /^###\s+(F-[0-9A-Za-z]+)\s*(.*)$/;
 
 /** A path with its links and junctions resolved; a path that does not exist is only made absolute. */
@@ -77,11 +80,16 @@ export function parseRound(text) {
   const modelMatch = second ? MODEL_RE.exec(second) : null;
   const findings = [];
   let fenced = false;
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (FENCE_RE.test(line)) { fenced = !fenced; continue; }
     if (fenced) continue;
     const m = HEADING_RE.exec(line.trimEnd());
-    if (m) findings.push(parseHeading(m[1], m[2]));
+    if (!m) continue;
+    const finding = parseHeading(m[1], m[2]);
+    // `### F-01 notes` over «None»: a heading for what there is not. One with its priority or its category stays a finding.
+    const bare = finding.priority === null && finding.category === null;
+    if (bare && (NONE_RE.test(finding.title ?? '') || NONE_RE.test(lines.slice(i + 1).find((l) => l.trim() !== '') ?? ''))) continue;
+    findings.push(finding);
   }
   return { verdict, model: modelMatch ? modelMatch[1] : null, findings };
 }

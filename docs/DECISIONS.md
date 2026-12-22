@@ -1404,16 +1404,16 @@ D-59, D-60 and D-62 stay open.
 | File | What it holds, by its former section | Characters |
 |---|---|---|
 | `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,522 |
-| `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 20,022 |
+| `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 20,230 |
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 58,943 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 17,460 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
 | `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 34,070 |
-| `reopen.md` | "Reopening a delivered run" | 17,191 |
+| `reopen.md` | "Reopening a delivered run" | 17,604 |
 | `resume.md` | "Resuming", "Resuming a paused run" | 20,872 |
 | `resources.md` | "Resources" | 4,938 |
-| `deliver.md` | what it held, and "A phase's result", but for "The report" | 59,250 |
-| `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 6,150 |
+| `deliver.md` | what it held, and "A phase's result", but for "The report" | 59,449 |
+| `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 6,626 |
 
 Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. The sizes are of the text with parts 5 to 9 joined. To make room for them, `SKILL.md` lost evidence, references to review findings and sentences said twice; no rule.
 
@@ -1475,19 +1475,19 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
 | a turn end that needs no reads | 184,726 | 53,522 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **141,545** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 132,487 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 146,483 | and `resources.md` \* |
-| a `done`, and the pause waits for the person | 184,726 | 73,544 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 149,947 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 138,944 | `done.md`, `deliver.md`, `delivery-report.md` |
-| the final review's `done`, with a `closing` | 254,756 | 151,114 | `deliver.md`, `close.md`, `done.md` |
-| another result while a phase is on, with a `closing` | 254,756 | 131,092 | `deliver.md`, `close.md` |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **141,753** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 132,695 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 146,691 | and `resources.md` \* |
+| a `done`, and the pause waits for the person | 184,726 | 73,752 | `done.md` |
+| a `done`, and a delegated pause with work | 184,726 | 150,155 | `done.md`, `start.md`, `stops.md` \* |
+| the last part's `done` | 239,667 | 139,827 | `done.md`, `deliver.md`, `delivery-report.md` |
+| the final review's `done`, with a `closing` | 254,756 | 151,545 | `deliver.md`, `close.md`, `done.md` |
+| another result while a phase is on, with a `closing` | 254,756 | 131,315 | `deliver.md`, `close.md` |
 | a `question`, `blocked` or `failed` | 184,726 | 70,982 | `stops.md` |
 | a result `paused` for the usage limit; a card's first event | 184,726 | 112,465 | `start.md` |
 | the person's word | 184,726 | 87,592 | `answer.md` |
-| the same, and a part starts | 184,726 | 166,557 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 163,726 | `answer.md`, `reopen.md`, `start.md` |
+| the same, and a part starts | 184,726 | 166,765 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 164,139 | `answer.md`, `reopen.md`, `start.md` |
 | picking a run up | 184,726 | 108,464 | `resume.md`, `answer.md` |
 | the usage limit's wake | 184,726 | 133,337 | `resume.md`, `start.md` |
 
@@ -1582,7 +1582,7 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 **D-111 · The delivery looks at its CI every time, a review gets the skills of its files, a script rebuilds the report's figures, and no answer of the person is left without a rule (0.7.0, part 9).** Origin: `docs/PLAN-0.7.es.md` part 9, items 3, 6 and 7 of `docs/analysis/backlog-0.7.es.md`, and the answers D-107 listed as open. In MSG's r1-kit-ia the person was given a red pull request as delivered; its redelivery left the report's header and cost as they were; and r0-kit-ia's report counted 17 messages of the person where the chat holds 20.
 
 - **The checks run after every `pr` delivery** (3; changes D-93, which looked only with `localCi`). The replica still depends on `localCi.workflows`. A partial delivery's pull requests are looked at with the final one.
-  - **A red one**: the state is written `delivered` as always, since `reopen` is taken only from there. The line does not say it: it says the pull request is open and red, and proposes the `FIX-<n>`, with «Open FIX-<n>» / «Leave it red». The profile's `closing` waits for that answer. `reopen.md` ("A FIX for a red CI") gives the FIX its brief: the failed checks in place of the person's report, and first whether the base has the same red.
+  - **A red one**: the state is written `delivered` as always, since `reopen` is taken only from there. The line does not say it: it says the pull request is open and red, and proposes the `FIX-<n>`, with «Open FIX-<n>» / «Leave it red». The profile's `closing` waits for that answer. `reopen.md` ("A FIX for a red CI") gives the FIX its brief: the failed checks in place of the person's report, what the failed job's log asks for, and whether the base has the same red. The coordinator reads both. A check it cannot see on the base is judged by its own log: in 0.7's round (D-112) the session was told to look, could not, and asked the person for what its acceptance already ordered.
   - **One still running** after the 60 s: said, and looked at again with the reads of the run's next event or the person's next word. STATE prints it as `ciPending`, so a compaction does not lose it, during the close's steps too. No wake is scheduled (D-75).
   - **One that turns red during the close** is said at once, with a push, since the person may be about to merge, and kept as `ciRed` until they answer. Their yes opens the FIX with `userReview` when that is the step at work, and the review is asked again after the redelivery; at another step it waits for that step's result, since its session works on the same tree; and what is still unanswered at the close's end is asked there, before its last line.
   - **No `gh`, or not signed in**: said, and the delivery stays as it is.
@@ -1594,12 +1594,21 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 - **The system each CI job runs on** (3). `detect.md` reads `runs-on`. A job on another system than this machine is a line of `/baton:setup` and an item of the sheet review (`list: "ci-system"`), with a `ci` gate that runs on that system proposed first, since it shows the red before publishing, and `localCi` when this machine cannot run it. `localCi` runs on this machine, so it does not show what fails only on the other system: the text says so.
 - **`repos[].reviewSkillsByPath`** (6): `[{ "paths": [globs], "skills": [names] }]`. The proposal adds the skills to the reviewer and Critic rows of a part when a file the plan or the analysis names for it matches. A file touched without being named adds none: the rows are what the person approved. A glob that matches no part, and a skill that does not exist, are said. The final review's row carries those its parts got.
 - **`scripts/report.mjs`** (7) rebuilds the header, "Observations", "Cost" and "What needed you", at each delivery, in the foreground (6 to 60 s on MSG's four runs).
-  - **Where they are**: between two comments per section, which Markdown does not show. The rest stays byte for byte. A report with no comments gets them, and the report as it was is kept beside it, since a hand may have written there. What cannot be placed (a comment without its pair, a heading twice) is refused with nothing written.
+  - **Where they are**: between two comments per section, which Markdown does not show. The rest stays byte for byte, but for the paths (below). A report with no comments gets them, and the report as it was is kept beside it, since a hand may have written there. What cannot be placed (a comment without its pair, a heading twice) is refused with nothing written.
   - **What it does not know** is «not measured», or left out. What only the app has comes as an argument: the chat's titles, `get_usage`, a pull request opened a moment ago.
   - **`presses` against the chat**: the person's messages in the coordinator's transcript that no entry holds. The report is published, so it gives only their times; their first words go to the coordinator alone.
   - **What is published says it is delivered** (`--delivering`): the script runs before the state can say so, and without the flag every pull request read «not finished», a redelivery's with the head of the one before. It goes out last, once every repo is pushed, opened and checked, with a short body until then: a delivery of several repos that stopped midway left «delivered» on the pull requests already open. A `deliver` hook that takes `{{report}}` publishes it as not finished, and the second pass on the bodies puts the final header in. With `branch`, `none` and `merge`, which publish no report, it runs after the state says it.
   - **A hand's line between the comments is not lost**: the opening comment carries a mark of the script's text, and when it does not match the old report is kept and the section named. A pair that holds another section's heading, or another of baton's comments on a line of its own, is refused. Headings in Spanish left beside the script's sections, with old figures, are named (`oldNames`).
+  - **A repo with no commit of the run** reads «nothing to publish» in every report. It read «not delivered yet» in the first and «branch», the state's word, in the next.
+  - **The commits the text cites** are looked up in the run's repos: one on no branch of the run, one in no repo and a head to publish left uncited are printed (`commits`) and mended before the report goes out. It was an order to the chat, one `merge-base --is-ancestor` for each commit once the report was published, and in 0.7's round the chat left it out twice.
   - "The report" left `deliver.md` for `delivery-report.md`, for room (D-107's tables hold the sizes).
+- **Nothing baton publishes names a folder of the person's machine.** 0.6 did it: its template asked for full paths in «Back to the base» and in the links to `decisions.md` and `events.jsonl`, the report is a pull request's body, and a path under the home folder holds the user's name. `report.mjs` kept the three until 0.7's round showed it (D-112).
+  - **`scripts/clean.mjs`** writes a path inside the checkout, or the run's worktree, relative to it, and any other under a home folder with `~`. It knows the forms a tool prints: both slashes, `/c/Users/…`, `/mnt/c/…`, an escaped `\\`, percent-encoded, the name Claude Code gives a project's folder, in any case. With a drive, any account's folder counts: `C:/Users/JODOE~1`, the short name Windows gives the same folder, does not match this home's name. A link's address stays, and so does a path outside both, which names nobody.
+  - **Where**: `report.mjs` over the whole report at each rebuild, what a hand wrote included, so the FIX's part and the person's words in it too; and the command, right before `gh`, over the short body of a new pull request and its title, a body that gets the second pass, and a local CI's comment. A session that delivers by a `deliver` hook has the command in its brief.
+  - **What baton says to git needs none**: the snapshot's message names the run, and a merge's is git's own (`--no-edit`), with the branch's name.
+  - **Not covered by a script**: a session's commit messages, which its brief asks to write with paths relative to the repo, and a body that a repo's own `deliver` script writes and sends in one go.
+- **`reviewedHead:` alone, at each repo's HEAD, holds** (check 3d of `done.md`; changes D-98): nothing came after the round, so there is nothing to annotate.
+- **A heading over «None» is no finding**: `findings.mjs` leaves out a `### F-` heading with no priority and no category whose text says so, and `agents/reviewer.md` asks for no heading where there is no finding.
 - **A session that took several parts is charged to each** (7; changes D-84), from its start message to the next one's. A session of another run that only names this one still counts nothing (D-104): only a start message that names a part of this run opens a stretch, and one that names another run's folder ends it. r0-kit-ia's P4 read 154.01 USD and its P5 nothing; they are 123.26 and 30.75, with the same total.
 - **`session.transcript` holds the Claude Code session id** that the app's turn-end event names. `usage.mjs` finds the file by it, and `limit.mjs` too (D-107). It is an aid: with null, the title finds the file as before. No path is kept, since the app gives none.
 - **An answer with no rule of its own has one, "any other wait" in `answer.md`** (D-107's list). The words do one of four things: they ask, and the wait stays; it is mended, and only the step that stopped runs again, after a look at what it left; they say how, and go verbatim to the session, out of the count of retries; or they go on without it, with a row. A part's own work cannot be gone on without, since the next parts start from it, and the line says so. Their own rule, where that one gives a wrong result:
@@ -1622,7 +1631,7 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - **A turn the usage limit cut** goes to `limit.mjs` before D-109's `noBlock`, a part's and a phase's. With a reset known it is never counted, asked nor escalated for its silence; a `stop` or a `none` is, as any turn with no result, and in a run `paused` its question goes in `paused.waiting`. Before a `pause`, a `stop` or a `hold` is done, whose limit it is comes first (D-108), by the script's `words` and `decide.resumeAt`: Fable's is none of the three. A `stop` is Fable's only by its name, since no meter shows credits or a spend limit.
   - **A Critic round by the Agent tool on an exact model** (D-110) is in the transcripts, so `usage.mjs` counts it there and not from `reviewer_usage`, whose tag only `claude -p` has.
 - **No coordinator entry of `beforePart` runs before a session for the delivery's or the close's work**, for the reason D-107 gave for the machine check: they prepare a part that has not started.
-- **Tests**: `report.test.mjs` (a reopening and its redelivery, the rest byte for byte, two kinds of observation, the presses against the chat, CRLF, the refusals, what a delivery publishes against what the state says after, three repos with a delivery stopped midway), and more in `usage`, `delivery`, `state` and `skills`. The answers were tried on `state.mjs` one by one, as part 5 did.
+- **Tests**: `report.test.mjs` (a reopening and its redelivery, the rest byte for byte, two kinds of observation, the presses against the chat, CRLF, the refusals, what a delivery publishes against what the state says after, three repos with a delivery stopped midway, the commits cited), `clean.test.mjs` (each form of a path, and each text baton publishes, with a made-up home folder), and more in `usage`, `delivery`, `state` and `skills`. The answers were tried on `state.mjs` one by one, as part 5 did.
 - **Seen in dry runs** (2026-12-22, 0.96 USD, `claude -p` on Sonnet, a false `gh`): a red check with no `localCi` gave the line with the FIX and without «entregado», and the state `delivered`; an `ubuntu-latest` workflow on Windows gave the `ci` gate in Docker; and a part on `Templates/` carried its skill where its neighbour did not. Not seen: the app itself, a check still pending at a later event, the new answers in a live run, and a check that turns red during the close, or a merge before it ended (their STATEs were tried on `state.mjs`, with one repo and with three).
 
 **D-112 · The app measured again, the documents of 0.7, and its round (0.7.0, part 10).** Origin: `docs/PLAN-0.7.es.md` part 10, and what the notes of parts 5 to 9 left to it.
@@ -1650,9 +1659,10 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - **The chat does what the scripts print.** `decide` said `pause` and then `resume`, `quota` said `push` at the ninth wake, and each was followed to the letter and once. That was the bet of D-107 and of this entry: the decision in the script, the skill to carry it out.
   - **The ten files are read by the table.** After a real `/compact`, with the text of `/baton:event` whole in what came back, the next event read `done.md`, `start.md` and `archive.md` whole before its first write, and the delivery read its two. No file of an event was missing, and none was read that its table or its text does not name.
   - **A conditional Critic, a red pull request and the rebuilt report** went as D-110 and D-111 say.
-- **What the round found**, left as it is in 0.7.0 unless the coordinator of the plan takes it in:
-  - **The report publishes the person's folder.** `report.mjs` writes the full paths of the run in «Back to the base», «Observations» and «Cost», and `deliver.md` publishes that file as the pull request's body. 0.6.1's template asked for the same three lines. The chat edited a copy, on its own account, in both deliveries (about 0.20 USD); one that does not think of it puts a user name on a public page.
+- **What the round found**, mended in 0.7.0 after it (D-111). No round has run since, so the mended texts were not seen in a chat:
+  - **The report publishes the person's folder.** `report.mjs` wrote the full paths of the run in «Back to the base», «Observations» and «Cost», and `deliver.md` published that file as the pull request's body. 0.6.1's template asked for the same three lines. The chat edited a copy, on its own account, in both deliveries (about 0.20 USD); one that does not think of it puts a user name on a public page.
   - **«Red there too, and the session asks before it changes anything»** (`reopen.md`): the session could not see the check on the base, asked, and the person approved what the brief's acceptance already said. One more word of theirs and about 0.30 USD.
-  - **`reviewedHead:` with no `annotations:`** (check 3d of `done.md`) sends the `done` back also when it is HEAD, where nothing is left to annotate: a message of the nine and about 0.16 USD.
-  - **`findings.mjs`** logs «### F-01 notes», over «None», as a finding. The chat saw it and said so.
+  - **`reviewedHead:` with no `annotations:`** (check 3d of `done.md`) sent the `done` back also when it is HEAD, where nothing is left to annotate: a message of the nine and about 0.16 USD.
+  - **`findings.mjs`** logged «### F-01 notes», over «None», as a finding. The chat saw it and said so.
   - **A rule left out by the chat:** `merge-base --is-ancestor` for each commit the report cites, in both deliveries. Nothing was wrong there.
+  - **A repo with nothing to publish** read «not delivered yet» in the first report and «branch» in the second.

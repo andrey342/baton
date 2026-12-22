@@ -124,7 +124,7 @@ claude plugin marketplace remove baton --scope user
     - A gate that no round could run because of how the round was launched is worth one more review round, once per part: the script takes the fourth. Add it to `settled.md` for the sessions.
 19. **The checks of every pull request** (`deliver.md`, after publishing), also without `localCi`: `node "PLUGIN/scripts/delivery.mjs" checks --pr <repo>=<path>@<number>`. With one red, the state is still written `delivered`, since only from there does `reopen` go, but the line does not call it delivered: it says that the pull request is open and red, and offers «Open FIX-<n>» or «Leave it red». One still pending is looked at again at the next event. One `unavailable` because a job failed in 5 seconds or less may be a real failure: read its log.
 20. **An answer in the middle of the close** ("The person's answer"). While `closing.phase` is set, what the person answers leaves the run `closing`, never `running`: as `running`, the session's next result is taken for the part's old one, and the delivery stops in silence.
-21. **The report of a redelivery** (`deliver.md`, "The report"): write its header, "Cost" and "What needed you" again, with the `FIX`, before the pull request's body is updated.
+21. **The report of a redelivery** (`deliver.md`, "The report"): write its header, "Cost" and "What needed you" again, with the `FIX`, before the pull request's body is updated. In every report, take out the full paths before it is published: 0.6 writes them, with your user folder, in «Back to the base» and in the links to `decisions.md` and `events.jsonl`.
 
 **From 0.5 to 0.6.** A 0.5 profile runs unchanged under 0.6: nothing below is required. A run of 0.5 that is alive during the update goes on under 0.6 (below). These are the profile changes 0.6 makes possible, the ones the coordinator lists as applied or pending when it writes the update to a live run's state:
 - **`hooks.beforePart` as a list** (L5, D-101): the machine check and your own session hook together, `[ { "by": "coordinator", "machine": { … } }, { "by": "session", "run": "…" } ]`. The coordinator entries run before the part starts, the session entries as its first steps. A single object still works.
@@ -339,12 +339,13 @@ The lab of 0.6.1, with 0.7's skills (D-112, `lab-0.7.md` in the plan's run folde
 - **Your messages:** 6, one of them an approval that the `FIX` asked for though its brief already held the answer. **Starts:** 4, none refused.
 - **Cost:** 6.12 USD (see "Cost, and which model where").
 
-**What it showed that is not right.** None stopped the run:
-- the report's own lines hold the full paths of this machine, with the user's folder. The chat took them out of the copy it published, both times, and no rule asks for it;
-- a `FIX` for a red check stops to ask when it cannot see that check on the base;
-- a `done` that names `reviewedHead:` with no `annotations:` is sent back, also when nothing came after that commit;
-- `findings.mjs` counts a heading «F-01» that says there is no finding;
-- the chat left out one check of the delivery, that each commit the report cites is on its branch.
+**What it showed that was not right.** None stopped the run, and all are mended in 0.7.0, after the round (D-111):
+- the report's own lines held the full paths of this machine, with the user's folder, as 0.6's did. The chat took them out of the copy it published, both times, and no rule asked for it. Now a script does, in every body and comment baton publishes;
+- a `FIX` for a red check stopped to ask when it could not see that check on the base;
+- a `done` that names `reviewedHead:` with no `annotations:` was sent back, also when nothing came after that commit;
+- `findings.mjs` counted a heading «F-01» that says there is no finding;
+- a repo with nothing to publish read «not delivered yet» in the first report and «branch» in the second;
+- the chat left out one check of the delivery, that each commit the report cites is on its branch. `report.mjs` makes it now.
 
 **Not seen in that round:** a start refused and what follows, a session gone silent, a Critic that runs and a review on an exact model, which had rounds of their own (D-109, D-110); and a reserve taken, a final review, a partial delivery, a worktree run and the close.
 
@@ -642,7 +643,8 @@ v0.1's five plans cost 1.6 to 4.2 USD each.
 - **`state.json`** is written only by `node scripts/state.mjs apply <state.json> <event>`: the chat says what happened (a part done, a session started, a word of yours) and the script writes it, with the time from the clock and a check of the whole state before each write (D-73). `node scripts/state.mjs validate <state.json>` checks a state by hand.
 - **`prompts/model-data.md`** (from 0.7, D-108), in the plugin, holds the figures behind the model table: each model's id, price, weight and cost by effort, with the source and the date of each. A test fails when `prompts/models.md` or `scripts/usage.mjs` says something else.
 - **`scripts/limit.mjs`** (from 0.7, D-107), in the plugin, says from a session's transcript and its result whether your usage limit stopped it, when it resets, and what the run does about it. Of the transcript it prints only the app's own message.
-- **`scripts/report.mjs`** (from 0.7, D-111), in the plugin, rebuilds four sections of a run's `report.md` from its files and the sessions' transcripts, and leaves the rest as it is.
+- **`scripts/report.mjs`** (from 0.7, D-111), in the plugin, rebuilds four sections of a run's `report.md` from its files and the sessions' transcripts, and leaves the rest as it is, but for the paths of your machine. It also says which commits the report cites that are not on their branch.
+- **`scripts/clean.mjs`** (from 0.7, D-111), in the plugin, writes the paths of your machine relative to the checkout, or with `~`, in each body and comment before it goes to GitHub.
 - **`decisions.md`** is written only by `node scripts/decisions.mjs add` (from 0.5, D-86), one row at a time with the clock's time, never with Write or Edit.
 - **Windows:** the scripts read the event or the row and write the state and the log as UTF-8. The chat passes the event through a Bash heredoc, PowerShell 7's pipe (UTF-8) or a file written with Write; Windows PowerShell 5.1's pipe is not UTF-8. baton's other files are written with Write and Edit only, which keep them UTF-8: a shell redirection can leave cp1252 bytes, as seen in two probes, and the next `json.load` then fails. `docs/DESIGN.es.md` has the details and the shape of `state.paused`.
 
