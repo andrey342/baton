@@ -174,3 +174,42 @@ test("a session for the close's work counts once, and the part's first session i
   const v = usage({ ...state, current: 'B' }, { projects });
   assert.deepEqual([v.parts.A.transcripts, v.parts.B.transcripts], [1, 4]);
 });
+
+test("a per-plan run's session is still found once a close session took its place, by name or by title (D-104)", () => {
+  const { projects, state } = lab();
+  const proj = path.join(projects, 'C--repo');
+  const put = (file, title, id) => fs.writeFileSync(path.join(proj, `${file}.jsonl`), jsonl([{ type: 'queue-operation', content: 'Read C:/repo/.baton/runs/demo-run/implementer.md, then do part A' }, { type: 'custom-title', customTitle: title }, msg(id, 'claude-opus-5-5')]));
+  const session = { id: 'local_f', name: 'baton-demo-run-final' };
+  const plan = { ...state, sessions: 'per-plan', current: 'B', parts: ['A', 'B'].map((id) => ({ id, status: 'done', session, replacedSessions: ['local_p'] })) };
+  const cost = (st = plan) => usage(st, { projects });
+  const before = cost();
+  put('fin', 'baton · Demo · final', 'fin');
+  for (const title of ['baton-demo-run', 'baton · Demo', 'baton · Demo, shortened']) {
+    put('plan', title, 'plan');
+    const u = cost();
+    cents(u.roles.implementer.usd - before.roles.implementer.usd, 24 + 24);
+    assert.equal(u.transcripts.find((t) => t.file.endsWith('plan.jsonl'))?.part, 'A', title);
+    assert.equal(u.transcripts.find((t) => t.file.endsWith('fin.jsonl'))?.part, 'B', title);
+  }
+  // In a per-part run, a session with no part in its name or title is no part's.
+  assert.ok(!cost({ ...plan, sessions: 'per-part' }).transcripts.some((t) => t.file.endsWith('plan.jsonl')));
+});
+
+test("another run's close session whose first lines name this run is not charged here (D-104)", () => {
+  const { projects, state } = lab();
+  const proj = path.join(projects, 'C--repo');
+  const found = (title, content, st = state) => {
+    fs.writeFileSync(path.join(proj, 'fin.jsonl'), jsonl([{ type: 'queue-operation', content }, { type: 'custom-title', customTitle: title }, msg('fin', 'claude-opus-5-5')]));
+    return usage({ ...st, current: 'B' }, { projects }).transcripts.some((t) => t.file.endsWith('fin.jsonl'));
+  };
+  const own = 'Read C:\\repo\\.baton\\runs\\demo-run\\implementer.md, then baton · final review: root';
+  const other = 'Read C:/repo/.baton/runs/other/implementer.md, then baton · final review: root, after C:/repo/.baton/runs/demo-run/brief.md';
+  // Its start names this run's folder: by name, by title, and by a title the coordinator shortened.
+  for (const t of ['baton-demo-run-final', 'baton · Demo · steps', 'baton · A short title · close']) assert.equal(found(t, own), true, t);
+  assert.equal(found('baton-other-final', own), false, "another run's name");
+  for (const t of ['baton-other-final', 'baton-demo-run-final', 'baton · Other · final', 'baton · Demo · final']) assert.equal(found(t, other), false, t);
+  // A start that names no run folder: the title is this plan's, when the state has it.
+  const loose = 'baton · final review: root (demo-run)';
+  assert.deepEqual([found('baton · Demo · final', loose), found('baton · Other · final', loose)], [true, false]);
+  assert.equal(found('baton · Other · final', loose, { ...state, title: undefined }), true);
+});

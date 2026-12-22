@@ -14,7 +14,8 @@
 // a part's session name or ends with " · <part>", and whose first lines name the run (its id, as the
 // start prompt's brief path holds it): every one found is that part's, a session the coordinator
 // replaced included. One for the close's work (`baton-<run12>-final`, `-ci`, `-steps` or `-close`, or
-// titled so, D-104) is the current part's, whose session it became. A part's `session.transcript`, when
+// titled so, D-104) is the current part's, whose session it became, and a `per-plan` run's one session is the
+// first part's; both only when their start names this run's folder. A part's `session.transcript`, when
 // the state has it, is taken as is. The coordinator's chats are found by their title (--coordinator-title, one per chat that led the run,
 // as get_session "self" gives it). --transcript adds any other file by hand. A subagent is in
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
@@ -89,15 +90,23 @@ function* lines(file) {
   }
 }
 
-/** The titles a transcript gave itself (custom-title, agent-name) and whether its first lines hold `needle`. */
+// The run folder a session's start names first, its own: `<runsDir>/<run>/implementer.md` or `brief.md`.
+const RUN_FOLDER = /runs[\\/]+([^\\/"'`\s<>]+)[\\/]+(?:implementer|brief)\.md/;
+
+/**
+ * The titles a transcript gave itself (custom-title, agent-name), whether its first lines hold `needle`, and the
+ * run whose folder they name first (null when they name none).
+ */
 export function transcriptHead(file, needle = null) {
   const titles = new Set();
   let named = needle === null;
+  let run = null;
   const text = fs.readFileSync(file, 'utf8');
   let n = 0;
   for (const l of text.split('\n')) {
     if (n++ >= HEAD_LINES) break;
     if (!named && l.includes(needle)) named = true;
+    if (run === null) run = RUN_FOLDER.exec(l)?.[1] ?? null;
     if (!l.includes('"custom-title"') && !l.includes('"agent-name"')) continue;
     try {
       const d = JSON.parse(l);
@@ -105,7 +114,7 @@ export function transcriptHead(file, needle = null) {
       if (typeof d.agentName === 'string') titles.add(d.agentName);
     } catch { /* a torn line */ }
   }
-  return { titles: [...titles], named };
+  return { titles: [...titles], named, run };
 }
 
 function candidates(projects, since) {
@@ -129,7 +138,29 @@ function startName(state, part) {
   try { return runId(String(state.run), { part: part.id }).session; } catch { return null; }
 }
 
-const CLOSE_SESSION = /^baton(?:-| · ).+(?:-| · )(?:final|ci|steps|close)$/;
+/**
+ * The part a session with no part of its own counts in: one for the close's work (D-104), the current part; a
+ * `per-plan` run's one session, the first part. Null for any other, and for another run's: its name holds this
+ * run's id, and the folder its start names is this run's. The plan's title is compared only when the start names no
+ * folder, since the coordinator shortens it («R1 kit IA» for «R1 — La capa mínima…»).
+ */
+function runSession(state, head, parts) {
+  const run = String(state.run);
+  let run12;
+  try { ({ run12 } = runId(run)); } catch { return null; }
+  const ours = (name, names, title) => (name === undefined || names.includes(name))
+    && (head.run !== null ? head.run === run : title === undefined || typeof state.title !== 'string' || title === state.title);
+  for (const t of head.titles) {
+    const close = /^(?:baton-(.+)-|baton · (.+) · )(?:final|ci|steps|close)$/.exec(t);
+    if (close) {
+      if (ours(close[1], [run12], close[2])) return state.current ?? parts.at(-1)?.id ?? null;
+      continue;
+    }
+    const plan = state.sessions === 'per-plan' ? /^(?:baton-(.+)|baton · (.+))$/.exec(t) : null;
+    if (plan && ours(plan[1], [run, run12], plan[2])) return parts[0]?.id ?? null;
+  }
+  return null;
+}
 
 /** Which transcripts belong to whom: [{ file, role: 'coordinator'|'implementer', part }]. */
 export function findTranscripts(state, { projects = null, coordinatorTitles = [], extra = [] } = {}) {
@@ -154,8 +185,8 @@ export function findTranscripts(state, { projects = null, coordinatorTitles = []
     if (head.titles.some((t) => coordinatorTitles.includes(t))) { add(file, 'coordinator'); continue; }
     if (!head.named) continue;
     const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t === startName(state, p) || t.endsWith(` · ${p.id}`)));
-    if (part) add(file, 'implementer', part.id);
-    else if (head.titles.some((t) => CLOSE_SESSION.test(t))) add(file, 'implementer', state.current ?? parts.at(-1)?.id ?? null);
+    const id = part ? part.id : runSession(state, head, parts);
+    if (id) add(file, 'implementer', id);
   }
   return found;
 }
