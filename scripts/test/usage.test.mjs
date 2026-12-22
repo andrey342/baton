@@ -155,3 +155,22 @@ test('the command line prints the JSON, and says the coordinator was not found w
   assert.equal(spawnSync(process.execPath, [script, stateFile, '--bogus', 'x'], { encoding: 'utf8' }).status, 2);
   assert.equal(spawnSync(process.execPath, [script], { encoding: 'utf8' }).status, 2);
 });
+
+test("a session for the close's work counts once, and the part's first session is still found (D-104)", () => {
+  const { projects, state } = lab();
+  const proj = path.join(projects, 'C--repo');
+  const start = { type: 'queue-operation', content: 'Read C:/repo/.baton/runs/demo-run/implementer.md, then baton · final review: root' };
+  const put = (file, name, id) => fs.writeFileSync(path.join(proj, `${file}.jsonl`), jsonl([start, { type: 'custom-title', customTitle: name }, msg(id, 'claude-opus-5-5')]));
+  put('f1', 'baton · Demo · final', 'f1'); // a card's, named from its title; gone since, and in no field of the state but replacedSessions
+  put('s1', 'baton-demo-run-steps', 's1');
+  const b = state.parts[1];
+  Object.assign(b, { session: { id: 'local_s1', name: 'baton-demo-run-steps', transcript: path.join(proj, 's1.jsonl') }, replacedSessions: ['local_b1', 'local_b2', 'local_f1'] });
+  const u = usage({ ...state, current: 'B' }, { projects });
+  assert.equal(u.parts.B.transcripts, 4, 'its two sessions, one of them found by name alone, and the two of the close');
+  cents(u.parts.B.implementer.usd, 4 * 24);
+  // Part A's live session taking the close's work is one transcript, and counts once.
+  Object.assign(b, { session: { id: 'local_a', name: 'baton-demo-run-a', transcript: path.join(proj, 'a1.jsonl') } });
+  state.parts[0].session.transcript = path.join(proj, 'a1.jsonl');
+  const v = usage({ ...state, current: 'B' }, { projects });
+  assert.deepEqual([v.parts.A.transcripts, v.parts.B.transcripts], [1, 4]);
+});

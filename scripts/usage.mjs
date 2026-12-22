@@ -13,8 +13,9 @@
 // <id>.jsonl changed since the run started whose title (its custom-title or agent-name record) is
 // a part's session name or ends with " · <part>", and whose first lines name the run (its id, as the
 // start prompt's brief path holds it): every one found is that part's, a session the coordinator
-// replaced included. A part's `session.transcript`, when the state has it, is taken as is. The
-// coordinator's chats are found by their title (--coordinator-title, one per chat that led the run,
+// replaced included. One for the close's work (`baton-<run12>-final`, `-ci`, `-steps` or `-close`, or
+// titled so, D-104) is the current part's, whose session it became. A part's `session.transcript`, when
+// the state has it, is taken as is. The coordinator's chats are found by their title (--coordinator-title, one per chat that led the run,
 // as get_session "self" gives it). --transcript adds any other file by hand. A subagent is in
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
 // A review or Critic round run by `claude -p` on an exact model (D-91) is a process of its own, in none of
@@ -25,6 +26,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runId } from './state.mjs';
 
 export class UsageError extends Error {}
 
@@ -122,6 +124,13 @@ function candidates(projects, since) {
   return out;
 }
 
+// A part's session name, as the start gave it: the state's is the close's session once that one took its place (D-104).
+function startName(state, part) {
+  try { return runId(String(state.run), { part: part.id }).session; } catch { return null; }
+}
+
+const CLOSE_SESSION = /^baton(?:-| · ).+(?:-| · )(?:final|ci|steps|close)$/;
+
 /** Which transcripts belong to whom: [{ file, role: 'coordinator'|'implementer', part }]. */
 export function findTranscripts(state, { projects = null, coordinatorTitles = [], extra = [] } = {}) {
   const found = [];
@@ -144,8 +153,9 @@ export function findTranscripts(state, { projects = null, coordinatorTitles = []
     if (!head.titles.length) continue;
     if (head.titles.some((t) => coordinatorTitles.includes(t))) { add(file, 'coordinator'); continue; }
     if (!head.named) continue;
-    const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t.endsWith(` · ${p.id}`)));
+    const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t === startName(state, p) || t.endsWith(` · ${p.id}`)));
     if (part) add(file, 'implementer', part.id);
+    else if (head.titles.some((t) => CLOSE_SESSION.test(t))) add(file, 'implementer', state.current ?? parts.at(-1)?.id ?? null);
   }
   return found;
 }
