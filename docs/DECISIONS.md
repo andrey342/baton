@@ -1405,12 +1405,12 @@ D-59, D-60 and D-62 stay open.
 |---|---|---|
 | `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,746 |
 | `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 17,940 |
-| `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 48,385 |
+| `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 48,695 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 13,760 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
 | `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 25,372 |
 | `reopen.md` | "Reopening a delivered run" | 13,705 |
-| `resume.md` | "Resuming", "Resuming a paused run" | 16,246 |
+| `resume.md` | "Resuming", "Resuming a paused run" | 16,559 |
 | `resources.md` | "Resources" | 4,938 |
 | `deliver.md` | what it held, and "A phase's result" | 58,652 |
 
@@ -1439,11 +1439,12 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes.
   - **With a phase on, the pause is the phase's**: `paused.parts` empty, `from` `closing`, `closing.phase` kept, `current` `done`. On «continúa» or the scheduled wake the run goes back to `closing`, and the phase's own message goes again to its session: `resume.md` names it for each phase, for a session that stopped too. A question of another part (a session opened ahead, in a partial delivery) is kept in `paused.waiting` and asked again beside that message (round 7).
   - **A turn that the limit cut leaves no result block** (round 7), and the coordinator asked twice for the block and escalated, with no reset known and no wake. With no new result, the session's transcript is read first, by the script below: the rule is in "With a phase on", in `start.md`, and "A phase's result" in `deliver.md`, "Reconciling" in `SKILL.md` and «sigue» in `resume.md` send there.
   - **`scripts/limit.mjs` says whether the limit cut a turn** (the Critic's second round, F-1; conduct, for a part too, and changes how D-82 found it). The skills ran `tail -n 3` on `session.transcript`, which nobody has: `get_session` gives no transcript, and the field is null in nearly every state. So no run ever found such a turn by itself. Nor were three lines enough: in the 16 real transcripts that end on the limit, the app writes 0 to 5 lines after its record, and 7 have three or more.
-    - One call: `node limit.mjs <state.json> --part <id> [--session <Claude Code id>]`, and one JSON line, `{ found, transcript, limit, at, resetsAt, words }`. `--session` is `<id>.jsonl` under the app's projects folder, when the event names that id. Else the part's sessions are found as `usage.mjs` finds a run's (D-84: its title records and the run its start names, with functions both scripts now share), under every title they have had, and the one with the latest message counts. A session that holds two parts, and the close's, are found by the part asked for.
-    - `limit` is true only for the app's own record (`isApiErrorMessage`, `error: "rate_limit"`, model `<synthetic>`) as the last `assistant` or `user` message, whatever comes after it: a session that quotes the words, or went on, is not on the limit. `resetsAt` is that record's, in UTC; `words`, the app's message, is all it prints of a transcript.
-    - `limit: true` counts when `at` is not earlier than `lastSentAt`: a record from before the last message is one the run already went on from. `found: false` (exit 0, with the reason) leaves the conduct of a stop as it was, unless the event or the person says it was the limit.
+    - One call: `node limit.mjs <state.json> --part <id> [--session <Claude Code id>]`, and one JSON line, `{ found, transcript, limit, at, resetsAt, words, error }`. `--session` is `<id>.jsonl` under the app's projects folder, when the event names that id. Else the part's sessions are found as `usage.mjs` finds a run's (D-84: its title records and the run its start names, with functions both scripts now share), under every title they have had, and the one with the latest message counts. A session that holds two parts, and the close's, are found by the part asked for.
+    - `limit` is true only for the app's own record of the usage limit as the last `assistant` or `user` message (`isApiErrorMessage`, `error: "rate_limit"`, model `<synthetic>`, not `apiErrorIsTransient`, and `quotaLimits.status` `rejected` or words that begin «You've hit your», since versions up to 2.1.229 wrote no `quotaLimits`), whatever comes after it: a session that quotes the words, or went on, is not on the limit. `resetsAt` is that record's, in UTC; `words`, the app's message, is all it prints of a transcript. The app writes `rate_limit` for other refusals too (a server busy for a moment, a 429 of capacity, a model under high load, 1M context without credits; review round 8, F-1): read as the limit, each would have left the run `paused` with no reset, waiting for the person. They give `limit: false` and their words in `error`, for the line, and the conduct is a stop's.
+    - `limit: true` counts when `at` is not earlier than `lastSentAt`: a record from before the last message is one the run already went on from. For a session just started it is its creation that counts, since `lastSentAt` is written after `start_session` returns (round 8, F-3). `found: false` (exit 0, with the reason) leaves the conduct of a stop as it was, unless the event or the person says it was the limit.
     - A part's own turn that ends with no block makes the same call before the message that asks for it: that turn is the one the limit cuts, and the watchdog never looks at it.
     - `usage.mjs` reads only the start of each file for its titles now, not the whole: over five real runs it finds the same transcripts, four to six times faster.
+    - «sigue» for a part the limit cut has its own sentence in step 3 of "Resuming", in `resume.md` (round 8, F-2): the reset still ahead, the pause; past or not known, the message goes in that turn, with no `stalled` and no push.
   - **The phase's message after a `paused` result names `pause-<current>.md`**, when it exists, and a new session's prompt does too: it started blind without it (the same round, F-3).
   - **A part that ended stays `done`.** Nothing reopens one: `next` and `done` already refused it, a retry or a replan is of a part not done, and what is found later is a `FIX-<n>`. In a state of 0.7.0 `state.mjs` refuses `paused` or `working` on it, and its id in `paused.parts`, with what to write instead. In one from before, what 0.6 left or still writes is mended at once, `done` and out of the pause, and the output says so (`repaired`): a phase it paused goes on.
   - **The machine check does not run before a session for a phase's work.** It holds a part that has not started, and the same work sent to the live session never had a check. `start.md` and `hooks.md` say so, and the script refuses a `machine` wait on a part already done, which would have left the run with no phase.
@@ -1458,21 +1459,21 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes.
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
 | a turn end that needs no reads | 184,726 | 53,746 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **129,129** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 120,071 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 134,067 | and `resources.md` \* |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **129,439** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 120,381 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 134,377 | and `resources.md` \* |
 | a `done`, and the pause waits for the person | 184,726 | 71,686 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 133,831 | `done.md`, `start.md`, `stops.md` \* |
+| a `done`, and a delegated pause with work | 184,726 | 134,141 | `done.md`, `start.md`, `stops.md` \* |
 | the last part's `done` | 239,667 | 130,338 | `done.md`, `deliver.md` |
 | the final review's `done`, with a `closing` | 254,756 | 145,502 | `deliver.md`, `close.md`, `done.md` |
 | another result while a phase is on, with a `closing` | 254,756 | 127,562 | `deliver.md`, `close.md` |
 | a `question`, `blocked` or `failed` | 184,726 | 67,506 | `stops.md` |
-| a result `paused` for the usage limit; a card's first event | 184,726 | 102,131 | `start.md` |
+| a result `paused` for the usage limit; a card's first event | 184,726 | 102,441 | `start.md` |
 | the person's word | 184,726 | 79,118 | `answer.md` |
-| the same, and a part starts | 184,726 | 145,443 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 141,208 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 95,364 | `resume.md`, `answer.md` |
-| the usage limit's wake | 184,726 | 118,377 | `resume.md`, `start.md` |
+| the same, and a part starts | 184,726 | 145,753 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 141,518 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 95,677 | `resume.md`, `answer.md` |
+| the usage limit's wake | 184,726 | 119,000 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
 - **Tests**, in `scripts/test/skills.test.mjs`: no file of `skills/event/` passes 60,000 characters; its map of sections is what the files hold (each title opens a heading, a paragraph or a point in its file and in no other, and no `##` is missing from it); and each quoted mention of one of those titles in `skills/`, `prompts/`, `agents/`, `templates/`, `scripts/` and the README names, beside it, the file that holds it. `/baton:event` names only `SKILL.md`. A title written with no quotes right after a file that is not its own fails too («skills/event/SKILL.md, Archiving sessions», which `templates/baton.json` had: F-1). Three more keep the table of answers true: each kind of `WAITING_KINDS` has its row, with files that exist; each button a question of the event skill offers is in it; and each row is there once, with the first file it names (rounds 2 and 3). Two more hold the paragraph's cases with the sessions ahead (rounds 3 and 4), and step 1's files by `closing.phase` (round 4); one more, the status beside each null (round 5); two, the usage limit in a phase and the phrase «whole in this conversation», which every file read once uses (the Critic's round); one, that `limit.mjs` is what the files call, with `scripts/test/limit.test.mjs` for the script, on made-up transcripts (its second round); `scripts/test/state.test.mjs` holds the routes that keep the phase and those that end it. Outside the check of mentions: the README's list for a 0.6.0 run, which names 0.6.0's sections, and the mentions of an equal title of another text, listed in the test. It does not see a reference without the title («above», «step 2», «check 3b»): those were read one by one from the list of a one-off script.

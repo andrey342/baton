@@ -43,18 +43,37 @@ test("the app's record is found with 0, 2 and 5 lines of its own after it", () =
     const { file, transcript, ...out } = lab({ a1: session(limit(T(5)), ...trailing.slice(0, n)) }).part();
     assert.equal(file, 'a1', `${n} lines`);
     assert.ok(path.isAbsolute(transcript));
-    assert.deepEqual(out, { found: true, limit: true, at: T(5), resetsAt: '2026-12-22T03:00:00.000Z', words: WORDS }, `${n} lines`);
+    assert.deepEqual(out, { found: true, limit: true, at: T(5), resetsAt: '2026-12-22T03:00:00.000Z', words: WORDS, error: null }, `${n} lines`);
   }
 });
 
 test('a session that quotes the words, or went on after the limit, is not on it, and nothing of what it said is printed', () => {
-  const none = { found: true, limit: false, resetsAt: null, words: null };
+  const none = { found: true, limit: false, resetsAt: null, words: null, error: null };
   const of = (...rows) => { const { file, transcript, at, ...out } = lab({ a1: session(...rows, ...trailing) }).part(); return [at, out]; };
   assert.deepEqual(of(said(T(5), `${WORDS} {"isApiErrorMessage":true,"error":"rate_limit"}`)), [T(5), none]);
   assert.deepEqual(of(limit(T(5)), asked(T(6)), said(T(7))), [T(7), none]);
   assert.deepEqual(of(limit(T(5)), asked(T(6))), [T(6), none]);
-  // Another error of the app's is not the limit.
-  assert.deepEqual(of(limit(T(5), { error: 'authentication_failed' })), [T(5), none]);
+});
+
+test("the app's other refusals, `rate_limit` too, are not the usage limit, and their words are told apart; the limit is, with `quotaLimits` or without", () => {
+  const record = (text, more) => limit(T(5), { quotaLimits: undefined, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] }, ...more });
+  const of = (text, more) => { const { limit: is, words, error } = lab({ a1: session(record(text, more), ...trailing) }).part(); return [is, words, error]; };
+  for (const [text, more] of [
+    ['API Error: Server is temporarily limiting requests (not your usage limit)', { apiErrorIsTransient: true }],
+    ['API Error: Request rejected (429) · this may be a temporary capacity issue', {}],
+    ['Opus is experiencing high load. Try another model.', { quotaLimits: { status: 'allowed' } }],
+    ['API Error: Usage credits required for 1M context', {}],
+    ['Invalid API key', { error: 'authentication_failed' }],
+  ]) assert.deepEqual(of(text, more), [false, null, text], text);
+  assert.deepEqual(of("You've hit your session limit · resets 3am (UTC)", {})[0], true);
+  for (const which of ['session', '5-hour', 'weekly', 'Fable']) {
+    const words = `You've hit your ${which} limit · resets Dec 21, 10pm (UTC)`;
+    assert.deepEqual(of(words, { quotaLimits: { status: 'rejected', resetsAt: RESET } }), [true, words, null], which);
+    assert.deepEqual(of(words, {}), [true, words, null], `${which}, no quotaLimits`);
+  }
+  // The app's status is enough when it words the limit otherwise.
+  assert.equal(of('Limit reached', { quotaLimits: { status: 'rejected', resetsAt: RESET } })[0], true);
+  assert.equal(of("You've hit your session limit", { quotaLimits: { status: 'rejected' }, apiErrorIsTransient: true })[0], false);
 });
 
 test('a limit whose reset is past is still told, with its time; a record with no reset gives null', () => {

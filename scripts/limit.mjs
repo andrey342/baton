@@ -4,10 +4,12 @@
 //   node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--projects <dir>]
 //
 // Prints one JSON line, exit 0:
-//   { "found": true, "transcript", "limit", "at", "resetsAt", "words" }
+//   { "found": true, "transcript", "limit", "at", "resetsAt", "words", "error" }
 //   { "found": false, "reason" }     no transcript of that session, or none that can be read
-// `limit` is true only when the session's last message is the app's own record of the limit, never for a session
-// that quotes its words, nor for one that went on after it. `at` is the time of that last message. `resetsAt` is the
+// `limit` is true only when the session's last message is the app's own record of the usage limit, never for a session
+// that quotes its words, nor for one that went on after it. The app writes `error: "rate_limit"` for other refusals
+// too (a server busy for a moment, a 429 of capacity, a model under high load, 1M context without credits): those,
+// as any other error of the app, give `limit: false` and their words in `error`, null otherwise. `at` is the time of that last message. `resetsAt` is the
 // reset, in UTC, past or ahead: the caller compares it with the time; null when the record has none. `words` is the
 // app's message («You've hit your … limit · resets …»), null when `limit` is false. Wrong arguments: exit 2.
 //
@@ -43,15 +45,20 @@ export function lastMessage(file) {
   return null;
 }
 
-/** What a transcript's last message says of the limit: { limit, at, resetsAt, words }. */
+/** What a transcript's last message says of the limit: { limit, at, resetsAt, words, error }. */
 export function readLimit(record) {
-  const limit = record?.type === 'assistant' && record.isApiErrorMessage === true && record.error === 'rate_limit' && record.message?.model === '<synthetic>';
   const at = typeof record?.timestamp === 'string' ? record.timestamp : null;
-  if (!limit) return { limit: false, at, resetsAt: null, words: null };
-  const reset = new Date(Number.isFinite(record.quotaLimits?.resetsAt) ? record.quotaLimits.resetsAt * 1000 : NaN);
+  const none = { limit: false, at, resetsAt: null, words: null, error: null };
+  if (record?.type !== 'assistant' || record.isApiErrorMessage !== true || record.message?.model !== '<synthetic>') return none;
   const content = record.message.content;
-  const words = Array.isArray(content) ? content.map((c) => c?.text).filter((t) => typeof t === 'string').join('\n') : content;
-  return { limit, at, resetsAt: Number.isNaN(reset.getTime()) ? null : reset.toISOString(), words: typeof words === 'string' && words ? words : null };
+  const text = Array.isArray(content) ? content.map((c) => c?.text).filter((t) => typeof t === 'string').join('\n') : content;
+  const words = typeof text === 'string' && text ? text : null;
+  // Claude Code 2.1.229 and before wrote the limit with no `quotaLimits`, so there its words tell it.
+  const limit = record.error === 'rate_limit' && record.apiErrorIsTransient !== true
+    && (record.quotaLimits?.status === 'rejected' || /^You['’]ve hit your /.test(words ?? ''));
+  if (!limit) return { ...none, error: words ?? String(record.error ?? 'unknown') };
+  const reset = new Date(Number.isFinite(record.quotaLimits?.resetsAt) ? record.quotaLimits.resetsAt * 1000 : NaN);
+  return { ...none, limit, resetsAt: Number.isNaN(reset.getTime()) ? null : reset.toISOString(), words };
 }
 
 /** The transcripts a Claude Code session id names, one per project folder that holds it. */

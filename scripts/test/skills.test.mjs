@@ -256,8 +256,11 @@ test('whose turn an end is goes by `closing.phase`, never by the status `closing
 test("whether a session stopped on the usage limit is `limit.mjs`'s to say, never a `tail` of a path nobody has (the Critic of part 5, round 2, D-107)", () => {
   for (const [f, text] of Object.entries(texts)) assert.doesNotMatch(text, /\btail -n|last lines of its transcript/, f);
   const rule = texts['start.md'].split("**The account's usage limit** (36")[1].split('- **The writes:**')[0];
-  assert.match(rule, /`node "PLUGIN\/scripts\/limit\.mjs" "<runDir>\/state\.json" --part <X>`[^\n]*`--session <id>`[^\n]*`\{ found, transcript, limit, at, resetsAt, words \}`/);
-  assert.match(rule, /\*\*`limit: true`, with `at` not earlier than `lastSentAt`:\*\*/);
+  assert.match(rule, /`node "PLUGIN\/scripts\/limit\.mjs" "<runDir>\/state\.json" --part <X>`[^\n]*`--session <id>`[^\n]*`\{ found, transcript, limit, at, resetsAt, words, error \}`/);
+  assert.match(rule, /\*\*`limit: true`, with `at` not earlier than `lastSentAt`\*\* \(than the session's creation[^\n]*when its `start_session` is the last thing sent/);
+  assert.match(rule, /`error` holds the app's words[^\n]*no reset is waited for/);
+  // «sigue» for a part the limit cut (round 8).
+  assert.match(texts['resume.md'], /says the usage limit cut its last turn[^\n]*still ahead, the pause of that section, and nothing is sent; past, or not known, that same message goes in this turn[^\n]*no `stalled` and no push/);
   assert.match(rule, /`found: false`[^\n]*not this case[^\n]*with the reset they give/);
   // A part's own turn that ended with no block may be the limit's too: the call goes before the message that asks for it.
   assert.match(rule, /the part's own turn that ended with no new result[^\n]*before «end your turn with the baton-result block»/);
