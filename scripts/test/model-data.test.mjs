@@ -128,7 +128,7 @@ test('the ids and aliases are the same in model-data.md, models.md and start.md'
   assert.deepEqual(ids(MODELS.match(/^Models \(.*$/m)[0]), want, 'models.md');
   assert.deepEqual(ids(read('skills/event/start.md').match(/^- `model` and `effort` of the part's approved.*$/m)[0]), want, 'start.md');
   // The ids that a round on an exact model takes to the Agent tool first (10c, D-110).
-  const which = read('prompts/implementer.md').match(/^\*\*Which way it runs\.\*\*(.*?) are what their aliases give/m)[1];
+  const which = read('prompts/implementer.md').match(/^\*\*Which way it runs\.\*\*(.*?) are what their aliases give today/m)[1];
   assert.deepEqual([...which.matchAll(/`(claude-[\w-]+)`/g)].map((m) => m[1]).sort(), models.map((m) => m.id).sort(), 'implementer.md');
   for (const { name } of models) assert.ok(MODELS.includes(`**${name}:**`), `models.md: no starting point for ${name}`);
 });

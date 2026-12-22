@@ -11,7 +11,9 @@
 // opens with a verdict line, its `Model:` line is the row's id, every answer the transcript holds is of that model
 // (Claude Code may go on with another when a filter of the model stops a request), and each request had the row's
 // effort. Then it writes the answer to --out as `check` does: from the transcript, since the tool's result gives it
-// indented, or not at all. A round that a usage limit stopped exits 1 with the limit's words in `limit`.
+// indented, or not at all. A round that a usage limit stopped exits 1 with the limit's words in `limit`. One whose
+// subagent has not ended exits 3, with what it is on in `atWork`: wait and check again. After 20 minutes with nothing
+// new in its transcript the subagent is taken as dead, and the round as it stands: exit 1 when it holds no verdict.
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
 // (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
 // ~/.claude), and exits 0 only when the round can
@@ -62,14 +64,30 @@ export function subagentFile(ref, projects) {
   return found.sort((a, b) => mtime(b) - mtime(a))[0] ?? null;
 }
 
-/** Checks the transcript of a round run by the Agent tool against the row (D-110): the fields of `checkRun`, with `answers` per model and `limit`. */
-export function checkSubagent(transcript, { model, effort = null } = {}) {
+/** Minutes with no new line in its transcript after which a subagent that has not ended is taken as dead: of 662 reviewers' transcripts, none was quiet for more than 13.6 between a call and its result (D-110). */
+export const SILENT_MINUTES = 20;
+
+/** The minutes since a transcript's last line: the later of its last timestamp and the file's own time. */
+export function silentMinutes(transcript, fileTime = 0, now = Date.now()) {
+  const times = rowsOf(transcript).map((d) => Date.parse(d.timestamp)).filter(Number.isFinite);
+  return Math.max(0, Math.round((now - times.reduce((a, b) => Math.max(a, b), fileTime)) / 6e4));
+}
+
+/**
+ * Checks the transcript of a round run by the Agent tool against the row (D-110): the fields of `checkRun`, with
+ * `answers` per model, `limit` and `atWork`. A subagent has ended when it handed its answer back, when its last
+ * answer closed the turn, or when the app wrote an error or an interruption in its place. Until then `atWork` says
+ * what it is on, and nothing else is judged, unless its transcript has been quiet for SILENT_MINUTES.
+ */
+export function checkSubagent(transcript, { model, effort = null, silent = 0 } = {}) {
   if (!model) throw new UsageError('subagent needs --model <the row\'s model id>');
   const problems = [];
   const answers = new Map(); // a message's id → its model: one answer is a line per block
   const efforts = new Set();
   const calls = new Map(); // a tool call's id → its tool and command, for the denied ones
-  const out = { ok: false, problems, verdict: null, modelLine: null, models: [], answers: {}, usd: null, effort: null, limit: null, denials: [], text: null };
+  const out = { ok: false, problems, verdict: null, modelLine: null, models: [], answers: {}, usd: null, effort: null, limit: null, atWork: null, denials: [], text: null };
+  let on = 'its first answer'; // what a subagent that has not ended is on; null once it has
+  let cut = false; // the app wrote an error or an interruption in the answer's place
   let handback = null;
   let last = { id: null, text: '' };
   let usd = 0;
@@ -77,11 +95,13 @@ export function checkSubagent(transcript, { model, effort = null } = {}) {
     if (d.type === 'api-request' && typeof d.params?.output_config?.effort === 'string') efforts.add(d.params.output_config.effort);
     const blocks = Array.isArray(d.message?.content) ? d.message.content : [];
     if (d.type === 'user' && d.toolDenialKind) for (const b of blocks) if (calls.has(b.tool_use_id)) out.denials.push(calls.get(b.tool_use_id));
+    if (d.type === 'user' && blocks.some((b) => b.type === 'text' && /^\[Request interrupted/.test(b.text))) [on, cut] = [null, true];
     if (d.type !== 'assistant') continue;
     const said = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
     if (d.message.model === '<synthetic>') {
       // What the app writes in the model's place: an error, a limit reached among them.
       out.limit = d.error === 'rate_limit' ? said || 'a usage limit was reached' : out.limit;
+      [on, cut] = [null, true];
       continue;
     }
     out.limit = null;
@@ -89,11 +109,16 @@ export function checkSubagent(transcript, { model, effort = null } = {}) {
       answers.set(d.message.id, d.message.model);
       usd += messageCost(d.message.usage, d.message.model);
     }
+    // A line of an answer still being written has no stop_reason, or `tool_use` when a call follows.
+    const stop = d.message.stop_reason;
+    on = handback !== null || (stop && stop !== 'tool_use') ? null : 'its next answer';
+    cut = false;
     if (said) last = { id: d.message.id, text: last.id === d.message.id ? last.text + said : said };
     for (const b of blocks) {
       if (b.type !== 'tool_use') continue;
       calls.set(b.id, `${b.name}${b.input?.command ? `: ${b.input.command}` : ''}`);
-      if (b.name === 'SubagentHandback' && typeof b.input?.message === 'string') handback = b.input.message;
+      on = calls.get(b.id);
+      if (b.name === 'SubagentHandback' && typeof b.input?.message === 'string') [handback, on] = [b.input.message, null];
     }
   }
   for (const m of answers.values()) out.answers[m] = (out.answers[m] || 0) + 1;
@@ -101,7 +126,16 @@ export function checkSubagent(transcript, { model, effort = null } = {}) {
   out.usd = answers.size ? Math.round(usd * 1e4) / 1e4 : null;
   out.effort = efforts.size ? [...efforts].join(', ') : null;
   out.text = handback ?? last.text;
-  Object.assign(out, answerHead(out.text));
+  const head = answerHead(out.text);
+  // A turn closed with no verdict may go on: a subagent waits so for a command it left in the background.
+  if (!on && !cut && handback === null && !head.verdict) on = 'a turn it closed with no verdict';
+  if (on && silent < SILENT_MINUTES) {
+    out.atWork = { on, silentMinutes: silent };
+    problems.push(`still at work, on ${on}, its transcript's last line ${silent} min ago: wait and check again; this is no failed round`);
+    return out;
+  }
+  Object.assign(out, head);
+  if (on && !out.verdict) problems.push(`the subagent died: on ${on}, with nothing new in its transcript for ${silent} min`);
   if (out.limit) problems.push(`a usage limit stopped the round: «${out.limit}». It is not run again: at Fable's own limit the line's reserve takes the round ("Fable's limit" in implementer.md); the account's pauses the part`);
   if (!out.verdict) problems.push('the answer has no verdict: its first line is not «Verdict: OK|NO|BLOCKED|PASS|FAIL»');
   if (out.modelLine !== model) problems.push(`the answer's Model: line is ${out.modelLine ?? 'missing'}, not the row's ${model}`);
@@ -228,11 +262,11 @@ export function main(argv) {
       if (o.out && fs.existsSync(o.out)) throw new UsageError(`${o.out} exists: a review file is never written over`);
       const row = { model: o.model, effort: o.effort ?? null };
       const text0 = fs.readFileSync(source, 'utf8');
-      const r = cmd === 'check' ? checkRun(text0, { ...row, projects }) : { transcript: source, ...checkSubagent(text0, row) };
+      const r = cmd === 'check' ? checkRun(text0, { ...row, projects }) : { transcript: source, ...checkSubagent(text0, { ...row, silent: silentMinutes(text0, mtime(source)) }) };
       const { text, ...shown } = r;
       if (r.ok && o.out) fs.writeFileSync(o.out, text.endsWith('\n') ? text : `${text}\n`, { flag: 'wx' });
       process.stdout.write(`${JSON.stringify({ ...shown, written: r.ok && o.out ? o.out : null }, null, 1)}\n`);
-      return r.ok ? 0 : 1;
+      return r.ok ? 0 : r.atWork ? 3 : 1;
     }
     if (cmd === 'agent') {
       const o = options(rest, ['--out']);
