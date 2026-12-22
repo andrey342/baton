@@ -1362,3 +1362,37 @@ D-59, D-60 and D-62 stay open.
   - `/baton:event` ("Logging findings") and `deliver.md` step 0 give `--state` and say what exit 2 asks. `repeated` still reads any register given.
 - **Tests:** `usage.test.mjs` (5.6 at its list price, each cache read), `delivery.test.mjs` (an empty local part, a `.md` address), `findings.test.mjs` (another path, no `--state`, a link, a run under `.claude/runs`).
 - **Not seen live:** no part of a baton run has run on 5.6 yet; `get_session` of each session and each review's `Model:` line will show it in the next run.
+
+**D-106 · The 0.6.1 round in the lab, seen whole at the first try for 5.32 USD, and the README and the design brought to 0.6.1, with what a 0.6.0 run that cannot restart applies by hand (0.6.1, part 4).** Origin: `docs/PLAN-0.7.es.md` part 4. `state.mjs`'s tests show what the script prints and refuses. The round shows what a coordinator does with it. Its record, with the line of each transcript, is `lab-0.6.1.md` in the plan's run folder.
+
+- **The lab** is 0.6's (D-102), in a copy, with a stub that fails the way the app fails: each answer it gave in the round has the app's words, taken from this machine's transcripts.
+  - An automated turn's start is refused in one of two ways: with the words for an automated turn and its card taken (0.5's run, 2026-12-10T22:57Z), or with Remote Control's and its card refused too (`r1-kit-ia`, 2026-12-21T00:08:54Z; the card's answer, `r0-kit-ia`, 2026-12-16T22:06:36Z). That second card's refusal is a result, not an error.
+  - The exact label is asked in the five tools. The app was seen to deny only two of them without it (D-104), so for the other three the stub is stricter than the app.
+  - The coordinator, `claude -p` on Sonnet 5.6 high, had no `PushNotification`. Three parts: A and B on Haiku, C on Sonnet xhigh.
+- **What was seen**, each point of the plan:
+
+| Item | In the round |
+|---|---|
+| 0 (a) | after the launch the coordinator's conversation started over empty; at A's end it loaded `/baton:event` with the Skill tool, and then read |
+| 1 | B's start refused, its card proposed, the run `waiting` with its `taskId`. C's start and card refused: 46 s after its `next`, C was in B's live session, set to its model and emptied |
+| 13 | 6 calls of the five tools, each with the label at the first try; no denial |
+| 5 | `archiveDue` named A's session at C's `next`, and it was archived in that event; the STATE that wrote `closedAt` named none |
+| 15 (a) | B's `waiting` carried `push: "no tool"`, and no later STATE printed `pushDue` |
+| 15 (b) | `quota: "push"` at 8 wakes, `wakePushedAt: 8` written, and `quota: null` after it, at 8 and at 9 |
+| 2 (a) | with the chat at `high` and C at `xhigh`, the note first recommended launching again from a chat at `xhigh` |
+
+- **What the lab helped with.** Eight of the twelve wakes were A's last turn end given again while B's card waited, which is how a round of three parts reaches 8 and 9. `stop_session` and `set_session_effort` came from the person's «para» and «sigue, y sube la sesión de C a xhigh».
+- **Not seen, and why.**
+  - A skill cut by a compaction: the conversation was started over, not compacted.
+  - `startChain`, `startBelow` and `pushDue` printed, and the refusal of a silent wait: the coordinator gave no cause for them. The tests cover each.
+  - The demand of `coordinator` at a start from an automated turn: B's went by its card and C's by message. It was seen at the launch.
+  - The app's approval of a raise, a push that arrives, and a running turn stopped: the app was a stub.
+  - A review by `claude -p` and its gates (10 a), the `Monitor` (8 a), a session for the close's work: the plan had none. The next real run shows them.
+- **The cost:** 5.32 USD by `scripts/usage.mjs`, with each transcript named by hand. Coordinator 4.12 (77 %), implementers 1.02 (19 %), reviewers 0.17 (3 %). A quiet wake cost 0.05 to 0.06.
+- **The README.** «What 0.6.1 fixes» with the round, «Upgrading» from 0.6.0, «Limits of the app» with the raise's approval, the label, the cut skill and the card refused without an error, and the round's cost. `docs/DESIGN.es.md` has its 0.6.1 section, and its lines on `archive_session`'s first call and on a `cd` before git say what D-104 changed.
+- **What a 0.6.0 run applies by hand** is a list of 14 points in «Upgrading», for a coordinator with the 0.6.0 skill in front. Each field it writes was tried on 0.6.0's scripts (`5d749f1`), which decided four of them:
+  - `waiting.push` is kept as written, so the list asks for it, and a later update does not notify twice;
+  - `inventory` and `startEffort` are taken and dropped, so the inventory's answer goes in a row and `startEffort` is not asked for;
+  - `findings.mjs log` refuses `--state`, so the list gives the register's path rule alone;
+  - the `session` event of a close's session writes its `actual` over the model the part ran on, so the list leaves `actual` out.
+- **An update does not reach the run's copies.** `implementer.md`, `reviewer.md` and the brief are copied at the launch, and the `upgrade` step (D-101) does not refresh them. So what D-104 changes for the sessions reaches a run launched by 0.6.0 only through `settled.md`: point 11 of the list, which «Upgrading» gives for an updated run too. Whether the `upgrade` step should do it is left for 0.7.
