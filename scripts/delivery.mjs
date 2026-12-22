@@ -349,11 +349,20 @@ export function classifyChecks({ status, stdout, stderr }, fast = FAST_SECONDS) 
     return { name: c.name, workflow: c.workflow || null, bucket: c.bucket, notRun: why !== null, ...(why ? { why } : {}) };
   });
   if (!checks.length) return { state: 'none', reason: 'no checks reported', checks };
+  // What ran and failed is red whatever the others did, and then a cancelled one is what that failure
+  // stopped (a matrix's fail-fast), not a job that did not run (D-111).
+  const real = checks.filter((c) => c.bucket === 'fail' && !c.notRun);
+  if (real.length) for (const c of checks) if (c.bucket === 'cancel') { c.notRun = false; delete c.why; }
+  const found = { failed: real.map((c) => c.name), pending: checks.filter((c) => c.bucket === 'pending' && !c.notRun).map((c) => c.name) };
+  const also = real.length ? `; failed: ${found.failed.join(', ')}` : '';
   const notRun = checks.filter((c) => c.notRun);
-  if (notRun.length) return { state: 'unavailable', reason: `${notRun.length} of ${checks.length} checks did not run: ${notRun.map((c) => `${c.name} (${c.why})`).join(', ')}`, checks };
+  if (notRun.length) return { state: 'unavailable', reason: `${notRun.length} of ${checks.length} checks did not run: ${notRun.map((c) => `${c.name} (${c.why})`).join(', ')}${also}`, ...found, checks };
   const failed = checks.filter((c) => c.bucket === 'fail' || c.bucket === 'cancel');
-  if (failed.length) return { state: 'fail', reason: `failed: ${failed.map((c) => c.name).join(', ')}`, checks };
-  if (checks.some((c) => c.bucket === 'pending')) return { state: 'pending', reason: 'still running', checks };
+  if (failed.length) {
+    const names = (real.length ? real : failed).map((c) => c.name);
+    return { state: 'fail', reason: `failed: ${names.join(', ')}`, ...found, failed: names, checks };
+  }
+  if (found.pending.length) return { state: 'pending', reason: 'still running', ...found, checks };
   return { state: 'pass', reason: 'every check passed or was skipped', checks };
 }
 
@@ -370,7 +379,7 @@ const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0
 
 /**
  * Each pull request's CI. One deadline for the whole call, `wait` seconds (critic-8-r1 F-01): each round
- * asks every repo still `pending`, or still `none` (a push of seconds ago whose workflows GitHub has not
+ * asks every repo with a check still running (and none red yet), or still `none` (a push of seconds ago whose workflows GitHub has not
  * queued yet: critic-8-r1 F-03), and the next round comes after `interval` while time is left.
  */
 export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_SECONDS } = {}) {
@@ -382,14 +391,15 @@ export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_S
   let open = prs;
   for (;;) {
     for (const pr of open) repos[pr.name] = { pr: Number(pr.ref), ...classifyChecks(runGh(gh, pr.path, ['pr', 'checks', pr.ref, '--json', CHECK_FIELDS]), fast) };
-    open = open.filter((pr) => ['pending', 'none'].includes(repos[pr.name].state));
+    open = open.filter((pr) => { const r = repos[pr.name]; return r.state === 'none' || (r.pending?.length > 0 && !r.failed.length); });
     if (!open.length || (Date.now() - started) / 1000 + interval > wait) break;
     sleep(interval);
   }
-  const those = (state) => Object.keys(repos).filter((n) => repos[n].state === state);
-  const unavailable = those('unavailable');
-  // `red` and `pending` are what the delivery's line says and proposes (step 4b of deliver.md, D-111).
-  return { ciUnavailable: unavailable.length > 0, unavailable, red: those('fail'), pending: those('pending'), repos };
+  const those = (test) => Object.keys(repos).filter((n) => test(repos[n]));
+  const unavailable = those((r) => r.state === 'unavailable');
+  // `red` and `pending` are what the delivery's line says and proposes (step 4b of deliver.md, D-111), by the
+  // checks themselves: a repo with one that did not run may have one red and one still running too.
+  return { ciUnavailable: unavailable.length > 0, unavailable, red: those((r) => r.failed?.length > 0), pending: those((r) => r.pending?.length > 0 && !r.failed.length), repos };
 }
 
 /** The folders `head` deleted from `base`, each under no other one. */

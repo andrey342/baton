@@ -228,6 +228,25 @@ test('classifyChecks: unavailable, fail, pending, pass, none and error', () => {
   assert.deepEqual(classifyChecks(answer(null, 4, 'To get started with GitHub CLI, please run:  gh auth login\n')).state, 'error');
 });
 
+test('checks: what ran and failed is red beside one that did not run, and a cancelled sibling of it ran (F-2 of the review of part 9, D-111)', () => {
+  const of = (...l) => classifyChecks({ status: 1, stdout: JSON.stringify(l), stderr: '' });
+  // `lint` dead in 4 s: the CI is unavailable for the replica, and `test` is red all the same.
+  const both = of(check('lint', 'fail', 4), check('test', 'fail', 120));
+  assert.deepEqual([both.state, both.failed, both.reason], ['unavailable', ['test'], '1 of 2 checks did not run: lint (failed in 4 s); failed: test']);
+  // A matrix's fail-fast: the sibling cancelled at once, or never started.
+  const matrix = of(check('test (20)', 'fail', 120), check('test (22)', 'cancel', 2), check('test (24)', 'cancel', null));
+  assert.deepEqual([matrix.state, matrix.failed], ['fail', ['test (20)']]);
+  assert.ok(matrix.checks.every((c) => !c.notRun && !('why' in c)));
+  // Nothing real failed: cancelled before it ran is still "did not run".
+  assert.deepEqual([of(check('test', 'cancel', 2)).state, of(check('test', 'cancel', 2)).failed], ['unavailable', []]);
+  // One that did not run beside one still running: both are said, and the call goes on asking.
+  const dirs = [tmpDir(), tmpDir()];
+  const { stub, calls } = ghStub({ 7: [{ status: 8, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'pending', null)]) }, { status: 1, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'fail', 90)]) }], 9: { status: 8, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'pending', null)]) } });
+  const r = checks([{ name: 'a', path: dirs[0], ref: '7' }, { name: 'b', path: dirs[1], ref: '9' }], { gh: stub, wait: 0.6, interval: 0.3 });
+  assert.deepEqual([r.unavailable, r.red, r.pending], [['a', 'b'], ['a'], ['b']]);
+  assert.equal(calls().filter((c) => c.args[2] === '7').length, 2);
+});
+
 /** A gh that answers `pr checks <n>` from answers.json next to it, and logs each call. */
 function ghStub(answers) {
   const dir = tmpDir();
