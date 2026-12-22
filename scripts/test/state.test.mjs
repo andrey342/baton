@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, atLeast, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -2436,6 +2436,13 @@ test('the usage limit in a phase pauses the phase and not the part, and «contin
     refused({ set: limitOf('closing', ['B']) });
     refused({ parts: { B: { status: 'working' } } });
   }
+  // A partial delivery whose limit falls while a session opened ahead for B asks: its question waits in the pause, and stands again beside the phase.
+  const asks = { kind: 'blocked', part: 'B', question: 'q', push: LATER };
+  const partial = applyEvent(applyEvent(doneA(), { event: 'update', set: { status: 'closing', 'closing.phase': 'deliver' } }, { now: LATER }), { event: 'update', set: { status: 'waiting', waiting: asks } }, { now: LATER });
+  applyTo(partial, { event: 'update', wake: true, set: limitOf('closing', [], partial.waiting) }, LATER2);
+  assert.deepEqual([readBack().status, readBack().waiting, readBack().paused.waiting.part, readBack().closing.phase], ['paused', null, 'B', 'deliver']);
+  applyTo(readBack(), { event: 'update', person: 'continúa', sent: 1, set: { status: 'waiting', waiting: { ...partial.waiting, push: '$now' }, paused: null } }, AFTER_LIMIT);
+  assert.deepEqual([readBack().status, readBack().waiting.part, readBack().current, readBack().closing.phase], ['waiting', 'B', 'A', 'deliver']);
   // A part that has not ended is paused and goes on as ever.
   applyTo(runningState(), { event: 'update', set: limitOf('running', ['A']), parts: { A: { status: 'paused' } } }, LATER2);
   assert.equal(partOf(readBack(), 'A').status, 'paused');
@@ -2459,6 +2466,8 @@ test('a part ended that 0.6 left "paused" or "working" in a phase is done again 
     // Continued already under 0.6.1: the part "working" under a phase; a quiet wake, or the `upgrade`, is its first event.
     const gone = { ...structuredClone(s), status: 'closing', waiting: null };
     partOf(gone, 'B').status = 'working';
+    // It is mended before the event is read: a second `done` of it is refused, as of any part done.
+    assert.throws(() => applyTo(gone, { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('f') }, rounds: 1, reviewerUsage: USAGE(1) }, AFTER_LIMIT), /part B is "done": only a part at work is done/, what);
     for (const first of [{ event: 'update', wake: true }, { event: 'upgrade', by: 'version', applied: [], pending: [] }]) {
       assert.ok(applyTo(gone, first, AFTER_LIMIT).repaired, what);
       assert.deepEqual([readBack().status, readBack().closing.phase, partOf(readBack(), 'B').status], ['closing', phase, 'done'], `${what}, ${first.event}`);
@@ -2949,10 +2958,16 @@ test('a row may carry its reserve, checked as a row; the Fable question waits on
   const b = partOf(s, 'B');
   b.critic = { model: 'claude-fable-5-2', effort: 'high', skills: [], reason: 'x', reserve: { model: 'opus', effort: 'high' } };
   assert.deepEqual(validateState(s), []);
-  for (const [reserve, said] of [[{ model: 'opus' }, 'critic.reserve.effort'], ['opus high', 'critic.reserve:'], [{ model: 'opus', effort: 'high', reserve: { model: 'haiku', effort: 'low' } }, 'critic.reserve.reserve']]) {
+  for (const [reserve, said] of [[{ model: 'opus' }, 'critic.reserve.effort'], ['opus high', 'critic.reserve:'], [{ model: 'opus', effort: 'high', reserve: { model: 'haiku', effort: 'low' } }, 'critic.reserve.reserve'], [true, 'critic.reserve:']]) {
     const bad = structuredClone(s);
     partOf(bad, 'B').critic.reserve = reserve;
     assert.ok(validateState(bad).some((e) => e.includes(said)), said);
+  }
+  // `false`, the person's refusal of a substitute, only in a row on Fable, by its alias or its id.
+  for (const [model, ok] of [['claude-fable-5-2', true], ['fable', true], ['opus', false]]) {
+    const no = structuredClone(s);
+    partOf(no, 'B').critic = { ...partOf(no, 'B').critic, model, reserve: false };
+    assert.equal(validateState(no).some((e) => e.startsWith('parts.B.critic.reserve')), !ok, model);
   }
   const asked = applyEvent(doneA(s), { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'B' } } }, { now: NOW });
   assert.equal(asked.waiting.kind, 'question');
@@ -2960,8 +2975,8 @@ test('a row may carry its reserve, checked as a row; the Fable question waits on
   const paused = applyEvent(asked, { event: 'update', person: 'Wait for the reset', set: { status: 'paused', waiting: null, paused: { ...readTemplate().pausedExample, next: 'B' } } }, { now: NOW });
   assert.deepEqual(validateState(paused), []);
   // start.md, "A Fable row and its meter": the pause goes back to a run at work, with the answered question gone.
-  const said = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'start.md'), 'utf8').match(/«Wait for the reset»: the run pauses[^\n]*/)[0];
-  for (const words of ['`from: "running"`', 'both `waiting` null', '`parts: []`', '`next` the part', '`pauseAnswered: true`']) assert.ok(said.includes(words), words);
+  const said = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'start.md'), 'utf8').match(/^\| A start \|.*$/m)[0];
+  for (const words of ['`from: "running"`', '`parts: []`', '`next` the part', '`pauseAnswered: true`']) assert.ok(said.includes(words), words);
   assert.deepEqual([paused.paused.from, paused.paused.waiting, paused.paused.parts, paused.paused.pauseAnswered], ['running', null, [], true]);
   const on = applyEvent(applyEvent(paused, { event: 'update', person: 'continúa', set: { status: paused.paused.from, waiting: paused.paused.waiting, paused: null } }, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
   assert.deepEqual([on.status, on.waiting, partOf(on, 'B').status], ['running', null, 'working']);
@@ -3035,7 +3050,7 @@ test('chatBelow: the coordinator\'s effort dropped below a row that has not star
   const start = (effort, over = {}) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort: 'medium', coordinator: { ...COORD, effort }, trace: { start: 'start_session' }, ...over });
   const said = applyTo(launchedState(), start('medium')).chatBelow;
   assert.deepEqual([said.from, said.to, said.rows], ['high', 'medium', [{ part: 'B', row: 'high' }]]);
-  assert.match(said.why, /ask the person to put this chat back.*set_session_effort on "self" only when they ask/);
+  assert.match(applyTo(launchedState(), start('medium', { person: 'sí', trace: { origin: 'person', turn: NOW, start: 'start_session' } })).chatBelow.why, /ask the person to put this chat back.*set_session_effort on "self" only when they ask/);
   // No drop, a drop that stays at the rows, a rise, or an effort nobody knows: nothing.
   const at = (from, to, row = 'high') => {
     const s = launchedState();
@@ -3056,24 +3071,164 @@ test('chatBelow: the coordinator\'s effort dropped below a row that has not star
   assert.equal(applyFile(file, start('medium'), { now: new Date(NOW) }).chatBelow, undefined);
 });
 
-test('raiseDue: in a turn of the person, the part at work below its row; never in an automated one (2b, D-109)', () => {
+test('chatBelow: seen in an automated turn, it is kept for the person\'s next turn (D-109)', () => {
+  const start = (effort) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, startEffort: 'medium', coordinator: { ...COORD, effort }, trace: { origin: 'session', start: 'start_session' } });
+  const mine = (sec) => ({ event: 'update', person: 'sigue', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` } });
+  const on = (file, ev, sec) => applyFile(file, ev, { now: new Date(`2026-12-03T12:00:0${sec}Z`) }).chatBelow;
+  let file = fileOf(launchedState());
+  assert.match(on(file, start('medium'), 0).why, /decisions\.md row says it.*person's next turn/);
+  assert.equal(on(file, { event: 'update', trace: { origin: 'session' } }, 1), undefined);
+  const said = on(file, mine(2), 2);
+  assert.match(said.why, /ask the person to put this chat back/);
+  assert.deepEqual([said.from, said.to, said.rows], ['high', 'medium', [{ part: 'B', row: 'high' }]]);
+  assert.equal(on(file, mine(3), 3), undefined);
+  // Put back at its effort before they were told: nothing is below, and it is dropped.
+  file = fileOf(launchedState());
+  on(file, start('medium'), 0);
+  on(file, { ...start('high'), session: { id: 'local_a2', name: 'baton-demo-a' } }, 1);
+  assert.equal(on(file, mine(2), 2), undefined);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).chatBelowDue, undefined);
+  assert.throws(() => applyTo(launchedState(), { event: 'update', set: { chatBelowDue: null } }), /chatBelowDue/);
+});
+
+test('raiseDue: in a turn of the person, the raise of the part at work is offered once and never ordered (2b, D-109)', () => {
   const s = launchedState();
   partOf(s, 'A').implementer.effort = 'xhigh';
-  const file = fileOf(applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' } }, { now: NOW }));
-  const apply = (ev, at = NOW) => applyFile(file, ev, { now: new Date(at) });
-  for (const origin of ['session', 'notification', 'scheduled']) assert.equal(apply({ event: 'update', trace: { origin } }).raiseDue, undefined, origin);
-  const mine = (sec, more = {}) => apply({ event: 'update', person: 'sigue', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` }, ...more }, `2026-12-03T12:00:0${sec}Z`).raiseDue;
+  const started = applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' } }, { now: NOW });
+  const on = (file) => (sec, more = {}) => applyFile(file, { event: 'update', person: 'sigue sin parar, me voy a dormir', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` }, ...more }, { now: new Date(`2026-12-03T12:00:0${sec}Z`) }).raiseDue;
+  const file = fileOf(started);
+  for (const origin of ['session', 'notification', 'scheduled']) assert.equal(applyFile(file, { event: 'update', trace: { origin } }, { now: new Date(NOW) }).raiseDue, undefined, origin);
+  const mine = on(file);
   const due = mine(0);
   assert.deepEqual([due.part, due.id, due.runs, due.row], ['A', 'local_a', 'high', 'xhigh']);
-  assert.match(due.why, /set_session_effort to the row's effort, with "session": the "label".*implementer\.raised.*"The pending raise" in \S+\/skills\/event\/answer\.md/);
-  // Raised, or denied: written on the part, and not asked again.
+  assert.match(due.why, /offered, never made by itself.*«<part> works at <runs>, its row is <row>; say «raise <part>» and I ask the app, which waits for your click».*"The pending raise" in \S+\/skills\/event\/answer\.md/);
+  assert.doesNotMatch(due.why, /set_session_effort/);
+  // The state remembers the offer: no later turn prints it.
+  assert.equal(partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A').implementer.raiseOffered, '2026-12-03T12:00:00Z');
+  assert.equal(mine(1), undefined);
+  // Raised, or denied, in this same turn: nothing to offer.
   const raise = (effort, more = {}) => ({ parts: { A: { 'implementer.raised': { effort, at: '$now', ...more } } } });
-  assert.ok(mine(1, raise('high')));
-  assert.equal(mine(2, raise('high', { refused: true })), undefined);
-  assert.equal(mine(3, raise('xhigh')), undefined);
+  assert.ok(on(fileOf(started))(1, raise('high')));
+  assert.equal(on(fileOf(started))(1, raise('high', { refused: true })), undefined);
+  assert.equal(on(fileOf(started))(1, raise('xhigh')), undefined);
   assert.throws(() => mine(4, { parts: { A: { 'implementer.raised': 'xhigh' } } }), (e) => /implementer\.raised: \{ "effort", "at": "\$now" \}/.test(e.errors.join('\n')));
-  // A replacement starts below its row again.
-  assert.ok(apply({ event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' }, trace: { origin: 'person', turn: '2026-12-03T12:00:03Z' } }, '2026-12-03T12:00:05Z').raiseDue);
+  assert.throws(() => mine(4, { parts: { A: { 'implementer.raiseOffered': true } } }), (e) => /implementer\.raiseOffered: when the raise/.test(e.errors.join('\n')));
+});
+
+test('raiseDue: an offer lasts as long as its session and its row, and their word as they leave is not spent (D-109)', () => {
+  const s = launchedState();
+  partOf(s, 'A').implementer.effort = 'high';
+  const actual = { model: 'claude-sonnet-5-6', effort: 'medium' };
+  const started = applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual }, { now: NOW });
+  const at = (sec) => `2026-12-03T12:00:${String(sec).padStart(2, '0')}Z`;
+  const send = (file, sec, turn, more = {}) => applyFile(file, { event: 'update', person: 'sigue', trace: { origin: 'person', turn: at(turn) }, ...more }, { now: new Date(at(sec)) }).raiseDue;
+  const impl = (file) => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A').implementer;
+  const offered = () => { const file = fileOf(started); assert.equal(send(file, 1, 0).row, 'high'); assert.equal(send(file, 3, 2), undefined); return file; };
+  // A replacement session, in an automated turn: nothing was offered for it, and the next turn of the person does.
+  let file = offered();
+  applyFile(file, { event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, actual, trace: { origin: 'session' } }, { now: new Date(at(4)) });
+  assert.equal(impl(file).raiseOffered, undefined);
+  assert.equal(send(file, 6, 5).id, 'local_a2');
+  // The row goes up: another raise. Down, or its model alone, is not.
+  file = offered();
+  assert.equal(send(file, 5, 4, { parts: { A: { 'implementer.model': 'opus' } } }), undefined);
+  assert.equal(send(file, 7, 6, { parts: { A: { 'implementer.effort': 'xhigh' } } }).row, 'xhigh');
+  assert.equal(send(file, 9, 8, { parts: { A: { 'implementer.effort': 'high' } } }), undefined);
+  // A raise denied for the old row does not answer the new one; one denied with the new row does.
+  const denied = { 'implementer.raised': { effort: 'medium', at: '$now', refused: true } };
+  file = offered();
+  assert.equal(send(file, 5, 4, { parts: { A: denied } }), undefined);
+  assert.equal(send(file, 7, 6, { parts: { A: { 'implementer.effort': 'xhigh' } } }).runs, 'medium');
+  assert.equal(send(fileOf(started), 1, 0, { parts: { A: { 'implementer.effort': 'xhigh', ...denied } } }), undefined);
+  // «sube A, me voy a dormir»: silent for the rest of that turn, offered once more in their next one.
+  file = offered();
+  assert.equal(send(file, 5, 4, { parts: { A: { 'implementer.raiseAsked': '$now' } } }), undefined);
+  assert.equal(send(file, 6, 4), undefined);
+  assert.equal(applyFile(file, { event: 'update', trace: { origin: 'session' } }, { now: new Date(at(7)) }).raiseDue, undefined);
+  assert.equal(send(file, 9, 8).runs, 'medium');
+  assert.equal(impl(file).raiseAsked, undefined);
+  assert.equal(send(file, 11, 10), undefined);
+  assert.throws(() => send(file, 13, 12, { parts: { A: { 'implementer.raiseAsked': 'sí' } } }), (e) => /implementer\.raiseAsked: "\$now"/.test(e.errors.join('\n')));
+});
+
+test('a part started by message says what it runs on and what this chat runs at (D-109)', () => {
+  // per-plan: B goes to the plan's session with its `next`, which has no `session` event after it.
+  const s = { ...launchedState(), sessions: 'per-plan' };
+  for (const p of s.parts) p.session = { id: 'local_a', name: 'baton-demo', archived: false, archiveTries: 0 };
+  s.openAhead = 0;
+  const a = applyEvent(applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo' } }, { now: NOW }), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: LATER });
+  const next = (more = {}) => ({ event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, coordinator: { ...COORD, effort: 'medium' }, trace: { origin: 'session', start: 'message' }, ...more });
+  const file = fileOf(a);
+  // B's row is high and the chat dropped to medium: said, though B is no longer pending.
+  assert.deepEqual(applyFile(file, next({ actual: { model: 'claude-opus-5-6', effort: 'medium' } }), { now: new Date(LATER) }).chatBelow.rows, [{ part: 'B', row: 'high' }]);
+  assert.equal(partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B').implementer.actual.effort, 'medium');
+  assert.equal(applyFile(file, { event: 'update', person: 'x', trace: { origin: 'person', turn: LATER } }, { now: new Date(LATER) }).raiseDue.runs, 'medium');
+  assert.throws(() => applyTo(a, next({ actual: 'medium' }), LATER), /"actual" needs/);
+});
+
+// The 27 turn ends with no block of `r0-kit-ia`'s P2, 2026-12-15 (its coordinator's transcript).
+const R0_ENDS = ['16:24:13', '16:24:50', '16:25:17', '16:25:49', '16:26:05', '16:26:15', '17:08:34', '17:09:10', '17:09:46', '17:11:07', '17:11:21', '17:12:23', '17:13:33', '17:14:56', '17:16:06', '17:16:37', '17:17:35', '17:17:47', '17:18:08', '17:18:37', '17:19:09', '17:19:44', '17:20:20', '17:20:56', '17:21:38', '17:22:24', '17:42:55'].map((t) => `2026-12-15T${t}Z`);
+
+test('noBlock: a turn end with no result is asked each time, and escalated at the fourth in a row or 5 minutes after the first message (D-109)', () => {
+  const end = { event: 'update', part: 'A', wake: true, noBlock: true, trace: { origin: 'session' } };
+  const line = { event: 'update', part: 'A', wake: true, monitor: true, trace: { origin: 'session' } };
+  const sent = { event: 'update', part: 'A', sent: 1, rows: 1, trace: { origin: 'session' } };
+  const open = () => {
+    const file = fileOf({ ...runningState(), updatedAt: '2026-12-15T16:00:00Z' });
+    return { on: (ev, at) => applyFile(file, ev, { now: new Date(at) }), a: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
+  };
+  const plus = (sec) => new Date(Date.parse(R0_ENDS[0]) + sec * 1000).toISOString().replace('.000', '');
+  // What each of r0's turn ends asks for, by what the session says at each: null for no line.
+  const night = (says) => {
+    const r = open();
+    const out = [];
+    for (const [i, at] of R0_ENDS.entries()) {
+      const o = r.on(says(i) ? line : end, at);
+      let ask = o.noBlock;
+      if (o.monitorWait && !o.monitorWait.silent && says(i)) {
+        if (o.monitorWait.askedAt) ask = r.on({ ...end, wake: undefined }, at).noBlock;
+        else { out.push('foreground'); r.on(sent, at); continue; }
+      }
+      if (!ask) { out.push('silent'); continue; }
+      if (ask.escalate) { out.push('escalate'); break; }
+      out.push('ask');
+      r.on(sent, at);
+    }
+    return out;
+  };
+  assert.deepEqual(night(() => false), ['ask', 'ask', 'ask', 'escalate']);
+  assert.deepEqual(night((i) => i > 0).slice(0, 4), ['ask', 'silent', 'silent', 'foreground']);
+  // Three in 26 seconds do not escalate; the message teaches the line.
+  let r = open();
+  const asks = [0, 10, 26].map((s) => { const o = r.on(end, plus(s)).noBlock; r.on(sent, plus(s)); return [o.n, o.escalate]; });
+  assert.deepEqual(asks, [[1, false], [2, false], [3, false]]);
+  r = open();
+  assert.match(r.on(end, plus(0)).noBlock.next, /end your turn with the baton-result block.*baton-result: waiting-monitor · part A.*"sent": 1/);
+  assert.equal(r.on(sent, plus(1)).noBlock, undefined);
+  // Five minutes after the first message, the second one escalates.
+  const late = r.on(end, plus(302)).noBlock;
+  assert.deepEqual([late.n, late.escalate], [2, true]);
+  assert.match(late.next, /send no other\. Escalate/);
+  // The person's answer starts it again, and so does any other turn end of the session.
+  r.on({ event: 'update', person: 'sigue', part: 'A', sent: 1, trace: { origin: 'person', turn: plus(400) } }, plus(400));
+  assert.equal(r.on(end, plus(500)).noBlock.n, 1);
+  r.on(sent, plus(500));
+  r.on({ event: 'update', wake: true, trace: { origin: 'session' } }, plus(600));
+  assert.equal(r.a().noBlock, undefined);
+  // The message does not end a count of `monitorWait` that runs.
+  r = open();
+  r.on(line, plus(0)); r.on(end, plus(20)); r.on(sent, plus(20));
+  assert.equal(r.a().monitorWait.n, 1);
+  assert.equal(r.on(line, plus(40)).monitorWait.n, 2);
+  assert.equal(r.a().noBlock, undefined);
+  // A result ends it; only a part at work, or a phase, is asked.
+  r.on(end, plus(50));
+  r.on({ event: 'update', part: 'A', parts: { A: { resultAt: plus(60) } } }, plus(60));
+  assert.equal(r.a().noBlock, undefined);
+  assert.throws(() => applyTo(doneA(), end), /part A is "done"/);
+  const phase = applyEvent({ ...doneA(), current: 'A', status: 'closing', closing: { phase: 'review' } }, end, { now: plus(0) });
+  assert.equal(partOf(phase, 'A').noBlock.n, 1);
+  assert.throws(() => applyTo(runningState(), { ...end, noBlock: 1 }), /"noBlock" is true/);
 });
 
 test('monitorWait: a turn end with the session\'s own Monitor is silent up to three in a row or 30 minutes, then one message (8b, D-109)', () => {
@@ -3081,7 +3236,7 @@ test('monitorWait: a turn end with the session\'s own Monitor is silent up to th
   const at = (min) => `2026-12-03T12:${String(min).padStart(2, '0')}:00Z`;
   const open = () => {
     const file = fileOf(runningState());
-    return { on: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }).monitorWait, state: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
+    return { raw: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }), all: () => JSON.parse(fs.readFileSync(file, 'utf8')), on: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }).monitorWait, state: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
   };
   // Three in a row: the third is no longer silent.
   const three = open();
@@ -3092,7 +3247,13 @@ test('monitorWait: a turn end with the session\'s own Monitor is silent up to th
   assert.deepEqual([w.n, w.since, w.askedAt], [0, null, at(7)]);
   w = three.on(end, 8);
   assert.deepEqual([w.n, w.silent], [1, false]);
-  assert.match(w.next, /no longer silent: "Nothing new" in \/baton:event.*escalates the second time in a row/);
+  assert.match(w.next, /not silent.*"noBlock": true, with no "wake"/);
+  // The same turn end goes on as one with no result, counted once, and is not offered the line again.
+  const wakes = () => three.all().wakesSinceUser;
+  const before = wakes();
+  assert.match(three.raw({ event: 'update', part: 'A', noBlock: true }, 8).noBlock.next, /baton-result block.*waited for inside the turn/);
+  assert.equal(wakes(), before);
+  assert.match(three.on({ event: 'update', part: 'A', sent: 1 }, 8).next, /nothing to do until the next turn end/);
   // A result decided ends it.
   assert.equal(three.on({ event: 'update', part: 'A', parts: { A: { resultAt: at(8) } } }, 9), undefined);
   assert.equal(three.state().monitorWait, undefined);
@@ -3133,4 +3294,11 @@ test('outside a phase, a "session" event does not give a done part another sessi
   const last = closingStates().review;
   last.closing.phase = null;
   assert.equal(applyTo(last, { event: 'session', part: 'B', session: { id: 'local_x', name: 'baton-demo-final' }, set: { status: 'closing', 'closing.phase': 'review' } }, LATER2).status, 'closing');
+});
+
+test('an upgrade may bring the `next-part` row of words an earlier version kept as `plan-pause` alone (D-109)', () => {
+  const row = { row: 'next-part', scope: 'every phase', at: '$now', words: 'sin parar, no me preguntes cada fase' };
+  applyTo({ ...runningState(), pluginVersion: '0.6.1' }, { event: 'upgrade', by: 'version', applied: [], pending: [], push: { 'authority.delegated': row } });
+  assert.deepEqual(readBack().authority.delegated.at(-1).words, row.words);
+  assert.ok(nextPartDelegated(readBack()));
 });

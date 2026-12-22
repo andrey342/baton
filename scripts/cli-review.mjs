@@ -144,7 +144,7 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
     return out;
   }
   Object.assign(out, head);
-  if (out.limit) problems.push(`a usage limit stopped the round: «${out.limit}». It is not run again: at Fable's own limit the line's reserve takes the round ("Fable's limit" in implementer.md); the account's pauses the part`);
+  if (out.limit) problems.push(`a usage limit stopped the round: «${out.limit}». It is not run again: at Fable's own limit the line's reserve takes the round, or it is asked with none ("Fable's limit" in implementer.md); the account's pauses the part`);
   if (!out.verdict) problems.push('the answer has no verdict: its first line is not «Verdict: OK|NO|BLOCKED|PASS|FAIL»');
   if (out.modelLine !== model) problems.push(`the answer's Model: line is ${out.modelLine ?? 'missing'}, not the row's ${model}`);
   if (!answers.size) problems.push('the transcript holds no answer of any model');
