@@ -1,0 +1,197 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { ORDER, comparePresses, modelName, obsKind, observationsBlock, personMessages, rebuild } from '../report.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, '..', 'report.mjs');
+const template = fs.readFileSync(path.join(here, '..', '..', 'templates', 'report.md'), 'utf8');
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'baton-report-'));
+const jsonl = (rows) => `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`;
+const SHA = (c) => c.repeat(40);
+const msg = (id, model = 'claude-opus-5-6') => ({ type: 'assistant', timestamp: '2026-12-03T12:00:00Z', message: { id, model, usage: { input_tokens: 1e6, output_tokens: 0 } } });
+const human = (timestamp, content) => ({ type: 'user', uuid: `u-${timestamp}`, timestamp, origin: { kind: 'human' }, message: { role: 'user', content } });
+
+const DECISIONS = `# Decisions
+
+| When | Part | Stop | Decision | Why |
+|---|---|---|---|---|
+| 2026-12-03 10:05 | A | obs | obs: start_session refused in an automated turn | the card started it |
+| 2026-12-03 10:06 | A | plan | keep the table as it is | the plan's «A» says so |
+| 2026-12-03 10:30 | B | obs | obs: start_session refused again | the card |
+| 2026-12-03 10:40 | B | obs | obs: archive_session \\| still has live work | not tried again |
+`;
+
+/** A run delivered, reopened for FIX-1 and delivered again, with its transcripts. */
+function lab({ report, chat = true } = {}) {
+  const root = tmpDir();
+  const runDir = path.join(root, 'run');
+  const projects = path.join(root, 'projects');
+  const proj = path.join(projects, 'C--repo');
+  fs.mkdirSync(proj, { recursive: true });
+  fs.mkdirSync(runDir);
+  const title = (t) => ({ type: 'custom-title', customTitle: t });
+  const start = (part) => ({ type: 'queue-operation', content: `baton · part ${part} from root ${SHA('a')}: read and follow C:/repo/.baton/runs/demo/brief.md` });
+  for (const p of ['A', 'B', 'FIX-1']) fs.writeFileSync(path.join(proj, `${p}.jsonl`), jsonl([start(p), title(`baton · Demo · ${p}`), msg(`m-${p}`)]));
+  if (chat) {
+    fs.writeFileSync(path.join(proj, 'chat.jsonl'), jsonl([title('Launch demo'),
+      human('2026-12-03T10:00:00Z', 'yes, launch it'),
+      human('2026-12-03T11:00:00Z', 'how is it going? (a private aside)'),
+      human('2026-12-04T09:00:00Z', 'I saw this in the PR: the total is not rounded'),
+      msg('k1')]));
+  }
+  const part = (id, doneAt) => ({ id, title: id, repos: ['root'], status: 'done', doneAt, session: { id: `local_${id}`, name: `baton-demo-${id.toLowerCase()}` }, reviewerUsage: [{ round: 'r1', usd: 0.5 }] });
+  const state = {
+    version: 2, run: 'demo', plan: 'docs/plans/demo.md', title: 'Demo', mode: 'normal', iteration: 1, status: 'delivered', pluginVersion: '0.7.0',
+    runDir: 'C:\\repo\\.baton\\runs\\demo', startedAt: '2026-12-03T10:00:00Z', coordinator: { sessionId: 'local_c' }, closedAt: null,
+    repos: { root: { path: 'C:/repo', branch: 'baton/demo', base: 'main', baseSha: SHA('a') } },
+    parts: [part('A', '2026-12-03T10:20:00Z'), part('B', '2026-12-03T10:50:00Z'), part('FIX-1', '2026-12-04T09:40:00Z')],
+    delivery: { mode: 'pr', worktree: 'none: checkout', repos: { root: { outcome: 'pr', url: 'https://example.test/pr/7', head: SHA('d') } } },
+    reopens: [{ at: '2026-12-04T09:05:00Z', kind: 'fix', words: 'the total is not rounded', parts: ['FIX-1'], deliveredAt: '2026-12-04T10:00:00Z' }],
+    presses: [{ at: '2026-12-03T10:00:30Z', turn: '2026-12-03T10:00:10Z', what: 'yes, launch it' }, { at: '2026-12-04T09:01:00Z', turn: '2026-12-04T09:00:20Z', what: 'the total is not rounded, $& and $1' }],
+  };
+  const write = (name, text) => fs.writeFileSync(path.join(runDir, name), text);
+  write('state.json', JSON.stringify(state));
+  write('decisions.md', DECISIONS);
+  write('events.jsonl', jsonl([{ at: '2026-12-03T10:00:00Z', status: 'running' }, { at: '2026-12-03T11:30:00Z', status: 'delivered' }, { at: '2026-12-04T10:00:00Z', status: 'delivered' }]));
+  if (report !== null) write('report.md', report ?? template);
+  const run = (...args) => {
+    const r = spawnSync(process.execPath, [script, path.join(runDir, 'state.json'), '--projects', projects, '--coordinator-title', 'Launch demo', ...args], { encoding: 'utf8' });
+    return { code: r.status, err: r.stderr, out: r.status === 0 ? JSON.parse(r.stdout) : null };
+  };
+  return { runDir, run, state, write, read: () => fs.readFileSync(path.join(runDir, 'report.md'), 'utf8') };
+}
+/** The text between a section's comments, and the report with every such text taken out. */
+const inside = (text, key) => text.split(`<!-- baton:${key} -->`)[1].split(`<!-- /baton:${key} -->`)[0];
+const others = (text) => text.replace(/(<!-- baton:(\w+) -->)[\s\S]*?(<!-- \/baton:\2 -->)/g, '$1$3');
+
+test('a reopening and its redelivery: the FIX in the cost, the header up to date, the rest byte for byte (7, D-111)', () => {
+  const l = lab();
+  const r = l.run('--plan-usage', '5-hour 12 %');
+  assert.equal(r.code, 0, r.err);
+  const text = l.read();
+  assert.equal(others(text), others(template));
+  assert.equal(r.out.before, undefined);
+  assert.match(inside(text, 'cost'), /\*\*Per part:\*\* [^\n]*FIX-1 4\.00 \(implementer 4\.00\)/);
+  assert.match(inside(text, 'cost'), /5-hour 12 %/);
+  const header = inside(text, 'header');
+  assert.match(header, /- \*\*Delivery:\*\* pr · pr https:\/\/example\.test\/pr\/7 \(head `dddddddd`\)/);
+  assert.match(header, /- \*\*Delivered again:\*\* 2026-12-04 10:00Z: FIX-1 \(a fix\)/);
+  assert.match(header, /2026-12-03 10:00Z → delivered 2026-12-04 10:00Z/);
+  // Run again it changes nothing but the time measured.
+  l.run('--plan-usage', '5-hour 12 %');
+  const still = (t) => t.replace(/measured \d{4}-[^;.]*/, '');
+  assert.equal(still(l.read()), still(text));
+});
+
+test('each kind of `obs:` row is one line, with its count, its parts and an example (7, D-111)', () => {
+  const l = lab();
+  l.run();
+  const lines = inside(l.read(), 'observations').trim().split('\n');
+  assert.deepEqual(lines.slice(0, 2), [
+    '- `obs: start_session` × 2 (parts A, B): refused in an automated turn',
+    '- `obs: archive_session` × 1 (part B): | still has live work',
+  ]);
+  assert.equal(lines.at(-1), 'The rows themselves: [decisions.md](C:/repo/.baton/runs/demo/decisions.md)');
+  assert.doesNotMatch(lines.join('\n'), /keep the table/);
+  assert.deepEqual(observationsBlock(null, 'x'), ['None.']);
+  const kinds = { "FIX-2's start_session refused in this turn": 'start_session', 'P3 started in a session of its own': 'part started', 'quiet wake, part P2 (reviewing)': 'quiet wake', 'the stack was down': null };
+  assert.deepEqual(Object.fromEntries(Object.keys(kinds).map((t) => [t, obsKind(t)])), kinds);
+});
+
+test('the presses against the chat: a message with none is in the report by its time alone (7, D-111)', () => {
+  const l = lab();
+  const { out } = l.run();
+  assert.equal(out.presses, 2);
+  assert.deepEqual(out.messagesWithoutPress, [{ at: '2026-12-03T11:00:00Z', text: 'how is it going? (a private aside)' }]);
+  assert.deepEqual(out.pressesWithoutMessage, []);
+  const needed = inside(l.read(), 'needed');
+  assert.match(needed, /The chat holds 1 more that the state did not note: 2026-12-03 11:00Z\./);
+  assert.doesNotMatch(needed, /private aside/);
+  // Words with a replacement pattern of JavaScript go in as they are.
+  assert.ok(needed.includes('the total is not rounded, $& and $1'));
+  // An entry with no message near it, and what is no message of the person.
+  assert.equal(comparePresses([{ at: '2026-12-03T10:00:00Z' }], [{ at: '2026-12-03T08:00:00Z', text: 'x' }]).alone.length, 1);
+  const rows = [human('2026-12-03T10:00:00Z', '<command-name>/model</command-name>'), { ...human('2026-12-03T10:01:00Z', 'a session'), origin: { kind: 'peer' } }, human('2026-12-03T10:02:00Z', '<command-name>/baton:status</command-name>')];
+  assert.deepEqual(personMessages(rows).map((m) => m.at), ['2026-12-03T10:02:00Z']);
+});
+
+test('what cannot be known is said, never 0 (7, D-111)', () => {
+  const l = lab({ chat: false });
+  fs.rmSync(path.join(l.runDir, 'events.jsonl'));
+  fs.writeFileSync(path.join(l.runDir, 'state.json'), JSON.stringify({ ...l.state, parts: [...l.state.parts, { id: 'Z', status: 'done', session: { id: 'local_z', name: 'baton-demo-z' } }] }));
+  const { out } = l.run();
+  assert.deepEqual([out.notMeasured.coordinator, out.notMeasured.parts], [true, ['Z']]);
+  const cost = inside(l.read(), 'cost');
+  assert.match(cost, /\| Coordinator \(this chat\) \| not measured \| — \| — \| — \|/);
+  assert.match(cost, /without what was not measured: the coordinator, part Z/);
+  assert.match(cost, /`get_usage`, at the delivery\): not read/);
+  assert.match(cost, /no events\.jsonl/);
+  assert.match(inside(l.read(), 'needed'), /Not compared with the chat/);
+});
+
+test('a report with no comments gets them, keeps every other section and leaves a copy (7, D-111)', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const hand = ['# Demo — baton report', '', '- **Plan:** `old`', '- **Repos:**', '  - root', '- **Workspace:** a line of a hand', '', '## Parts', '', 'Part A, by hand  ', '', '```md', '## Cost', '```', '', '## Cost', '', 'old figures', '', '## Verdict of the bench', '', 'a section of its own', ''].join(eol);
+    const l = lab({ report: hand });
+    const { out, code, err } = l.run();
+    assert.equal(code, 0, err);
+    assert.equal(fs.readFileSync(out.before, 'utf8'), hand);
+    const text = l.read();
+    assert.doesNotMatch(text, /old figures|`old`|\n {2}- root/);
+    assert.ok(text.includes(`- **Workspace:** a line of a hand${eol}`));
+    assert.ok(text.includes(['## Parts', '', 'Part A, by hand  ', '', '```md', '## Cost', '```', ''].join(eol)));
+    assert.ok(text.includes(['## Verdict of the bench', '', 'a section of its own', ''].join(eol)));
+    if (eol === '\r\n') assert.doesNotMatch(text, /[^\r]\n/);
+    // The sections it lacked are in their place in the template's order, one of each.
+    const heads = [...text.matchAll(/^## (.+?)\r?$/gm)].map((m) => m[1]);
+    assert.ok(heads.indexOf('Observations') < heads.lastIndexOf('Cost') && heads.includes('What needed you'));
+    // The next run finds the comments: no second copy.
+    assert.equal(l.run().out.before, undefined);
+  }
+});
+
+test('what it cannot place is refused with nothing written (7, D-111)', () => {
+  const cases = [
+    [template.replace('<!-- /baton:cost -->', ''), /go once each/],
+    [template.replace('<!-- baton:cost -->', '<!-- baton:cost -->\n<!-- baton:cost -->'), /go once each/],
+    ['# T\n\n## Cost\n\na\n\n## Cost\n\nb\n', /"## Cost" 2 times/],
+    ['## Cost\n\na\n', /has no title/],
+  ];
+  for (const [text, why] of cases) {
+    const l = lab({ report: text });
+    const r = l.run();
+    assert.equal(r.code, 2);
+    assert.match(r.err, why);
+    assert.equal(l.read(), text);
+    assert.deepEqual(fs.readdirSync(l.runDir).sort(), ['decisions.md', 'events.jsonl', 'report.md', 'state.json']);
+  }
+  const none = lab({ report: null }).run();
+  assert.equal(none.code, 2);
+  assert.match(none.err, /write it from templates\/report\.md first/);
+  assert.equal(lab().run('--pr', 'backend=https://example.test/pr/1').code, 2);
+});
+
+test('a pull request opened a moment ago comes as --pr (7, D-111)', () => {
+  const l = lab();
+  fs.writeFileSync(path.join(l.runDir, 'state.json'), JSON.stringify({ ...l.state, status: 'running', delivery: { mode: 'pr' }, reopens: [] }));
+  assert.equal(l.run().code, 0);
+  assert.match(inside(l.read(), 'header'), /pr · not delivered yet/);
+  assert.equal(l.run('--pr', 'root=https://example.test/pr/9').code, 0);
+  assert.match(inside(l.read(), 'header'), /pull request https:\/\/example\.test\/pr\/9/);
+  // A run never reopened was finished at its first delivery, which only the trace holds.
+  const once = lab();
+  fs.writeFileSync(path.join(once.runDir, 'state.json'), JSON.stringify({ ...once.state, reopens: [] }));
+  once.run();
+  assert.match(inside(once.read(), 'header'), /→ delivered 2026-12-03 11:30Z/);
+});
+
+test('the template holds the four pairs of comments and the script\'s order of sections (7, D-111)', () => {
+  for (const key of ['header', 'observations', 'cost', 'needed']) assert.equal(rebuild(template, { [key]: ['x'] }).unbounded.length, 0, key);
+  assert.deepEqual([...template.matchAll(/^## (.+)$/gm)].map((m) => m[1]), ORDER);
+  assert.deepEqual(['claude-opus-5-6', 'claude-fable-5', 'claude-haiku-4-5-20251001', 'other'].map(modelName), ['Opus 5.6', 'Fable 5', 'Haiku 4.5', 'other']);
+});
