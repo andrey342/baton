@@ -2740,7 +2740,12 @@ test('a row may carry its reserve, checked as a row; the Fable question waits on
   const asked = applyEvent(doneA(s), { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'B' } } }, { now: NOW });
   assert.equal(asked.waiting.kind, 'question');
   assert.equal(partOf(asked, 'B').status, 'pending');
-  const paused = applyEvent(asked, { event: 'update', person: 'Wait for the reset', set: { status: 'paused', waiting: null, paused: { at: '$now', from: 'running', parts: [], next: 'B', held: [], waiting: null, reason: 'usage-limit', resumeAt: '2999-01-01T03:00:00Z' } } }, { now: NOW });
-  assert.equal(paused.paused.next, 'B');
+  const paused = applyEvent(asked, { event: 'update', person: 'Wait for the reset', set: { status: 'paused', waiting: null, paused: { ...readTemplate().pausedExample, next: 'B' } } }, { now: NOW });
   assert.deepEqual(validateState(paused), []);
+  // start.md, "A Fable row and its meter": the pause goes back to a run at work, with the answered question gone.
+  const said = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'start.md'), 'utf8').match(/«Wait for the reset»: the run pauses[^\n]*/)[0];
+  for (const words of ['`from: "running"`', 'both `waiting` null', '`parts: []`', '`next` the part', '`pauseAnswered: true`']) assert.ok(said.includes(words), words);
+  assert.deepEqual([paused.paused.from, paused.paused.waiting, paused.paused.parts, paused.paused.pauseAnswered], ['running', null, [], true]);
+  const on = applyEvent(applyEvent(paused, { event: 'update', person: 'continúa', set: { status: paused.paused.from, waiting: paused.paused.waiting, paused: null } }, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
+  assert.deepEqual([on.status, on.waiting, partOf(on, 'B').status], ['running', null, 'working']);
 });

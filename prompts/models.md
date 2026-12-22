@@ -24,7 +24,7 @@ Read the part first; then take the line of its role and its model, and say what 
 |---|---|---|---|
 | Implementer | Opus 5.6 `medium` | the risk is in writing it (an open design, concurrency, a long part, a mistake that loses data): `high`; steps prescribed one by one and proved by a gate: Sonnet 5.6; a script's work that a gate proves line by line: Haiku 5.5 | cost well, quality fairly |
 | Reviewer | Opus 5.6 `medium` | the risk is in checking it, or its acceptance is subtle: `high`; a routine part with a gate: Sonnet 5.6 | one source |
-| Critic | Fable 5.2 `high`, for being another model than the one that wrote it | a mistake that is cheap to redo, or its price (four times Opus) for what it guards: Opus 5.6 `high`; its meter ("The quota", below): `medium`, or Opus 5.6 `high` | weakly: nobody measured the pair |
+| Critic | Fable 5.2 `high`, for being another model than the one that wrote it | a mistake that is cheap to redo, or its price (three times Opus) for what it guards: Opus 5.6 `high`; its meter ("The quota", below): `medium`, or Opus 5.6 `high` | weakly: nobody measured the pair |
 | Final review | Opus 5.6 `high` | the size and the riskiest parts of the pull request | weakly |
 
 Of each model's efforts:
@@ -86,10 +86,10 @@ The weight compares parts with one another; it is not an amount in USD.
 | Haiku 5.5 (0.05 in S) | 0.35 → 0.03 | 0.65 → 0.05 | 1 → 0.08 | 1.5 → 0.11 | 2.5 → 0.19 |
 | Haiku 5.5 (0.25 in M, L) | 0.35 → 0.13 | 0.65 → 0.24 | 1 → 0.38 | 1.5 → 0.56 | 2.5 → 0.94 |
 | Sonnet 5.6 (1) | 0.45 † → 0.68 | 0.57 → 0.86 | 1 → 1.5 | 1.8 → 2.7 | 4.4 † → 6.6 |
-| Opus 5.6 (2) | 0.69 → 2.07 | 0.76 → 2.28 | 1 → 3 | 1.6 → 4.8 | 5.6 † → 16.8 |
-| Fable 5.2 (8) | 0.39 † → 4.68 | 0.45 † → 5.4 | 1 → 12 | 1.7 † → 20.4 | 4.1 † → 49.2 |
+| Opus 5.6 (2) | 0.72 → 2.16 | 0.77 → 2.31 | 1 → 3 | 1.6 → 4.8 | 6.5 † → 19.5 |
+| Fable 5.2 (6) | 0.39 † → 3.51 | 0.45 † → 4.05 | 1 → 9 | 1.7 † → 15.3 | 4.1 † → 36.9 |
 
-The costs are the geometric mean of the sources that measured that model at `high`; **†**: they differ by more than 1.25 times, so the figure is an order of size, never a row's only reason. The weights are the cost of a whole task, not the price per token: Fable costs twice Opus per token and some four times per task. Haiku's prompts cost five times more past 100K tokens, which a session in an M or L part passes. The sources and prices are in `model-data.md`; `scripts/usage.mjs` prices a run's transcripts with the same ones, for the report's cost per role (D-84).
+The costs are the geometric mean of the sources that measured that model at `high`; **†**: they differ by more than 1.25 times, so the figure is an order of size, never a row's only reason. The weights are the cost of a whole task, not the price per token: Fable costs twice Opus per token and some three times per task. Haiku's prompts cost five times more past 100K tokens, which a session in an M or L part passes. The sources and prices are in `model-data.md`; `scripts/usage.mjs` prices a run's transcripts with the same ones, for the report's cost per role (D-84).
 
 A `FIX-<n>` part's rows are compared with the rows the person approved in the run by this factor and by model (Haiku < Sonnet < Opus < Fable; an id such as `claude-fable-5-2` counts as its model), as "Reopening a delivered run" in `skills/event/reopen.md` says (D-97).
 
@@ -120,8 +120,8 @@ When a part turns out harder than its row assumed (review rounds that ran out, a
 | Row | Next | Then |
 |---|---|---|
 | Haiku | one effort more, up to `xhigh` | Sonnet `medium` (0.86), not Haiku `max` (0.94) |
-| Sonnet `low` or `medium` | Sonnet `high` (1.5) | Opus `medium` (2.28) |
-| Sonnet `high` | Opus `medium` (2.28), not Sonnet `xhigh` (2.7) | as Opus |
+| Sonnet `low` or `medium` | Sonnet `high` (1.5) | Opus `medium` (2.31) |
+| Sonnet `high` | Opus `medium` (2.31), not Sonnet `xhigh` (2.7) | as Opus |
 | Opus `low` or `medium` | Opus `high` (3) | a second reader on another model (a Critic), or the part split in two |
 | Opus `high` | that second reader, or the split | Opus `xhigh` (4.8), saying what `high` did not see |
 | Fable | Opus `high` (3): Fable's effort is not raised | as Opus; a Critic then loses the other model, and the proposal says so |
