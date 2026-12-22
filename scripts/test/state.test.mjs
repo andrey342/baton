@@ -2159,7 +2159,10 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.match(steps, /"When the app will not start it" in \/baton:event[\s\S]*the card[\s\S]*own_initiative[\s\S]*a live session of the run takes the part[\s\S]*only with the card refused and no session left to take it, wait/);
   assert.match(steps, /"status": "waiting", "waiting": \{ "kind": "start", "part": "<part>", "taskId": null/);
   // Read without the skill in front: the row comes before the message, and each dictated wait carries its push.
-  const [, card, live, alone] = out.startChain.steps;
+  const [head, card, live, alone] = out.startChain.steps;
+  // The section's own numbers, 2 to 4; what is left after a wait well written; and the order with the other reminders.
+  assert.deepEqual([card, live, alone].map((x) => x.slice(0, 3)), ['(2)', '(3)', '(4)']);
+  assert.match(head, /already tried the card and each session, only the wait of \(4\) is left, and nothing once it is written.*goes before the archives .*no longer due.*before a push/);
   assert.match(live, /approved implementer row, never above this chat.*set_session_effort.*set_session_model only when.*another version of the alias.*still above the row.*try the next.*the message that starts the part.*"actual": \{ "model", "effort" \}/);
   for (const step of [card, alone]) assert.match(step, /"push": "\$now" \} \}, with a push notification/);
   // A refused start written alone, before the next step of the chain, prints it too.
