@@ -694,6 +694,38 @@ function deliveredState() {
   return applyEvent(s, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } }, { now: NOW });
 }
 
+test('a red CI is printed as ciRed until the person answers it, in the close too, and its FIX opens at userReview (F-3 and F-9 of the review of part 9, D-111)', () => {
+  const ci = (s, l) => applyEvent(s, { event: 'update', set: { 'delivery.localCi': { at: '$now', checks: { root: 'fail' }, unavailable: [], red: [], pending: [], replica: 'none', ...l } } }, { now: LATER });
+  const red = ci(deliveredState(), { red: ['root'] });
+  assert.deepEqual(summary(red).ciRed.repos, ['root']);
+  assert.match(summary(red).ciRed.next, /delivery\.localCi\.red to \[\]/);
+  assert.equal(summary(applyEvent(red, { event: 'update', set: { 'delivery.localCi.red': [] } }, { now: LATER })).ciRed, undefined);
+  // While the replica runs, the line that says it is step 5's.
+  assert.equal(summary(applyEvent(red, { event: 'update', set: { status: 'closing', 'closing.phase': 'local-ci', 'delivery.localCi.replica': 'sent', 'delivery.localCi.heads': { root: SHA('c') } } }, { now: LATER })).ciRed, undefined);
+  // During the close: the pending ones are still looked at, and one that turned red is kept.
+  const step = closeOn(ci(deliveredState(), { checks: { root: 'pending' }, pending: ['root'] }), ['userReview', 'qaMatrix']);
+  assert.deepEqual([step.status, summary(step).ciPending.repos], ['closing', ['root']]);
+  const turned = applyEvent(step, { event: 'update', set: { 'delivery.localCi.checks.root': 'fail', 'delivery.localCi.red': ['root'], 'delivery.localCi.pending': [] } }, { now: LATER });
+  assert.deepEqual([summary(turned).ciRed.repos, summary(turned).ciPending], [['root'], undefined]);
+  const reopen = { event: 'reopen', kind: 'fix', words: 'Open FIX-1', startSha: { root: SHA('c') }, addParts: [fixPart(1)] };
+  assert.throws(() => applyEvent(turned, reopen, { now: LATER }), StateError);
+  const fix = applyEvent(turned, { ...reopen, step: 'userReview' }, { now: LATER });
+  assert.deepEqual([fix.status, fix.current, summary(fix).ciRed], ['reopened', 'FIX-1', undefined]);
+  // Redelivered, the step goes back to work: the person has not reviewed yet.
+  let s = applyEvent(fix, { event: 'session', part: 'FIX-1', session: { id: 'local_f', name: 'baton-demo-f1' } }, { now: LATER });
+  // The FIX that waits on a question is already the answer: the red is not asked again.
+  assert.equal(summary(applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'FIX-1', question: 'q', push: '$now' } } }, { now: LATER })).ciRed, undefined);
+  s = applyEvent(s, { event: 'done', part: 'FIX-1', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
+  s = ci(applyEvent(s, { event: 'update', set: { status: 'delivered' } }, { now: LATER }), { checks: { root: 'pass' } });
+  s = applyEvent(s, { event: 'update', set: { status: 'closing', 'closing.phase': 'steps' } }, { now: LATER });
+  assert.deepEqual(stepsOf(s), ['userReview:working', 'qaMatrix:pending']);
+  assert.deepEqual(validateState(s), []);
+  assert.ok(validateState(ci(deliveredState(), {})).length === 0);
+  const bad = structuredClone(red);
+  bad.delivery.localCi.red = ['backend'];
+  assert.ok(validateState(bad).some((e) => e.startsWith('delivery.localCi.red')));
+});
+
 test('checks left running at the delivery are printed as ciPending until a look gives them (3, D-111)', () => {
   const look = (checks, set = {}) => summary(applyEvent(deliveredState(), { event: 'update', set: { 'delivery.localCi': { at: '$now', checks, unavailable: [], replica: 'none' }, ...set } }, { now: LATER })).ciPending;
   assert.deepEqual(look({ root: 'pending' }).repos, ['root']);

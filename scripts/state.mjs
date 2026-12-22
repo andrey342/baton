@@ -993,7 +993,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!isObj(l) || typeof l.at !== 'string') errors.push('delivery.localCi: needs { at, replica }');
     else {
       if (!REPLICA_STATES.includes(l.replica)) errors.push(`delivery.localCi.replica: "${l.replica}" is not one of ${REPLICA_STATES.join(', ')}`);
-      if (l.unavailable !== undefined && !(Array.isArray(l.unavailable) && l.unavailable.every((r) => isObj(state.repos) && Object.prototype.hasOwnProperty.call(state.repos, r)))) errors.push('delivery.localCi.unavailable: a list of the run\'s repos');
+      for (const k of ['unavailable', 'red', 'pending']) if (l[k] !== undefined && !(Array.isArray(l[k]) && l[k].every((r) => isObj(state.repos) && Object.prototype.hasOwnProperty.call(state.repos, r)))) errors.push(`delivery.localCi.${k}: a list of the run's repos`);
       if (l.heads !== undefined && l.heads !== null) {
         if (!isObj(l.heads)) errors.push('delivery.localCi.heads: { "<repo>": "<its published head>" }');
         else for (const [repo, sha] of Object.entries(l.heads)) {
@@ -2148,17 +2148,21 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     ...(archiveDueOf(state).length ? { archiveDue: { why: ARCHIVE_DUE, sessions: archiveDueOf(state) } } : {}),
     // The silence of a turn end with the session's own Monitor at work, and its end (8, D-109).
     ...(current?.status === 'working' && isObj(current.monitorWait) ? { monitorWait: monitorWaitOf(current, at) } : {}),
-    // Checks that were still running when the delivery's line went out (3, D-111).
-    ...(ciPendingOf(state).length ? { ciPending: { repos: ciPendingOf(state), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
+    // Checks still running at the last look, and red ones the person has not answered (3, D-111).
+    ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
+    ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer "set"s delivery.localCi.red to []' } } : {}),
     // A wait with no push said (15a, D-103).
     ...(isObj(state.waiting) && !(typeof state.waiting.push === 'string' && state.waiting.push) ? { pushDue: `"waiting" (kind "${state.waiting.kind ?? '?'}") has no "push": ${PUSH_DUE}` } : {}),
   };
 }
 
-/** The repos of a delivered run, not closed, whose checks its last look left `pending`. */
-function ciPendingOf(state) {
-  const checks = state.delivery?.localCi?.checks;
-  return state.status === 'delivered' && !state.closedAt && isObj(checks) ? Object.keys(checks).filter((n) => checks[n] === 'pending') : [];
+/** The repos the last look at the checks left `red` or `pending`, once delivered: also during the close's steps, and never while a FIX works. A red one waits for step 5 while the replica runs, and opens nothing once merged (phase "close"). */
+function ciOf(state, what) {
+  const l = state.delivery?.localCi;
+  if (!isObj(l) || state.closedAt || openReopening(state) || !['delivered', 'closing', 'waiting'].includes(state.status)) return [];
+  if (what === 'red' && ['local-ci', 'close'].includes(state.closing?.phase)) return [];
+  if (Array.isArray(l[what])) return l[what];
+  return what === 'pending' && isObj(l.checks) ? Object.keys(l.checks).filter((n) => l.checks[n] === 'pending') : [];
 }
 
 /** What the count of a part's `monitorWait` asks of this turn, read by a route that reads nothing else (8, D-109). */
