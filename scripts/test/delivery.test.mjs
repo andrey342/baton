@@ -242,7 +242,7 @@ test('checks: what ran and failed is red beside one that did not run, and a canc
   // One that did not run beside one still running: both are said, and the call goes on asking.
   const dirs = [tmpDir(), tmpDir()];
   const { stub, calls } = ghStub({ 7: [{ status: 8, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'pending', null)]) }, { status: 1, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'fail', 90)]) }], 9: { status: 8, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'pending', null)]) } });
-  const r = checks([{ name: 'a', path: dirs[0], ref: '7' }, { name: 'b', path: dirs[1], ref: '9' }], { gh: stub, wait: 0.6, interval: 0.3, replica: ['a', 'b'] });
+  const r = checks([{ name: 'a', path: dirs[0], ref: '7' }, { name: 'b', path: dirs[1], ref: '9' }], { gh: stub, wait: 10, interval: 10, replica: ['a', 'b'], clock: fakeClock() });
   assert.deepEqual([r.unavailable, r.red, r.pending], [['a', 'b'], ['a'], ['b']]);
   assert.equal(calls().filter((c) => c.args[2] === '7').length, 2);
 });
@@ -267,6 +267,12 @@ test('checks: with no replica to settle it, a job that failed in seconds is red,
   assert.deepEqual(checks(prs, { gh: stub, wait: 0, replica: ['a'] }).look.a, { state: 'unavailable', red: false, pending: false });
   assert.equal(run('checks', '--pr', `a=${dirs[0]}@1`, '--replica', 'z', '--gh', stub, '--wait', '0').code, 2);
 });
+
+/** A clock that only the waits move, and `gh` seconds for each round of calls: no test waits, nor hangs on the machine's speed. */
+function fakeClock(gh = 0) {
+  const c = { t: 0, slept: [], now: () => { const t = c.t; c.t += gh; return t; }, sleep: (s) => { c.slept.push(s); c.t += s; } };
+  return c;
+}
 
 /** A gh that answers `pr checks <n>` from answers.json next to it, and logs each call. */
 function ghStub(answers) {
@@ -328,22 +334,25 @@ test('checks: one deadline for the whole call, and none or pending asked again w
   const [a, b, c] = [tmpDir(), tmpDir(), tmpDir()];
   const pending = { status: 8, stdout: JSON.stringify([check('build', 'pending', null)]) };
   const none = { status: 1, stderr: "no checks reported on the 'baton/x' branch\n" };
-  // Three repos pending for good: the call ends near `wait`, not three times it.
+  // Three repos pending for good: the call ends within `wait`, not three times it.
   const slow = ghStub({ 1: pending, 2: pending, 3: pending });
-  const t0 = Date.now();
-  const r = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }, { name: 'c', path: c, ref: '3' }], { gh: slow.stub, wait: 1.5, interval: 0.5 });
-  const took = (Date.now() - t0) / 1000;
-  assert.ok(took < 4, `three pending repos took ${took} s for a wait of 1.5 s`);
+  const three = [{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }, { name: 'c', path: c, ref: '3' }];
+  const clock = fakeClock();
+  const r = checks(three, { gh: slow.stub, wait: 25, interval: 10, clock });
+  assert.deepEqual(clock.slept, [10, 10]);
   assert.deepEqual(['a', 'b', 'c'].map((n) => r.repos[n].state), ['pending', 'pending', 'pending']);
   // Each round asks every repo still open: as many calls for each.
   const per = (s) => ['1', '2', '3'].map((p) => s.calls().filter((x) => x.args[2] === p).length);
-  const counts = per(slow);
-  assert.ok(counts[0] >= 2 && counts.every((k) => k === counts[0]), `calls per repo: ${counts}`);
+  assert.deepEqual(per(slow), [3, 3, 3]);
   // Round by round, not repo by repo: a deadline per repo would ask PR 1 until it ran out (review-8-r3 F-01).
-  assert.deepEqual(slow.calls().slice(0, 3).map((x) => x.args[2]), ['1', '2', '3']);
-  // No checks yet, then failed in 1 s: unavailable, once GitHub has queued them.
+  assert.deepEqual(slow.calls().map((x) => x.args[2]), ['1', '2', '3', '1', '2', '3', '1', '2', '3']);
+  // The time gh itself takes is of the same deadline: at 12 s a round, 25 s have room for one more and not for two.
+  const heavy = ghStub({ 1: pending, 2: pending, 3: pending });
+  checks(three, { gh: heavy.stub, wait: 25, interval: 10, clock: fakeClock(12) });
+  assert.deepEqual(per(heavy), [2, 2, 2]);
+  // No checks yet, then failed in 1 s: unavailable, once GitHub has queued them. On the real clock, with room for any machine.
   const late = ghStub({ 1: [none, { status: 1, stdout: JSON.stringify([check('build', 'fail', 1)]) }], 2: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) } });
-  const l = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }], { gh: late.stub, wait: 5, interval: 0.2, replica: ['a'] });
+  const l = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }], { gh: late.stub, wait: 600, interval: 0.05, replica: ['a'] });
   assert.equal(l.repos.a.state, 'unavailable');
   assert.deepEqual(l.unavailable, ['a']);
   // A repo settled in the first round is not asked again.

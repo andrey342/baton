@@ -382,26 +382,27 @@ function runGh(gh, cwd, args) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000);
+// The wait's clock, in seconds; the tests give their own, so what they prove does not hang on the machine's speed.
+const CLOCK = { now: () => Date.now() / 1000, sleep: (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s * 1000) };
 
 /**
  * Each pull request's CI. One deadline for the whole call, `wait` seconds (critic-8-r1 F-01): each round
  * asks every repo with a check still running (and none red yet), or still `none` (a push of seconds ago whose workflows GitHub has not
  * queued yet: critic-8-r1 F-03), and the next round comes after `interval` while time is left.
  */
-export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_SECONDS, replica = [] } = {}) {
+export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_SECONDS, replica = [], clock = CLOCK } = {}) {
   for (const pr of prs) {
     if (!/^\d+$/.test(pr.ref)) throw new UsageError(`--pr ${pr.name}: the pull request is a number, not "${pr.ref}"`);
   }
   for (const n of replica) if (!prs.some((pr) => pr.name === n)) throw new UsageError(`--replica ${n}: not one of the --pr repos`);
-  const started = Date.now();
+  const started = clock.now();
   const repos = {};
   let open = prs;
   for (;;) {
     for (const pr of open) repos[pr.name] = { pr: Number(pr.ref), ...classifyChecks(runGh(gh, pr.path, ['pr', 'checks', pr.ref, '--json', CHECK_FIELDS]), fast, replica.includes(pr.name)) };
     open = open.filter((pr) => { const r = repos[pr.name]; return r.state === 'none' || (r.pending?.length > 0 && !r.failed.length); });
-    if (!open.length || (Date.now() - started) / 1000 + interval > wait) break;
-    sleep(interval);
+    if (!open.length || clock.now() - started + interval > wait) break;
+    clock.sleep(interval);
   }
   const those = (test) => Object.keys(repos).filter((n) => test(repos[n]));
   const unavailable = those((r) => r.state === 'unavailable');
