@@ -114,7 +114,8 @@ A proposal or dry run only says what would happen.
 
 Until then, such a run still holds a checkout: its repos may be on its branch and its lines in the exclude files, so `/baton:run` step 10 counts it as open.
 
-**Before step 1, what the merge leaves unanswered** (D-111), for a `delivered` run that published by `pr`, `branch`, `none` or a `deliver` hook. The script refuses `closedAt` over either:
+**Before step 1, what the merge leaves unanswered** (D-111), for a `delivered` run that published by `pr`, `branch`, `none` or a `deliver` hook. The script refuses `closedAt` over the last two:
+- **A pull request not merged**: with this turn's reads, `gh pr view <its url> --json state` for each of `delivery.repos`. One still `OPEN` is asked about before anything else here, naming it: «Close it anyway» / «I will merge it first». The first goes on, with a ROW; the second, or no answer, changes nothing and the run stays `delivered`. One `CLOSED` without a merge, or a `gh` that cannot say, is said in the line, and their word stands.
 - **A CI red or still running** (`ciRed`, `ciPending` in STATE's output, after this turn's look at the pending ones): merging was their answer. A ROW and the line say it, «merged with the CI of <repo> red: <the checks>» or «… still running», and the turn's first STATE has `"ciAnswered": [<those repos>]`, with no `ciLook`.
 - **The profile's `closing` not over** (`closing` in the checkout's `.claude/baton.json` not empty, and `state.closing.steps` empty or with a step `pending` or `working`): follow "Merged before the close ended" in `PLUGIN/skills/event/close.md` (Read it), which comes back here. The line names the steps not run.
 

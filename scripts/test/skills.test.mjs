@@ -242,6 +242,14 @@ test('a wait whose file gives its answer no step has one, "any other wait" (the 
   for (const words of ['They ask something, or settle nothing', 'It is mended, or try again', 'How to do it', 'Go on without it, or take it as it is']) assert.ok(said.includes(`**${words}**`), words);
 });
 
+test('step 4 sends the report after every pull request is checked, and nowhere before (F-1 of round 2 of part 9, D-111)', () => {
+  const step = texts['deliver.md'].split('## 4. Publish, repo by repo in the order')[1].split('\n## ')[0];
+  const at = ['gh pr create --base', '- After a pull request is created or updated, check it', '- **The report goes out last**', '- A step that fails stops the delivery there'].map((w) => step.indexOf(w));
+  assert.ok(at.every((n, i) => n > (at[i - 1] ?? -1)), `in their order: ${at}`);
+  const out = [...step.matchAll(/--body-file <runDir>\/report\.md|`report\.mjs`/g)].map((m) => m.index);
+  assert.ok(out.length >= 3 && out.every((n) => n > at[2] && n < at[3]), `the report outside its step: ${out}`);
+});
+
 test('the status an answer writes is told by the state, a phase\'s file has its message, and a first part held opens the sessions ahead (rounds 3 and 4 of the review of part 5, D-107)', () => {
   const rule = (words) => answers.find(([what]) => what.startsWith(words))[2];
   for (const kind of ['`quota`', '`start`']) for (const f of ['deliver.md', 'close.md', 'PLUGIN/skills/run/hooks.md']) assert.ok(rule(kind).includes(`\`${f}\``), `${kind}: ${f}`);

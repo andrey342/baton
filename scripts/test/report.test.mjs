@@ -273,7 +273,7 @@ test('old figures under a Spanish name are named, not left unsaid (F-7 of the re
   assert.deepEqual(oldNames('# T\n\n```\n## Coste\n```\n'), []);
 });
 
-test('three repos: a delivery that stops midway, and a redelivery of one of them (F-1 of round 2 of part 9, D-111)', () => {
+test('three repos: the header says which are out after a stop, and a redelivery of one keeps the others\' links and heads (7, D-111)', () => {
   const l = lab();
   const url = (n) => `https://example.test/${n}/pr/1`;
   const repos = Object.fromEntries(['api', 'web', 'root'].map((n) => [n, { ...l.state.repos.root, path: `C:/repo/${n}` }]));

@@ -1408,11 +1408,11 @@ D-59, D-60 and D-62 stay open.
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 54,243 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 13,957 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
-| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 30,886 |
-| `reopen.md` | "Reopening a delivered run" | 15,794 |
+| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 31,076 |
+| `reopen.md` | "Reopening a delivered run" | 16,815 |
 | `resume.md` | "Resuming", "Resuming a paused run" | 16,137 |
 | `resources.md` | "Resources" | 4,938 |
-| `deliver.md` | what it held, and "A phase's result", but for "The report" | 58,115 |
+| `deliver.md` | what it held, and "A phase's result", but for "The report" | 58,836 |
 | `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 6,064 |
 
 Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. The sizes are of the text with parts 5, 6, 7 and 9 joined. To make room for them, `SKILL.md` lost evidence, references to review findings and sentences said twice; no rule.
@@ -1456,15 +1456,15 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 | the default with a resource too | 184,726 | 140,774 | and `resources.md` \* |
 | a `done`, and the pause waits for the person | 184,726 | 72,535 | `done.md` |
 | a `done`, and a delegated pause with work | 184,726 | 140,735 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 136,714 | `done.md`, `deliver.md`, `delivery-report.md` |
-| the final review's `done`, with a `closing` | 254,756 | 148,360 | `deliver.md`, `close.md`, `done.md` |
-| another result while a phase is on, with a `closing` | 254,756 | 129,538 | `deliver.md`, `close.md` |
+| the last part's `done` | 239,667 | 137,435 | `done.md`, `deliver.md`, `delivery-report.md` |
+| the final review's `done`, with a `closing` | 254,756 | 149,131 | `deliver.md`, `close.md`, `done.md` |
+| another result while a phase is on, with a `closing` | 254,756 | 130,309 | `deliver.md`, `close.md` |
 | a `question`, `blocked` or `failed` | 184,726 | 67,670 | `stops.md` |
 | a result `paused` for the usage limit; a card's first event | 184,726 | 107,956 | `start.md` |
-| the person's word | 184,726 | 84,599 | `answer.md` |
-| the same, and a part starts | 184,726 | 157,664 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 154,636 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 100,736 | `resume.md`, `answer.md` |
+| the person's word | 184,726 | 84,789 | `answer.md` |
+| the same, and a part starts | 184,726 | 157,854 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 155,847 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 100,926 | `resume.md`, `answer.md` |
 | the usage limit's wake | 184,726 | 124,093 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
@@ -1519,8 +1519,9 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - **One that turns red during the close** is said at once, with a push, since the person may be about to merge, and kept as `ciRed` until they answer. Their yes opens the FIX with `userReview` when that is the step at work, and the review is asked again after the redelivery; at another step it waits for that step's result, since its session works on the same tree; and what is still unanswered at the close's end is asked there, before its last line.
   - **No `gh`, or not signed in**: said, and the delivery stays as it is.
   - **The state's lists move by repo** (`ciLook`, `ciAnswered`): a look at the pending repos, written over the list by hand, lost another repo's red. `set` may no longer drop one, a look that could not answer moves nothing, and an answer takes out only the repos it was asked for.
-  - **A merge over an unanswered red, or before the profile's `closing`**, is the person's answer, and is said: `closedAt` is refused until it is. Of the close's steps only the short report still runs: the others look for what to fix, and nothing is reopened after a merge (D-80).
-  - **A job that fails in 5 s or less** counts as «did not run» only where a replica can settle it (`--replica`), which is what D-93 made those seconds for. Elsewhere it is red, said with its doubt, and asked about.
+  - **A merge over an unanswered red, or before the profile's `closing`**, is the person's answer, and is said: `closedAt` is refused until it is. Of the close's steps only the short report still runs: the others look for what to fix, and nothing is reopened after a merge (D-80). «Merged» is every pull request: the close looks at each one, and asks about one still open.
+  - **With some merged and others open**, a FIX is taken for the open ones (narrows D-80, which refused it for one merged). The merged repo gets no change: it goes back to the run's branch, so the root's gitlink stays at the commit it delivered, and the close compares it with the base as always. What the person reports of a merged one is a new plan's.
+  - **A job that fails in 5 s or less** counts as «did not run» only where a replica can settle it (`--replica`), which is what D-93 made those seconds for. Elsewhere, or when the replica had no exit for it, it is red, said with its doubt, and asked about.
   - `delivery.mjs checks` gives `red` and `pending`, the repos of each, by the checks themselves and not by the repo's `state`: a job that ran and failed beside one that did not run was lost under `unavailable`. A cancelled job beside a real failure is what that failure stopped, not one that did not run.
 - **The system each CI job runs on** (3). `detect.md` reads `runs-on`. A job on another system than this machine is a line of `/baton:setup` and an item of the sheet review (`list: "ci-system"`), with a `ci` gate that runs on that system proposed first, since it shows the red before publishing, and `localCi` when this machine cannot run it. `localCi` runs on this machine, so it does not show what fails only on the other system: the text says so.
 - **`repos[].reviewSkillsByPath`** (6): `[{ "paths": [globs], "skills": [names] }]`. The proposal adds the skills to the reviewer and Critic rows of a part when a file the plan or the analysis names for it matches. A file touched without being named adds none: the rows are what the person approved. A glob that matches no part, and a skill that does not exist, are said. The final review's row carries those its parts got.

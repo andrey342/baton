@@ -41,7 +41,7 @@ Read the files of the answer's row that are not whole in this conversation, in o
 | any of them, with «…, and the same for the next ones like it»; a finding that comes back in a part's review rounds, and its `spending` question | that button; «up to r<N>, while it stays» («hasta r<N> mientras siga») | its own row, and `PLUGIN/prompts/supervisor.md`, "How to escalate" |
 | nothing: a run `paused` | «continúa», «sigue» | "Resuming a paused run" in `resume.md`, which asks again the wait it kept (`paused.waiting`); then that wait's row. Words that answer that wait and do not say to go on, below |
 | nothing: they updated baton | «he actualizado baton», "I updated baton" | step 1c of "Resuming" in `resume.md` |
-| nothing: a run `done-not-delivered`; the work is merged | «continúa»; «ya está mergeado» | `/baton:status`, `continue`; `close`, and with the profile's `closing` not over, a step at work included, "Merged before the close ended" in `close.md` |
+| nothing: a run `done-not-delivered`; the work is merged, every pull request of it (some of them only: a ROW, the line names those still open, and the run stays `delivered`); one still open at the close | «continúa»; «ya está mergeado»; «Close it anyway», «I will merge it first» | `/baton:status`, `continue`; `close`, and with the profile's `closing` not over, a step at work included, "Merged before the close ended" in `close.md` |
 
 ## The person's answer
 

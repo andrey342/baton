@@ -762,6 +762,18 @@ test('a look at some repos\' checks moves those alone, and an answer takes out t
   assert.deepEqual([lists(turn), summary(turn).ciRed.repos], [[['backend'], ['web'], ['web']], ['backend']]);
   // What a replica found: nothing said of the pull request's own checks.
   assert.deepEqual([upd(s, { ciLook: { web: { red: true } } }).delivery.localCi.red, upd(s, { ciLook: { web: { red: true } } }).delivery.localCi.checks.web], [['root', 'web'], 'unavailable']);
+  // A replica's red is not in the pull request's own checks: the look at a pending one keeps it, the next delivery's does not.
+  const replica = upd(s, { set: { 'delivery.localCi.replica': 'red' }, ciLook: { backend: { red: true } } });
+  assert.deepEqual(lists(upd(replica, { ciLook: { backend: PASS } })), [['root', 'backend'], ['web'], ['web']]);
+  assert.deepEqual(lists(upd(replica, { set: { 'delivery.localCi.replica': 'none' }, ciLook: { backend: PASS } })), [['root'], ['web'], ['web']]);
+  assert.deepEqual(lists(upd(replica, { ciAnswered: ['backend'] })), [['root'], ['web'], ['web']]);
+  // An old state's pending name that is no repo of the run: answered, or left out by the next look, and the run closes.
+  const old = structuredClone(deliveredState());
+  old.delivery.localCi = { at: LATER, checks: { gone: 'pending', root: 'pass' }, unavailable: [], replica: 'none' };
+  const shut = { event: 'update', set: { closedAt: '$now' } };
+  assert.throws(() => applyEvent(old, shut, { now: LATER }), /"ciAnswered": \["gone"\]/);
+  assert.deepEqual(validateState(applyEvent(old, { ...shut, ciAnswered: ['gone'] }, { now: LATER })), []);
+  assert.deepEqual(validateState(upd(old, { ciLook: { root: PASS } })), []);
   // By hand, a list that loses one is refused, whole or by its path.
   for (const set of [{ 'delivery.localCi.red': [] }, { 'delivery.localCi': { at: '$now', checks: { backend: 'pass' }, unavailable: [], red: [], pending: [], replica: 'none' } }, { 'delivery.localCi': null }]) assert.throws(() => upd(s, { set }), /root.* was red or pending/);
   for (const bad of [{ ciLook: { other: PASS } }, { ciLook: { root: { state: 'red' } } }, { ciLook: { root: { red: 'yes' } } }, { ciLook: [] }, { ciAnswered: 'root' }, { ciAnswered: ['other'] }]) assert.throws(() => upd(s, bad), StateError);

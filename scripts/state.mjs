@@ -2186,10 +2186,11 @@ function applyCi(before, s, ev, now) {
   if (ev.ciAnswered === undefined && ev.ciLook === undefined) return;
   const known = (n) => isObj(s.repos) && Object.prototype.hasOwnProperty.call(s.repos, n);
   const answered = ev.ciAnswered ?? [];
-  if (!Array.isArray(answered) || !answered.every(known)) throw new StateError('"ciAnswered" is a list of the run\'s repos');
+  // An old state may hold a name that is no repo of the run: an answer takes it out all the same.
+  if (!Array.isArray(answered) || !answered.every((n) => known(n) || kept.includes(n))) throw new StateError('"ciAnswered" is a list of the run\'s repos');
   const look = ev.ciLook ?? {};
   if (!isObj(look) || !Object.entries(look).every(([n, r]) => known(n) && isObj(r))) throw new StateError('"ciLook" is { "<repo>": { "state", "red", "pending" } }, the "look" that delivery.mjs checks prints');
-  const lists = Object.fromEntries(['red', 'pending'].map((k) => [k, ciList(s, k).filter((n) => !answered.includes(n))]));
+  const lists = Object.fromEntries(['red', 'pending'].map((k) => [k, ciList(s, k).filter((n) => known(n) && !answered.includes(n))]));
   if (!isObj(s.delivery)) s.delivery = {};
   const l = isObj(s.delivery.localCi) ? s.delivery.localCi : {};
   const checks = { ...(isObj(l.checks) ? l.checks : {}) };
@@ -2204,6 +2205,9 @@ function applyCi(before, s, ev, now) {
     for (const k of ['red', 'pending']) {
       if (r[k] === undefined) continue;
       if (typeof r[k] !== 'boolean') throw new StateError(`"ciLook.${n}.${k}" is true or false`);
+      // A replica's red is not in the pull request's own checks, so a look at those does not end it: the answer does,
+      // or the next delivery, which sets `replica` anew.
+      if (k === 'red' && !r.red && l.replica === 'red' && lists.red.includes(n)) continue;
       lists[k] = move(lists[k], n, r[k]);
     }
   }
