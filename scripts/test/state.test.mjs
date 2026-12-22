@@ -2410,6 +2410,11 @@ test('an update tells the chat to load /baton:event again, and the plugin\'s fol
   assert.equal(applyTo(old, { event: 'update', wake: true }).eventSkill, undefined);
 });
 
+test('every file of the skills that the script names in a message has the plugin\'s folder (D-107)', () => {
+  const code = fs.readFileSync(path.join(here, '..', 'state.mjs'), 'utf8').split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l) && !l.includes(".replaceAll('skills/'"));
+  assert.deepEqual(code.filter((l) => /(?<!PLUGIN\}?\/)skills\/(event|run|status)\//.test(l)), []);
+});
+
 test('a close step\'s FIX whose start and card are refused is taken by the -steps session, the only one alive; a -final or -close one takes no part (D-104)', () => {
   const failed = (name) => {
     const s = closingStates().steps;
