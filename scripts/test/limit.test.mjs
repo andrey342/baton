@@ -78,6 +78,7 @@ test('what does open a turn after the limit is the last message', () => {
   assert.deepEqual(of(by(T(6), 'Go on.'), by(T(6), '[Earlier usage-limit notes no longer apply.]', { isMeta: true })), [false, T(6)], "a word, and the app's note beside it");
   assert.deepEqual(of(by(T(6), 'Another session: go on.', { isMeta: true, origin: { kind: 'peer' } })), [false, T(6)], "another session's message");
   assert.deepEqual(of(by(T(6), 'I hit my usage limit while you were working, but it has reset now.', { appContinue: true })), [false, T(6)], "the app's own continue");
+  for (const text of ['baton · scheduled wake for demo-run: resume it after the usage limit', '[Cross-session idle notice] "B" is idle']) assert.deepEqual(of(by(T(6), text, { isMeta: true, promptSource: 'system' })), [false, T(6)], text);
   assert.deepEqual(of(command(T(6), '/baton:status')), [false, T(6)], 'a skill');
 });
 

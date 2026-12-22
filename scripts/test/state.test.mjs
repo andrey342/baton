@@ -2373,6 +2373,29 @@ test('the usage limit in a phase pauses the phase and not the part, and «contin
   assert.equal(partOf(readBack(), 'A').status, 'working');
 });
 
+test('a limit whose reset is past when the coordinator sees it pauses nothing: the two nights of 2026-12-10 and 12-11 (review of part 5, round 10, F-1, D-107)', () => {
+  const working = applyEvent(runningState(), { event: 'update', wake: true, sent: 1, part: 'A' }, { now: '2026-12-10T20:18:00Z' });
+  const phase = closingStates().steps;
+  // Part 8's night: its `paused`, resumeAt 03:20, read at 03:21:43 in the turn the app's own continue opened. Part 1's: a turn cut, reset 22:20, no result.
+  for (const [what, s, id, at, result] of [
+    ['a paused result', working, 'A', '2026-12-11T03:21:43Z', { resultAt: '$now' }],
+    ['a cut turn', working, 'A', '2026-12-10T22:22:09Z', null],
+    ["a phase's paused result", phase, 'B', '2026-12-11T03:21:43Z', { resultAt: '$now' }],
+  ]) {
+    applyTo(s, { event: 'update', wake: true, sent: 1, part: id, ...(result && { parts: { [id]: result } }) }, at);
+    const on = readBack();
+    const now = new Date(at).toISOString().replace('.000Z', 'Z');
+    assert.deepEqual([on.status, on.paused ?? null, on.closing?.phase ?? null, partOf(on, id).status, partOf(on, id).stalled ?? null], [s.status, null, s.closing?.phase ?? null, partOf(s, id).status, null], what);
+    assert.deepEqual([on.lastSentAt, on.messagesSinceUser, on.wakesSinceUser], [now, s.messagesSinceUser + 1, s.wakesSinceUser + 1], `${what}: sent, and no word of the person`);
+    if (result) assert.equal(partOf(on, id).resultAt, now, what);
+  }
+  // Paused instead, the run had no way on without the person: its wake would be in the past, which the script refuses.
+  const late = delegate(working, 'usage-limit-wake');
+  const pause = { ...limitOf('running', ['A']), scheduledWake: WAKE({ resumeAt: '2026-12-11T03:10:00Z', wakeAt: '2026-12-11T03:15:00Z', scheduledAt: '$now' }) };
+  pause.paused.resumeAt = '2026-12-11T03:10:00Z';
+  assert.throws(() => applyTo(late, { event: 'update', wake: true, set: pause, parts: { A: { status: 'paused' } } }, '2026-12-11T03:21:43Z'), (e) => e.errors.some((x) => x.startsWith('scheduledWake.wakeAt: later than scheduledAt')));
+});
+
 test('a part ended that 0.6 left "paused" or "working" in a phase is done again at the first event, and the output says so (the Critic of part 5, F-1, D-107)', () => {
   for (const [phase, from, now] of phasesAtWork()) {
     const s = { ...structuredClone(now), pluginVersion: '0.6.1' };

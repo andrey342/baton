@@ -20,6 +20,7 @@
 // several (a replaced session, the close's), the one with the latest message.
 // The app writes lines of its own after the limit's record, some of them `user` or `assistant` records that open no
 // turn (a background task's notice, a `/model`, «No response requested.»): the search passes over them all.
+// `limit: true` with no `resetsAt` and no time in `words` (credits, a spend limit) is one that waiting does not cure.
 // Node 18 or later, no dependencies.
 
 import fs from 'node:fs';
@@ -31,13 +32,14 @@ import { candidates, ofRun, runSession, runsFolder, titledFor, transcriptHead } 
 export class LimitError extends Error {}
 
 /**
- * Whether a record is one the app wrote without opening a turn. `after` is the record that follows it, among those
+ * Whether a record is one the app wrote without opening a turn. An `isMeta` one that does open it (a scheduled prompt,
+ * another session's idle notice) carries an `origin` or a `promptSource`. `after` is the record that follows it, among those
  * passed over: a slash command is the app's own only when its output comes next, since a skill's opens a turn.
  */
 function noTurn(d, after) {
   if (d.type === 'assistant') return d.message?.model === '<synthetic>' && d.isApiErrorMessage !== true;
   const text = typeof d.message?.content === 'string' ? d.message.content : '';
-  return d.queueTranscriptOnly === true || (d.isMeta === true && !d.origin) || /^\s*<local-command-std(out|err)>/.test(text)
+  return d.queueTranscriptOnly === true || (d.isMeta === true && !d.origin && !d.promptSource) || /^\s*<local-command-std(out|err)>/.test(text)
     || (/^\s*<command-name>/.test(text) && /^\s*<local-command-std(out|err)>/.test(after?.message?.content ?? ''));
 }
 
