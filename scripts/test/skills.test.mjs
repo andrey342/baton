@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WAITING_KINDS } from '../state.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -39,7 +40,7 @@ const MAP = {
   },
   'archive.md': { headings: [], bold: ['Archiving sessions', 'Terminal tabs'], points: [] },
   'answer.md': {
-    headings: ['The person\'s answer'],
+    headings: ['Where the rule of each answer is', 'The person\'s answer'],
     bold: ['Words that delegate'],
     points: ['a card still waiting', 'no card taken', 'the findings register', 'the implementer as a subagent'],
   },
@@ -73,7 +74,7 @@ const OTHER_TEXTS = [
 // The list for a run on 0.6.0 names the sections of 0.6.0's skill, which was one file.
 const LIST_060 = /\*\*A 0\.6\.0 run that cannot restart\*\*[\s\S]*?(?=\n\n(?!\d+\. ))/;
 
-const plain = (s) => s.replaceAll('`', '').replaceAll("\\'", "'");
+const plain = (s) => s.replaceAll('`', '').replaceAll("\\'", "'").replaceAll('\\"', '"');
 const bare = (s) => plain(s).replace(/\s*[.:,]+$/, '').toLowerCase();
 const list = (t) => (Array.isArray(t) ? t : [t]);
 const entries = Object.entries(MAP).flatMap(([file, kinds]) => Object.entries(kinds).flatMap(([kind, titles]) => titles.map((t) => ({ file, kind, title: list(t)[0], names: list(t) }))));
@@ -155,6 +156,18 @@ export function mentions(rel, text) {
   });
   return out;
 }
+/** The titles written with no quotes right after a file of the skill («skills/event/SKILL.md, Archiving sessions») that is not theirs. */
+export function unquoted(rel, text) {
+  const out = [];
+  plain(rel === 'README.md' ? text.replace(LIST_060, '') : text).split('\n').forEach((line, n) => {
+    for (const m of line.matchAll(/((?:[\w$.{}-]+\/)*event\/[\w-]+\.md|\/baton:event)[,:;]? \(?/g)) {
+      const rest = line.slice(m.index + m[0].length);
+      const hit = entries.find((e) => e.names.some((x) => rest.startsWith(plain(x))) && e.file !== target(m[1]));
+      if (hit) out.push(`${rel}:${n + 1}: ${hit.title} is in ${hit.file}, not in ${m[1]}`);
+    }
+  });
+  return out;
+}
 export const wrong = (list_) => list_
   .filter((m) => (m.names === null ? m.own !== m.file : m.names !== m.file))
   .map((m) => `${m.where}: "${m.title}" is in ${m.file === 'SKILL.md' ? '/baton:event' : m.file} and the mention names ${m.names ?? 'no file'}: …${m.text}…`);
@@ -176,4 +189,36 @@ test('every mention of a section of the event skill names the file that holds it
   const all = files.flatMap((f) => mentions(f, read(f)));
   assert.ok(all.length > 150, `${all.length} mentions`);
   assert.deepEqual(wrong(all), []);
+  assert.deepEqual(files.flatMap((f) => unquoted(f, read(f))), []);
+});
+
+// "Where the rule of each answer is" in answer.md: what waits, its buttons, the files of its rule.
+const answers = texts['answer.md'].split('## Where the rule of each answer is')[1].split('\n## ')[0].split('\n')
+  .filter((l) => l.startsWith('| ')).slice(1).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+
+test('answer.md names the rule of each kind of waiting the script takes, in files that exist (F-2 of the review of part 5, D-107)', () => {
+  for (const kind of WAITING_KINDS) {
+    const rows = answers.filter(([what]) => what.includes(`\`${kind}\``));
+    assert.ok(rows.length, `"${kind}" has no row in "Where the rule of each answer is": what waits, its buttons and the file of its rule`);
+    for (const [what, , rule] of rows) assert.match(rule, /[bB]elow|\w\.md`/, what);
+  }
+  for (const [what, , rule] of answers) {
+    for (const [, file] of rule.matchAll(/`((?:PLUGIN\/)?[\w/-]+\.md)`/g)) {
+      assert.ok(fs.existsSync(path.join(root, file.startsWith('PLUGIN/') ? file.slice(7) : `${EVENT}/${file}`)), `${what}: ${file}`);
+    }
+  }
+});
+
+test('each button a question of the event skill offers is in answer.md\'s table (F-2 of the review of part 5, D-107)', () => {
+  const same = (b) => b.replaceAll('`', '').replace(/<[^>]*>/g, '<>').replace(/\.$/, '');
+  const known = new Set(answers.flatMap(([, buttons]) => [...buttons.matchAll(/«([^»]+)»/g)].map((m) => same(m[1]))));
+  const missing = [];
+  let seen = 0;
+  for (const [f, text] of Object.entries(texts)) {
+    // From the word «button» to the end of its sentence, and any two offered with a slash.
+    const offered = [...text.matchAll(/\bbuttons?\b[^\n]*?(?:\. |\.\n|\n|; )/g)].map((m) => m[0]).concat([...text.matchAll(/«[^»]+»(?: \([^)]*\))? \/ «[^»]+»/g)].map((m) => m[0]));
+    for (const [, b] of offered.join('\n').matchAll(/«([^»]+)»/g)) { seen++; if (!known.has(same(b))) missing.push(`${f}: «${b}»`); }
+  }
+  assert.ok(seen > 40, `${seen} buttons`);
+  assert.deepEqual([...new Set(missing)], []);
 });
