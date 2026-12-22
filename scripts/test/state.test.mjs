@@ -694,6 +694,15 @@ function deliveredState() {
   return applyEvent(s, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'pr', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } }, { now: NOW });
 }
 
+test('checks left running at the delivery are printed as ciPending until a look gives them (3, D-111)', () => {
+  const look = (checks, set = {}) => summary(applyEvent(deliveredState(), { event: 'update', set: { 'delivery.localCi': { at: '$now', checks, unavailable: [], replica: 'none' }, ...set } }, { now: LATER })).ciPending;
+  assert.deepEqual(look({ root: 'pending' }).repos, ['root']);
+  assert.match(look({ root: 'pending' }).next, /step 4b of deliver\.md/);
+  assert.equal(look({ root: 'pass' }), undefined);
+  assert.equal(look({ root: 'pending' }, { closedAt: '$now' }), undefined);
+  assert.equal(summary(deliveredState()).ciPending, undefined);
+});
+
 test('the example of a reopened run is valid, with its FIX part', () => {
   const file = path.join(here, '..', '..', 'templates', 'state-reopened.example.json');
   assert.deepEqual(validateFile(file), []);

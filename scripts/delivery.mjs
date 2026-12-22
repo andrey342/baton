@@ -386,8 +386,10 @@ export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_S
     if (!open.length || (Date.now() - started) / 1000 + interval > wait) break;
     sleep(interval);
   }
-  const unavailable = Object.keys(repos).filter((n) => repos[n].state === 'unavailable');
-  return { ciUnavailable: unavailable.length > 0, unavailable, repos };
+  const those = (state) => Object.keys(repos).filter((n) => repos[n].state === state);
+  const unavailable = those('unavailable');
+  // `red` and `pending` are what the delivery's line says and proposes (step 4b of deliver.md, D-111).
+  return { ciUnavailable: unavailable.length > 0, unavailable, red: those('fail'), pending: those('pending'), repos };
 }
 
 /** The folders `head` deleted from `base`, each under no other one. */

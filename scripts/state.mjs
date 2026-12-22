@@ -2147,9 +2147,17 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     ...(archiveDueOf(state).length ? { archiveDue: { why: ARCHIVE_DUE, sessions: archiveDueOf(state) } } : {}),
     // The silence of a turn end with the session's own Monitor at work, and its end (8, D-109).
     ...(current?.status === 'working' && isObj(current.monitorWait) ? { monitorWait: monitorWaitOf(current, at) } : {}),
+    // Checks that were still running when the delivery's line went out (3, D-111).
+    ...(ciPendingOf(state).length ? { ciPending: { repos: ciPendingOf(state), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
     // A wait with no push said (15a, D-103).
     ...(isObj(state.waiting) && !(typeof state.waiting.push === 'string' && state.waiting.push) ? { pushDue: `"waiting" (kind "${state.waiting.kind ?? '?'}") has no "push": ${PUSH_DUE}` } : {}),
   };
+}
+
+/** The repos of a delivered run, not closed, whose checks its last look left `pending`. */
+function ciPendingOf(state) {
+  const checks = state.delivery?.localCi?.checks;
+  return state.status === 'delivered' && !state.closedAt && isObj(checks) ? Object.keys(checks).filter((n) => checks[n] === 'pending') : [];
 }
 
 /** What the count of a part's `monitorWait` asks of this turn, read by a route that reads nothing else (8, D-109). */

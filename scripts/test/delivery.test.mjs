@@ -262,6 +262,11 @@ test('checks: each pull request from its repo folder, ciUnavailable for the repo
   assert.equal(r.out.repos.root.state, 'pass');
   const seen = calls();
   assert.deepEqual(seen.map((c) => [fs.realpathSync(c.cwd), c.args.slice(0, 4).join(' ')]), [[fs.realpathSync(backend), 'pr checks 7 --json'], [fs.realpathSync(root), 'pr checks 9 --json']]);
+  assert.deepEqual([r.out.red, r.out.pending], [[], []]);
+  // What the delivery's line says and proposes: the red ones, and those still running (3, D-111).
+  const both = ghStub({ 7: { status: 1, stdout: JSON.stringify([check('build', 'pass', 70), check('test', 'fail', 80)]) }, 9: { status: 8, stdout: JSON.stringify([check('build', 'pending', null)]) } });
+  const b = run('checks', '--pr', `backend=${backend}@7`, '--pr', `root=${root}@9`, '--gh', both.stub, '--wait', '0').out;
+  assert.deepEqual([b.red, b.pending, b.ciUnavailable, b.repos.backend.reason], [['backend'], ['root'], false, 'failed: test']);
   // Every CI ran: nothing to replicate.
   const fine = ghStub({ 9: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) } });
   const ok = run('checks', '--pr', `root=${root}@9`, '--gh', fine.stub, '--wait', '0');
