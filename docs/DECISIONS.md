@@ -1408,12 +1408,12 @@ D-59, D-60 and D-62 stay open.
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 54,243 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 13,957 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
-| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 30,459 |
-| `reopen.md` | "Reopening a delivered run" | 14,978 |
+| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 30,688 |
+| `reopen.md` | "Reopening a delivered run" | 15,778 |
 | `resume.md` | "Resuming", "Resuming a paused run" | 16,137 |
 | `resources.md` | "Resources" | 4,938 |
-| `deliver.md` | what it held, and "A phase's result", but for "The report" | 54,589 |
-| `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 5,671 |
+| `deliver.md` | what it held, and "A phase's result", but for "The report" | 56,434 |
+| `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 5,973 |
 
 Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. The sizes are of the text with parts 5, 6, 7 and 9 joined. To make room for them, `SKILL.md` lost evidence, references to review findings and sentences said twice; no rule.
 
@@ -1456,15 +1456,15 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 | the default with a resource too | 184,726 | 140,774 | and `resources.md` \* |
 | a `done`, and the pause waits for the person | 184,726 | 72,535 | `done.md` |
 | a `done`, and a delegated pause with work | 184,726 | 140,735 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 132,795 | `done.md`, `deliver.md`, `delivery-report.md` |
-| the final review's `done`, with a `closing` | 254,756 | 142,419 | `deliver.md`, `close.md`, `done.md` |
-| another result while a phase is on, with a `closing` | 254,756 | 123,597 | `deliver.md`, `close.md` |
+| the last part's `done` | 239,667 | 134,942 | `done.md`, `deliver.md`, `delivery-report.md` |
+| the final review's `done`, with a `closing` | 254,756 | 144,670 | `deliver.md`, `close.md`, `done.md` |
+| another result while a phase is on, with a `closing` | 254,756 | 125,848 | `deliver.md`, `close.md` |
 | a `question`, `blocked` or `failed` | 184,726 | 67,670 | `stops.md` |
 | a result `paused` for the usage limit; a card's first event | 184,726 | 107,956 | `start.md` |
-| the person's word | 184,726 | 84,172 | `answer.md` |
-| the same, and a part starts | 184,726 | 157,237 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 153,393 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 100,309 | `resume.md`, `answer.md` |
+| the person's word | 184,726 | 84,401 | `answer.md` |
+| the same, and a part starts | 184,726 | 157,466 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 154,422 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 100,538 | `resume.md`, `answer.md` |
 | the usage limit's wake | 184,726 | 124,093 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
@@ -1515,15 +1515,18 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 
 - **The checks run after every `pr` delivery** (3; changes D-93, which looked only with `localCi`). The replica still depends on `localCi.workflows`. A partial delivery's pull requests are looked at with the final one.
   - **A red one**: the state is written `delivered` as always, since `reopen` is taken only from there. The line does not say it: it says the pull request is open and red, and proposes the `FIX-<n>`, with «Open FIX-<n>» / «Leave it red». The profile's `closing` waits for that answer. `reopen.md` ("A FIX for a red CI") gives the FIX its brief: the failed checks in place of the person's report, and first whether the base has the same red.
-  - **One still running** after the 60 s: said, and looked at again with the reads of the run's next event or the person's next word. STATE prints it as `ciPending`, so a compaction does not lose it. No wake is scheduled (D-75).
+  - **One still running** after the 60 s: said, and looked at again with the reads of the run's next event or the person's next word. STATE prints it as `ciPending`, so a compaction does not lose it, during the close's steps too. No wake is scheduled (D-75).
+  - **One that turns red during the close** is said at once, with a push, since the person may be about to merge, and kept as `ciRed` until they answer. Their yes opens the FIX with `userReview` when that is the step at work, and the review is asked again after the redelivery; at another step it waits for that step's result, since its session works on the same tree; and what is still unanswered at the close's end is asked there, before its last line.
   - **No `gh`, or not signed in**: said, and the delivery stays as it is.
-  - `delivery.mjs checks` gives `red` and `pending`, the repos of each.
+  - `delivery.mjs checks` gives `red` and `pending`, the repos of each, by the checks themselves and not by the repo's `state`: a job that ran and failed beside one that did not run was lost under `unavailable`. A cancelled job beside a real failure is what that failure stopped, not one that did not run.
 - **The system each CI job runs on** (3). `detect.md` reads `runs-on`. A job on another system than this machine is a line of `/baton:setup` and an item of the sheet review (`list: "ci-system"`), with a `ci` gate that runs on that system proposed first, since it shows the red before publishing, and `localCi` when this machine cannot run it. `localCi` runs on this machine, so it does not show what fails only on the other system: the text says so.
-- **`repos[].reviewSkillsByPath`** (6): `[{ "paths": [globs], "skills": [names] }]`. The proposal adds the skills to the reviewer and Critic rows of a part when a file the plan or the analysis names for it matches. A file touched without being named adds none: the rows are what the person approved. The final review's row carries those its parts got.
-- **`scripts/report.mjs`** (7) rebuilds the header, "Observations", "Cost" and "What needed you", at each delivery, in the foreground (6 to 32 s on MSG's four runs).
+- **`repos[].reviewSkillsByPath`** (6): `[{ "paths": [globs], "skills": [names] }]`. The proposal adds the skills to the reviewer and Critic rows of a part when a file the plan or the analysis names for it matches. A file touched without being named adds none: the rows are what the person approved. A glob that matches no part, and a skill that does not exist, are said. The final review's row carries those its parts got.
+- **`scripts/report.mjs`** (7) rebuilds the header, "Observations", "Cost" and "What needed you", at each delivery, in the foreground (6 to 60 s on MSG's four runs).
   - **Where they are**: between two comments per section, which Markdown does not show. The rest stays byte for byte. A report with no comments gets them, and the report as it was is kept beside it, since a hand may have written there. What cannot be placed (a comment without its pair, a heading twice) is refused with nothing written.
   - **What it does not know** is «not measured», or left out. What only the app has comes as an argument: the chat's titles, `get_usage`, a pull request opened a moment ago.
   - **`presses` against the chat**: the person's messages in the coordinator's transcript that no entry holds. The report is published, so it gives only their times; their first words go to the coordinator alone.
+  - **What is published says it is delivered** (`--delivering`): the script runs before the state can say so, and without the flag every pull request read «not finished», a redelivery's with the head of the one before. With `branch`, `none` and `merge`, which publish no report, it runs after the state says it.
+  - **A hand's line between the comments is not lost**: the opening comment carries a mark of the script's text, and when it does not match the old report is kept and the section named. A pair that holds another section's heading is refused. Headings in Spanish left beside the script's sections, with old figures, are named (`oldNames`).
   - "The report" left `deliver.md` for `delivery-report.md`, for room (D-107's tables hold the sizes).
 - **A session that took several parts is charged to each** (7; changes D-84), from its start message to the next one's. A session of another run that only names this one still counts nothing (D-104): only a start message that names a part of this run opens a stretch, and one that names another run's folder ends it. r0-kit-ia's P4 read 154.01 USD and its P5 nothing; they are 123.26 and 30.75, with the same total.
 - **`session.transcript` holds the Claude Code session id** that the app's turn-end event names. `usage.mjs` finds the file by it, and the watchdog reads its last lines by it. It is an aid: with null, the title finds the file as before. No path is kept, since the app gives none.
@@ -1532,9 +1535,9 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - a **final review blocked or failed**: going on without it is «Publish as it is»;
   - a **pull that diverged**: the FIX is of the words they first said, which `waiting.held` keeps, not of the answer;
   - a **login lost while «Publish» waits**: the «Publish» is kept in `waiting.held`, and signing in is all that is asked;
-  - an answer to a **`paused`** run's wait: kept in `paused.waiting.held` and applied at «continúa». The run stays paused: the pause was their word too;
+  - an answer to a **`paused`** run's wait: kept in `paused.waiting.held` and applied at «continúa». The run stays paused: the pause was their word too. A second answer is added to the first;
   - the **findings register** failing while the run is `paused`: its escalation goes to `paused.waiting`;
   - **«Stop here» with no part done**: nothing to deliver, so the run stops.
 - **No coordinator entry of `beforePart` runs before a session for the delivery's or the close's work**, for the reason D-107 gave for the machine check: they prepare a part that has not started.
-- **Tests**: `report.test.mjs` (a reopening and its redelivery, the rest byte for byte, two kinds of observation, the presses against the chat, CRLF, the refusals), and more in `usage`, `delivery`, `state` and `skills`. The answers were tried on `state.mjs` one by one, as part 5 did.
-- **Seen in dry runs** (2026-12-22, 0.96 USD, `claude -p` on Sonnet, a false `gh`): a red check with no `localCi` gave the line with the FIX and without «entregado», and the state `delivered`; an `ubuntu-latest` workflow on Windows gave the `ci` gate in Docker; and a part on `Templates/` carried its skill where its neighbour did not. Not seen: the app itself, a check still pending at a later event, and the new answers in a live run.
+- **Tests**: `report.test.mjs` (a reopening and its redelivery, the rest byte for byte, two kinds of observation, the presses against the chat, CRLF, the refusals, what a delivery publishes against what the state says after), and more in `usage`, `delivery`, `state` and `skills`. The answers were tried on `state.mjs` one by one, as part 5 did.
+- **Seen in dry runs** (2026-12-22, 0.96 USD, `claude -p` on Sonnet, a false `gh`): a red check with no `localCi` gave the line with the FIX and without «entregado», and the state `delivered`; an `ubuntu-latest` workflow on Windows gave the `ci` gate in Docker; and a part on `Templates/` carried its skill where its neighbour did not. Not seen: the app itself, a check still pending at a later event, the new answers in a live run, and a check that turns red during the close (its STATEs were tried on `state.mjs`).
