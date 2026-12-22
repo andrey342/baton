@@ -2121,17 +2121,18 @@ function startChainSteps(state, closing = null) {
 
 /**
  * The live sessions that may take a part (step 3 of the chain): the session of each part done, the
- * last done first, that the state does not know as archived or replaced, and never a `-final`, `-ci`, `-steps`
- * or `-close` one, which started for the close's work and not for a part. Its get_session decides.
+ * last done first, that the state does not know as archived or replaced, and never a `-final` or
+ * `-close` one (0.6.0's words). A `-ci` or `-steps` one may take a part, a close step's FIX above all (D-104). Its
+ * get_session decides.
  */
 function liveCandidates(state) {
   const parts = (state.parts || []).filter(isObj);
   const gone = new Set(parts.flatMap((p) => [...(Array.isArray(p.replacedSessions) ? p.replacedSessions : []), ...(p.session?.archived === true ? [sessionIdOf(p)] : [])]));
-  const forClose = (p) => (state.closing?.sessions ?? []).includes(sessionIdOf(p)) && /-(final|ci|steps|close)$/.test(p.session.name ?? '');
+  const neverAPart = (p) => (state.closing?.sessions ?? []).includes(sessionIdOf(p)) && /-(final|close)$/.test(p.session.name ?? '');
   const seen = new Set();
   return parts
     .map((p, n) => ({ p, n }))
-    .filter(({ p }) => p.status === 'done' && sessionIdOf(p) !== null && !gone.has(sessionIdOf(p)) && !forClose(p))
+    .filter(({ p }) => p.status === 'done' && sessionIdOf(p) !== null && !gone.has(sessionIdOf(p)) && !neverAPart(p))
     .sort((a, b) => (Date.parse(b.p.doneAt) || 0) - (Date.parse(a.p.doneAt) || 0) || b.n - a.n)
     .filter(({ p }) => !seen.has(sessionIdOf(p)) && seen.add(sessionIdOf(p)))
     .map(({ p }) => ({ part: p.id, id: sessionIdOf(p), name: p.session.name ?? null }));

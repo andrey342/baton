@@ -2270,10 +2270,6 @@ test('a session for the close\'s work becomes the done part\'s, which stays as i
     assert.deepEqual([b.session.id, b.session.name, b.session.actual.effort, b.replacedSessions], ['local_x', name, 'low', ['local_b']], phase);
     assert.deepEqual([on.status, on.closing.phase, on.closing.sessions, on.messagesSinceUser, on.lastSentAt, on.current], ['closing', phase, ['local_x'], s.messagesSinceUser + 1, LATER2, 'B'], phase);
   }
-  // A part's start is offered the earlier parts' sessions, and not the one that started for the close.
-  const fixed = applyEvent(applyEvent(closingStates().steps, phaseFirst({}, 'baton-demo-steps'), { now: LATER }), closeStart('local_x', 'baton-demo-steps'), { now: LATER });
-  const fix = applyEvent(fixed, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER2 });
-  assert.deepEqual(applyTo(fix, { event: 'update', trace: { start: 'refused' } }, LATER2).startChain.sessions.map((x) => x.id), ['local_a']);
   // The part's `actual` a start lost is read from its own session, never from the close's.
   const lost = closingStates().review;
   delete partOf(lost, 'B').implementer.actual;
@@ -2284,11 +2280,34 @@ test('a session for the close\'s work becomes the done part\'s, which stays as i
   assert.equal(read(taken, 'local_x').session.actual.effort, 'max');
 });
 
-test('/baton:event names the four sessions for the close\'s work in every list of them (D-104)', () => {
+test('a close step\'s FIX whose start and card are refused is taken by the -steps session, the only one alive; a -final or -close one takes no part (D-104)', () => {
+  const failed = (name) => {
+    const s = closingStates().steps;
+    partOf(s, 'A').session.archived = true;
+    const on = applyEvent(applyEvent(s, phaseFirst({}, name), { now: LATER }), closeStart('local_x', name), { now: LATER });
+    return applyEvent(on, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER2 });
+  };
+  const refused = { event: 'update', part: 'FIX-1', trace: { origin: 'session', start: 'refused' } };
+  const offered = (name) => applyTo(failed(name), refused, LATER2).startChain.sessions.map((x) => x.id);
+  assert.deepEqual(['steps', 'ci', 'final', 'close'].map((k) => offered(`baton-demo-${k}`)), [['local_x'], ['local_x'], [], []]);
+  const file = fileOf(failed('baton-demo-steps'));
+  const took = applyFile(file, [refused, { event: 'session', part: 'FIX-1', session: { id: 'local_x', name: 'baton-demo-steps' }, actual: { model: 'opus', effort: 'high' }, sent: 1, trace: { origin: 'session', start: 'message' } }], { now: new Date(LATER2) });
+  assert.deepEqual([took.status, took.startChain], ['reopened', undefined]);
+  const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const [b, fix] = [partOf(after, 'B'), partOf(after, 'FIX-1')];
+  assert.deepEqual([after.current, fix.status, fix.session.id, fix.startedAt, fix.implementer.actual.effort], ['FIX-1', 'working', 'local_x', LATER2, 'high']);
+  assert.deepEqual([b.status, b.session.id, after.closing.phase, stepsOf(after), after.closing.steps[0].fix], ['done', 'local_x', null, ['qaMatrix:working'], ['FIX-1']]);
+});
+
+test('/baton:event names the four sessions for the close\'s work in every list of them, but the one of those that take no part (D-104)', () => {
   const text = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'SKILL.md'), 'utf8');
   const lists = text.match(/`(?:baton-<run12>)?-(?:final|ci|steps|close)`(?:(?:, or |, | or )`(?:baton-<run12>)?-(?:final|ci|steps|close)`)+/g) ?? [];
+  // Step 3 of the chain: a `-ci` or `-steps` session may take a part, as in 0.6.0, or a close step's FIX would wait for the person.
+  const noPart = '`baton-<run12>-close` or `-final`';
+  assert.equal(lists.filter((l) => l === noPart).length, 1);
+  assert.ok(text.includes(`never one in a part's \`replacedSessions\`, nor ${noPart}`));
   assert.ok(lists.length >= 6, `${lists.length} lists`);
-  for (const list of lists) assert.deepEqual(list.match(/final|ci|steps|close/g).sort(), ['ci', 'close', 'final', 'steps'], list);
+  for (const list of lists.filter((l) => l !== noPart)) assert.deepEqual(list.match(/final|ci|steps|close/g).sort(), ['ci', 'close', 'final', 'steps'], list);
 });
 
 test('archiveDue: the session that took the close\'s work is due once, at the close, as the last part\'s (D-104)', () => {
