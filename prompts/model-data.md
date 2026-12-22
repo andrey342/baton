@@ -13,11 +13,11 @@ The figures behind `models.md`, `scripts/usage.mjs` and the ids `skills/event/st
 | Haiku 5.5 | `haiku` | `claude-haiku-5-5` | 0.05 (S), 0.25 (M, L) | medium |
 | Sonnet 5.6 | `sonnet` | `claude-sonnet-5-6` | 1 | medium |
 | Opus 5.6 | `opus` | `claude-opus-5-6` | 2 | medium |
-| Fable 5.2 | `fable` | `claude-fable-5-2` | 6 | high (medium in Claude Code) |
+| Fable 5.2 | `fable` | `claude-fable-5-2` | 7 | high (medium in Claude Code) |
 
 Defaults: Anthropic, *Effort* (`platform.claude.com/docs/en/build-with-claude/effort`, read 2026-12-22), which says «Start with `medium`, the default» for Opus 5.6 and Sonnet 5.6 and «Start with `high`» for Fable 5.2; Claude Code's own default for Fable, from Anthropic's launch post of Fable 5.2 (read 2026-12-21).
 
-**The weight** is the cost of a task against Sonnet's, both at `high`, from the same sources as the ratios: Opus/Sonnet 1.81 (1.51 to 2.07), Fable/Opus 3.37 (2.10 to 5.19), rounded to 2 and 3, so Fable is 6 (straight against Sonnet, in the three sources that have both, 7.16). Not the price per token, which gave Fable 4: Fable spends more tokens on the same task. Haiku's comes from its price, in two tiers, since no source here gives its cost by effort.
+**The weight** is the cost of a task against Sonnet's, both at `high`, from the same sources as the ratios: Opus/Sonnet 1.81 (1.51 to 2.07), Fable/Opus 3.37 (2.10 to 5.19), Fable/Sonnet 7.16 (6.69 to 7.84), each over the sources that have both. **Its rule:** Opus is its measured ratio rounded, and Fable the integer that comes closest, in proportion, to its two measured ratios at once, against Opus and against Sonnet, never a product of rounded ones. Not the price per token, which gave Fable 4: Fable spends more tokens on the same task. Haiku's comes from its price, in two tiers, since no source here gives its cost by effort.
 
 ## Prices
 
@@ -79,7 +79,7 @@ Haiku 5.5, thousands of output tokens in AA: 39.8, 70.2, 109, 164, 281.
 - **CB**, CursorBench 4.1 (`cursor.com/evals`): coding, in another vendor's harness.
 - **BH**, Bug Hunt Bench (`github.com/phuryn/bug-hunt-bench`), a score of 105, with 9 points of range on one same configuration. Opus 5.6 from its README of 2026-12-22 (276 rows), 3 runs each. Opus 5.5 at `high` reads 22.25 USD there too, by chance: `results/runs.csv` gives each run with its model id, 20.56, 21.47 and 24.73 for `claude-opus-5-6`, 23.03, 21.76 and 21.94 for `claude-opus-5-5`.
 
-**What they show, and what they do not.** From `medium` to `high` Opus 5.6 costs 1.3 times more for +2.3, −0.3, +2.4 and +1.7 points (AA, FC, CB, BH); from `high` to `xhigh`, 1.6 times more for +0.8, +1.9, −0.1 and +5.3. Opus 5.6 at `low` scores above Sonnet 5.6 at `xhigh` in the three that have both. Fable 5.2 scores below Opus 5.6 at the same effort in the four and costs some three times more at `high`; Anthropic still calls it its most capable model and sends to it the work where Opus at `xhigh` or `max` falls short (*Choosing the right model*, read 2026-12-22). All of them score work done alone, from one prompt: none measures a part of a plan with a reviewer behind it, nor a pair of models reading each other.
+**What they show, and what they do not.** From `medium` to `high` Opus 5.6 costs 1.3 times more for +2.3, −0.3, +2.4 and +1.7 points (AA, FC, CB, BH); from `high` to `xhigh`, 1.6 times more for +0.8, +1.9, −0.1 and +5.3. Opus 5.6 at `low` scores above Sonnet 5.6 at `xhigh` in the three that have both. Fable 5.2 scores below Opus 5.6 at the same effort in the four and costs 3.4 times more at `high`; Anthropic still calls it its most capable model and sends to it the work where Opus at `xhigh` or `max` falls short (*Choosing the right model*, read 2026-12-22). All of them score work done alone, from one prompt: none measures a part of a plan with a reviewer behind it, nor a pair of models reading each other.
 
 **Reviewing** has one source, CodeRabbit (`coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review`, read 2026-12-21; one vendor, with no sample size or cost given). Known bugs found, `low` to `xhigh`: Opus 5.6 73.0, 73.8, 75.5 and 74.3 %; Sonnet 5.6 70.3, 70.3, 70.3 and 71.6 %. At `high` Opus 5.6 is right in 38.5 % of its comments, with 20.3 a pull request, against 54.7 % and 12.3 for Opus 5.5; a correct comment missing from the key counts as wrong.
 
