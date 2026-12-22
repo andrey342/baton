@@ -1941,7 +1941,7 @@ test('the plan\'s reviewRounds=, criticRounds= and snapshot= reach the state, an
   assert.ok(!v(old).some((e) => e.startsWith('reviewRounds')));
 
   // An @latest in a hook or a gate is the sheet review's sixth list (11).
-  const sheet = applyEvent(null, { event: 'propose', state: { ...base(), status: undefined, sheetReview: [{ id: 'R1', list: 'unpinned', part: null, text: 'gate `npx playwright@latest test` runs whatever version is out that day', evidence: '.claude/baton.json gates[1]', state: 'not pinned', answer: null }] } }, { now: NOW });
+  const sheet = applyEvent(null, { event: 'propose', state: { ...base(), status: undefined, sheetReview: [{ id: 'R1', list: 'unpinned', part: null, text: 'gate `npx playwright@latest test` runs whatever version is out that day', evidence: '.claude/baton.json gates[1]', state: 'not pinned', answer: null }, { id: 'R2', list: 'ci-system', part: null, text: 'CI job `test` runs on Linux and the gates on Windows', evidence: '.github/workflows/ci.yml:8', state: 'red only after publishing', answer: null }] } }, { now: NOW });
   assert.deepEqual(v(sheet), []);
   const badList = structuredClone(sheet);
   badList.sheetReview[0].list = 'latest';

@@ -34,7 +34,8 @@ export const WAITING_KINDS = ['question', 'pause', 'blocked', 'publish', 'quota'
 export const FINDINGS_HOLDS = ['start', 'delivery', 'none'];
 // The sheet review's five lists, shown before the yes (10, 31, 37, 39, D-83).
 // `unpinned` (11, D-90): a hook or gate that runs a tool at `@latest` or at no version, for the person to pin.
-export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier', 'unpinned'];
+// `ci-system` (3, D-111): a CI job that runs on another system than the gates.
+export const SHEET_LISTS = ['requirement', 'person-step', 'out-of-scope', 'assumption', 'classifier', 'unpinned', 'ci-system'];
 const ANSWERED_BY = ['person', 'default'];
 // Why a run is `paused`: the person's «para», or the account's usage limit (36, D-82), which says when it resets.
 export const PAUSE_REASONS = ['person', 'usage-limit'];
