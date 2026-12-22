@@ -2623,6 +2623,29 @@ test('the usage limit in a phase pauses the phase and not the part, and «contin
   assert.equal(partOf(readBack(), 'A').status, 'working');
 });
 
+test('what `limit.mjs` decides is written as `start.md` says: a send with no pause, and a pause ended at the app\'s continue (review of part 5, rounds 10 and 11, D-107)', () => {
+  const working = applyEvent(runningState(), { event: 'update', wake: true, sent: 1, part: 'A' }, { now: '2026-12-10T20:18:00Z' });
+  // The coordinator's turn of 2026-12-11, 03:21:43: part 8's result decided, and its session sent on. The same for a phase's.
+  for (const [what, s, id] of [["a part's result", working, 'A'], ["a phase's result", closingStates().steps, 'B']]) {
+    const now = '2026-12-11T03:21:43Z';
+    applyTo(s, { event: 'update', wake: true, sent: 1, part: id, parts: { [id]: { resultAt: '2026-12-11T03:17:43Z' } } }, now);
+    const on = readBack();
+    assert.deepEqual([on.status, on.paused ?? null, on.closing?.phase ?? null, partOf(on, id).status, partOf(on, id).stalled ?? null], [s.status, null, s.closing?.phase ?? null, partOf(s, id).status, null], what);
+    assert.deepEqual([on.lastSentAt, on.messagesSinceUser, on.wakesSinceUser], [now, s.messagesSinceUser + 1, s.wakesSinceUser + 1], `${what}: sent, and no word of the person`);
+  }
+  // `resume`: a pause of the limit's own ends in the app's turn, which is no word of the person.
+  applyTo(working, { event: 'update', wake: true, set: limitOf('running', ['A']), parts: { A: { status: 'paused' } } }, '2026-12-10T21:20:35Z');
+  const paused = readBack();
+  applyTo(paused, { event: 'update', wake: true, sent: 1, set: { status: 'running', paused: null }, parts: { A: { status: 'working' } } }, '2026-12-10T22:22:15Z');
+  assert.deepEqual([readBack().status, partOf(readBack(), 'A').status, readBack().wakesSinceUser], ['running', 'working', paused.wakesSinceUser + 1]);
+  // `pause` in the person's own: the reset goes in and the pause stays theirs. «para» over the limit's makes it theirs.
+  const theirs = { ...paused, paused: { ...paused.paused, reason: 'person', resumeAt: null } };
+  applyTo(theirs, { event: 'update', wake: true, set: { 'paused.resumeAt': '2026-12-10T22:20:00.000Z' } }, '2026-12-10T21:21:00Z');
+  assert.deepEqual([readBack().status, readBack().paused.reason, readBack().paused.resumeAt], ['paused', 'person', '2026-12-10T22:20:00.000Z']);
+  applyTo(paused, { event: 'update', person: 'para', set: { 'paused.reason': 'person' } }, '2026-12-10T21:21:00Z');
+  assert.deepEqual([readBack().status, readBack().paused.reason], ['paused', 'person']);
+});
+
 test('a part ended that 0.6 left "paused" or "working" in a phase is done again at the first event, and the output says so (the Critic of part 5, F-1, D-107)', () => {
   for (const [phase, from, now] of phasesAtWork()) {
     const s = { ...structuredClone(now), pluginVersion: '0.6.1' };
