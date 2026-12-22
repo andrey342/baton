@@ -2067,9 +2067,9 @@ function startsPartOf(ev, partId) {
 // The chain of a start the app refused (D-81), in the order its section gives it.
 const START_CHAIN = [
   'The part has not started. What is left of "When the app will not start it" in /baton:event, in this order and in this turn:',
-  '(1) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": "<the card\'s task_id>" } };',
-  '(2) a message to a live session of the run, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat): then a "session" event for the part with that session\'s id and name, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };',
-  '(3) only with both refused, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": null, "push": "$now" } }, with a push notification.',
+  '(1) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": "<the card\'s task_id>", "push": "$now" } }, with a push notification that the part starts with one click on its card;',
+  '(2) a live session of the run takes the part, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to the part\'s approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference). Then get_session again: one still above the row in model or effort does not take the part, so try the next; one below it does. Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };',
+  '(3) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": null, "push": "$now" } }, with a push notification.',
 ];
 
 /**

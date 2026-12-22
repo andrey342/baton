@@ -2156,8 +2156,12 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.equal(out.status, 'waiting');
   assert.deepEqual(out.startChain.sessions, [{ part: 'FIX-1', id: 'local_f1', name: 'baton-demo-f1' }]);
   const steps = out.startChain.steps.join('\n');
-  assert.match(steps, /"When the app will not start it" in \/baton:event[\s\S]*the card[\s\S]*own_initiative[\s\S]*a message to a live session[\s\S]*only with both refused, wait/);
+  assert.match(steps, /"When the app will not start it" in \/baton:event[\s\S]*the card[\s\S]*own_initiative[\s\S]*a live session of the run takes the part[\s\S]*only with the card refused and no session left to take it, wait/);
   assert.match(steps, /"status": "waiting", "waiting": \{ "kind": "start", "part": "<part>", "taskId": null/);
+  // Read without the skill in front: the row comes before the message, and each dictated wait carries its push.
+  const [, card, live, alone] = out.startChain.steps;
+  assert.match(live, /approved implementer row, never above this chat.*set_session_effort.*set_session_model only when.*another version of the alias.*still above the row.*try the next.*the message that starts the part.*"actual": \{ "model", "effort" \}/);
+  for (const step of [card, alone]) assert.match(step, /"push": "\$now" \} \}, with a push notification/);
   // A refused start written alone, before the next step of the chain, prints it too.
   assert.ok(applyTo(r1, { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain);
   // r0's list of 2026-12-16T22:07:35Z: the refused start, then the session event of the live session that takes the part.
@@ -2207,7 +2211,7 @@ test('a wait for a start that leaves the run going is refused, with the chain in
   assert.throws(() => applyFile(file, R1_WRITE, { now: new Date(R1_AT) }), (e) => {
     assert.match(e.message, /"waiting" of kind "start" leaves the run "reopened": write "status": "waiting" in the same "set" \("Escalating" in \/baton:event\)/);
     const said = e.errors.join('\n');
-    assert.match(said, /When the app will not start it[\s\S]*the card[\s\S]*live session[\s\S]*only with both refused/);
+    assert.match(said, /When the app will not start it[\s\S]*the card[\s\S]*live session[\s\S]*only with the card refused and no session left/);
     assert.match(said, /baton-demo-f1 \(part FIX-1, local_f1\)/);
     return true;
   });
