@@ -2103,11 +2103,11 @@ function closingStart(state, partId) {
 
 // The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the
 // start itself. With `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing.
-function startChainSteps(state, closing = null) {
-  const part = closing ? closing.part : '<part>';
+function startChainSteps(state, part) {
+  const closing = closingStart(state, part);
   const what = closing ? 'work' : 'part';
   return [
-    (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in /baton:event). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : 'The part has not started.')
+    (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in /baton:event). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : `Part ${part} has not started.`)
       + ` What is left of "When the app will not start it" in /baton:event, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
     `(2) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
     `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
@@ -2162,7 +2162,7 @@ function startChainOf(state, events) {
   if (wrote !== -1 && !waiting.taskId) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)));
   if (!left) return null;
-  return { steps: startChainSteps(state, closingStart(state, left.part)), sessions: liveCandidates(state) };
+  return { steps: startChainSteps(state, left.part), sessions: liveCandidates(state) };
 }
 
 // `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
@@ -2209,7 +2209,7 @@ function archiveDueOf(state) {
   return due;
 }
 
-const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it to its row, never above this chat ("Started" in "The next part\'s session" of /baton:event), and ask the next start for its row\'s effort.';
+const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it as "Started" in "The next part\'s session" of /baton:event says, and ask the next start for the lower of its row\'s effort and this chat\'s.';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /**
@@ -2236,7 +2236,7 @@ function startBelowOf(state, ev) {
  */
 function refuseSilentStartWait(state, events) {
   if (state.status === 'waiting' || lastStartWait(state, events) === -1) return;
-  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state, closingStart(state, state.waiting.part ?? state.current)), sessions: liveCandidates(state) };
+  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state, state.waiting.part ?? state.current), sessions: liveCandidates(state) };
   const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
   throw new StateError(
     `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, once it has started); nothing was written`,
