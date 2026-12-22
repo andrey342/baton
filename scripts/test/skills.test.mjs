@@ -60,7 +60,7 @@ const MAP = {
   },
   'delivery-report.md': { headings: ['The report'], bold: ['report.mjs writes four sections'], points: [] },
   'close.md': {
-    headings: ['When it runs', 'The state, the session and the messages', 'The steps', 'A step\'s result', 'After a FIX the close opened', 'The end'],
+    headings: ['When it runs', 'The state, the session and the messages', 'The steps', 'A step\'s result', 'After a FIX the close opened', 'Merged before the close ended', 'The end'],
     bold: [],
     points: ['One STATE for a step and the next', 'Words held for the step'],
   },
