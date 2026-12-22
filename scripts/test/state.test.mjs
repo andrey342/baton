@@ -2551,3 +2551,35 @@ test('waiting.push is a string, written with "set" and never with the event\'s "
   assert.ok(applyTo(stored, { event: 'update', wake: true }).pushDue.includes('"set": { "waiting.push": "$now" }'));
   assert.equal(applyTo(stored, { event: 'update', set: { 'waiting.push': '$now' } }).pushDue, undefined);
 });
+
+test('a card whose dismiss_task failed is asked again with its taskId, and prints no chain (1a, D-103)', () => {
+  const card = { kind: 'start', part: 'FIX-2', taskId: 'task_1', push: '$now' };
+  const waits = applyEvent(r1State(), { event: 'update', set: { status: 'waiting', waiting: card } }, { now: R1_AT });
+  const file = fileOf(waits);
+  const out = applyFile(file, { event: 'update', person: 'sigue', set: { 'waiting.question': 'Did you click the card?', 'waiting.push': '$now' } }, { now: new Date(LATER2) });
+  assert.deepEqual([out.status, out.startChain, out.pushDue], ['waiting', undefined, undefined]);
+  const w = JSON.parse(fs.readFileSync(file, 'utf8')).waiting;
+  assert.deepEqual([w.taskId, w.push, w.question], ['task_1', LATER2, 'Did you click the card?']);
+});
+
+test('the card of a -final, -ci or -steps session: the run waits, and its first event sets closing back (1b, D-103)', () => {
+  const at = { now: new Date(LATER2) };
+  const base = deliveredState();
+  const phases = {
+    review: applyEvent({ ...base, status: 'running' }, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER }),
+    'local-ci': applyEvent(base, { event: 'update', set: { status: 'closing', 'closing.phase': 'local-ci', 'delivery.localCi': { at: '$now', unavailable: ['root'], replica: 'sent', heads: { root: SHA('c') } } } }, { now: LATER }),
+    steps: closeOn(base, ['qaMatrix']),
+  };
+  for (const [phase, s] of Object.entries(phases)) {
+    const waiting = { kind: 'start', part: 'B', taskId: 'task_1', push: '$now' };
+    assert.throws(() => applyTo(s, { event: 'update', set: { waiting } }, LATER2), /leaves the run "closing": write "status": "waiting"/, phase);
+    const file = fileOf(s);
+    const asked = applyFile(file, { event: 'update', set: { status: 'waiting', waiting } }, at);
+    assert.deepEqual([asked.status, asked.startChain, asked.pushDue], ['waiting', undefined, undefined], phase);
+    const back = applyFile(file, { event: 'update', set: { status: 'closing', waiting: null } }, at);
+    assert.equal(back.status, 'closing', phase);
+    const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(after.closing.phase, phase);
+    assert.equal(partOf(after, 'B').session.id, 'local_b', 'the last part keeps its session');
+  }
+});

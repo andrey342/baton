@@ -1286,8 +1286,8 @@ D-59, D-60 and D-62 stay open.
 | `startEffort` | the same two | `skills/run/SKILL.md:81` |
 | **`inventory`** | `skills/event/SKILL.md:151`, with `counted` and `accepted` in `:140` | `skills/run/SKILL.md:64`, `:82`; `templates/state.json` |
 | `batches` | `skills/event/SKILL.md:151`, with its exit 2 in `:141` | `skills/run/SKILL.md:82` |
-| `waiting.push` | `skills/event/SKILL.md:13` (every STATE, so `deliver.md`, `close.md` and `hooks.md` too), `:296`, `:302`, `:306` to `:308` (`"delegated"`), `:314`, `:315`, `:335`; `skills/run/SKILL.md:285`; `skills/run/hooks.md:71` | |
-| **`status: waiting` with a wait for a start** | `skills/event/SKILL.md:296`, `:302`, `:335` | |
+| `waiting.push` | `skills/event/SKILL.md:13` (every STATE, so `deliver.md`, `close.md` and `hooks.md` too), `:296`, `:302`, `:306` to `:308` (`"delegated"`), `:314`, `:315`, `:335`, `:361`; `skills/run/SKILL.md:285`; `skills/run/hooks.md:71` | |
+| **`status: waiting` with a wait for a start** | `skills/event/SKILL.md:296`, `:302`, `:335`, `:361` (the `taskId` kept); `skills/event/deliver.md:45`, `:149` and `skills/event/close.md:18` (a card in a `closing` run, set back by its session's first event) | |
 | `archiveDue` | `skills/event/SKILL.md:194`; `skills/status/SKILL.md:67` | |
 | what STATE prints | `skills/run/SKILL.md:71` | |
 
