@@ -17,7 +17,10 @@
 // part's, a session the coordinator replaced included. One for the close's work (`baton-<run12>-final`,
 // `-ci`, `-steps` or `-close`, or titled so, D-104) is the current part's, whose session it became, and a
 // `per-plan` run's one session is the first part's. A part's `session.transcript`, when the state has it,
-// is taken as is: it is one file, written down for that part. The coordinator's chats are found by their
+// is taken as is: the session's Claude Code id, as the app's turn-end event names it (D-111), or a path.
+// Inside a transcript that is the run's, each part's work begins at its start message ("baton · part <X> from
+// <repo> <sha>"): a session that took several parts, emptied between them or not, counts in each of them,
+// though its title names the first (D-111). The coordinator's chats are found by their
 // title (--coordinator-title, one per chat that led the run, as get_session "self" gives it).
 // --transcript adds any other file by hand. A subagent is in
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
@@ -99,7 +102,7 @@ function* lines(file) {
  */
 export function transcriptHead(file, needle = null, runs = 'runs') {
   const titles = new Set();
-  const folder = new RegExp(`[\\\\/]${runs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]+([^\\\\/"'\`\\s<>]+)[\\\\/]+(?:implementer|brief)\\.md`);
+  const folder = folderOf(runs);
   let named = needle === null;
   let run = null;
   let started = false;
@@ -165,27 +168,86 @@ function runSession(state, head, parts) {
   return null;
 }
 
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** The file of a `session.transcript`: a path, or the session's Claude Code id under any project's folder. */
+export function transcriptFile(value, projects) {
+  if (typeof value !== 'string' || !value) return null;
+  if (!SESSION_ID.test(value)) return fs.existsSync(value) ? value : null;
+  if (!projects || !fs.existsSync(projects)) return null;
+  return fs.readdirSync(projects, { withFileTypes: true })
+    .filter((d) => d.isDirectory()).map((d) => path.join(projects, d.name, `${value}.jsonl`)).find((f) => fs.existsSync(f)) ?? null;
+}
+
+const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) && c.every((x) => x?.type === 'text') ? c.map((x) => x.text).join('\n') : '');
+const START = /^baton · part (\S+) from \S+ [0-9a-f]{40}\b/;
+const FIRST = /^(?:Card for part [^\n]*?\. )?You are baton's implementer for part (\S+) of /;
+
+/**
+ * What a transcript's line starts: `{ part, text }` for a part's start message, else null. Only a message the
+ * session received opens with it: a tool's result, an answer or a summary that quotes one does not.
+ */
+export function startMessage(d) {
+  if (!d || d.isCompactSummary === true) return null;
+  let text = ''; // the app marks another session's message `isMeta`: no mark tells it from the person's
+  if (d.type === 'user') text = textOf(d.message?.content);
+  else if (d.type === 'attachment' && d.attachment?.type === 'queued_command') text = textOf(d.attachment.prompt);
+  text = text.replace(/^Another Claude session sent a message:\s*/, '').replace(/^<cross-session-message[^>]*>\s*/, '').trimStart();
+  const part = (START.exec(text) ?? FIRST.exec(text))?.[1];
+  return part ? { part, text } : null;
+}
+
+const folderOf = (runs) => new RegExp(`[\\\\/]${runs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]+([^\\\\/"'\`\\s<>]+)[\\\\/]+(?:implementer|brief)\\.md`);
+const runsOf = (state) => (typeof state.runDir === 'string' ? path.basename(path.dirname(state.runDir)) : '') || 'runs';
+
+/**
+ * The stretches of a transcript, `[{ part, from, ms }]` (its first line and its time): each start message of a part
+ * of this run opens that part's. One that names another run's folder, once the session has worked, opens none's
+ * (`part` null): from there on the session is that run's. A part begins once: a start repeated further on opens nothing.
+ */
+export function stretches(rows, state, part) {
+  const out = [{ part, from: 0, ms: -Infinity }];
+  const ids = new Set((state.parts ?? []).map((p) => p?.id));
+  const folder = folderOf(runsOf(state));
+  const begun = new Set();
+  let answered = false;
+  rows.forEach((d, n) => {
+    if (d.type === 'assistant') answered = true;
+    const start = startMessage(d);
+    if (!start) return;
+    const run = folder.exec(start.text)?.[1] ?? null;
+    const other = run !== null && state.run && run !== String(state.run);
+    if (other ? !answered : !ids.has(start.part) || begun.has(start.part)) return;
+    const to = other ? null : start.part;
+    if (!other) begun.add(to);
+    if (to === out.at(-1).part) return;
+    // Before the session's first answer nobody worked: the whole stretch is the part's.
+    if (!answered) out.length = 0;
+    out.push({ part: to, from: answered ? n : 0, ms: answered ? Date.parse(d.timestamp) : -Infinity });
+  });
+  return out;
+}
+
 /** Which transcripts belong to whom: [{ file, role: 'coordinator'|'implementer', part }]. */
 export function findTranscripts(state, { projects = null, coordinatorTitles = [], extra = [] } = {}) {
   const found = [];
   const seen = new Set();
-  const add = (file, role, part = null) => {
+  const add = (file, role, part = null, byHand = false) => {
     const key = path.resolve(file).toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    found.push({ file, role, part });
+    found.push({ file, role, part, byHand });
   };
-  for (const e of extra) add(e.file, e.role, e.part ?? null);
+  for (const e of extra) add(e.file, e.role, e.part ?? null, Boolean(e.part));
   const parts = Array.isArray(state.parts) ? state.parts : [];
   for (const p of parts) {
-    const t = p?.session?.transcript;
-    if (typeof t === 'string' && fs.existsSync(t)) add(t, 'implementer', p.id);
+    const t = transcriptFile(p?.session?.transcript, projects);
+    if (t) add(t, 'implementer', p.id);
   }
   const files = candidates(projects, state.startedAt);
   const run = state.run ? String(state.run) : null;
-  const runs = typeof state.runDir === 'string' ? path.basename(path.dirname(state.runDir)) : '';
   for (const file of files) {
-    const head = transcriptHead(file, run, runs || 'runs');
+    const head = transcriptHead(file, run, runsOf(state));
     if (!head.titles.length) continue;
     if (head.titles.some((t) => coordinatorTitles.includes(t))) { add(file, 'coordinator'); continue; }
     if (!head.named) continue;
@@ -223,12 +285,18 @@ export function usage(state, opts = {}) {
   };
   // Main transcripts first, so a message copied into a subagent's file counts for its own session.
   for (const t of transcripts) {
-    if (t.part) {
-      partBucket(t.part, 'implementer');
-      parts[t.part].transcripts += 1;
+    const rows = [...lines(t.file)];
+    // The coordinator's, and a file given by hand for a part, are whole.
+    t.stretches = t.role === 'coordinator' || t.byHand ? [{ part: t.part, from: 0, ms: -Infinity }] : stretches(rows, state, t.part);
+    for (const id of new Set(t.stretches.map((x) => x.part).filter(Boolean))) {
+      partBucket(id, 'implementer');
+      parts[id].transcripts += 1;
     }
-    const into = t.role === 'coordinator' ? [roles.coordinator] : [roles.implementer, ...(t.part ? [partBucket(t.part, 'implementer')] : [])];
-    for (const d of lines(t.file)) count(into, d);
+    t.stretches.forEach((x, n) => {
+      if (t.role !== 'coordinator' && t.part && !x.part) return; // another run's
+      const into = t.role === 'coordinator' ? [roles.coordinator] : [roles.implementer, ...(x.part ? [partBucket(x.part, 'implementer')] : [])];
+      for (const d of rows.slice(x.from, t.stretches[n + 1]?.from)) count(into, d);
+    });
   }
   for (const t of transcripts) {
     const dir = path.join(path.dirname(t.file), path.basename(t.file, '.jsonl'), 'subagents');
@@ -238,8 +306,13 @@ export function usage(state, opts = {}) {
       let meta = {};
       try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch { /* no meta: work */ }
       const kind = t.role === 'coordinator' ? 'coordinatorSubagents' : subagentKind(meta);
-      const into = [roles[kind], ...(t.part && kind !== 'coordinatorSubagents' ? [partBucket(t.part, kind)] : [])];
-      for (const d of lines(path.join(dir, f))) count(into, d);
+      const rows = [...lines(path.join(dir, f))];
+      // A subagent is of the part at work when it started.
+      const at = Date.parse(rows.find((d) => d.timestamp)?.timestamp ?? '');
+      const { part } = t.stretches.findLast((x) => x.ms <= at) ?? t.stretches[0];
+      if (t.part && !part) continue;
+      const into = [roles[kind], ...(part && kind !== 'coordinatorSubagents' ? [partBucket(part, kind)] : [])];
+      for (const d of rows) count(into, d);
     }
   }
   // The rounds run by `claude -p` (D-91): their USD as the part's result declared them, never in a transcript.
@@ -265,7 +338,7 @@ export function usage(state, opts = {}) {
     total: Math.round(total * 100) / 100,
     roles: Object.fromEntries(Object.entries(roles).map(([k, b]) => [k, round(b)])),
     parts: Object.fromEntries(Object.entries(parts).map(([id, p]) => [id, { transcripts: p.transcripts, ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'transcripts').map(([k, b]) => [k, round(b)])) }])),
-    transcripts: transcripts.map((t) => ({ role: t.role, part: t.part, file: t.file })),
+    transcripts: transcripts.flatMap((t) => [...new Set(t.stretches.map((x) => x.part))].map((part) => ({ role: t.role, part, file: t.file }))),
     coordinatorFound: transcripts.some((t) => t.role === 'coordinator'),
     partsWithoutTranscript: missing,
     claudeP: { usd: Math.round(cli.usd * 100) / 100, rounds: cli.rounds, unmeasured: cli.unmeasured },
