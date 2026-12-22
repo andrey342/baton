@@ -43,7 +43,7 @@ USD per million tokens, Anthropic's *Pricing* page (`platform.claude.com/docs/en
 
 What a task costs at each effort against the same model at `high`.
 
-**The rule:** the geometric mean of the ratio in every source that has the model, to two decimals below 1 and one above; **†** when the highest source is more than 1.25 times the lowest, so the figure is an order of size and never a row's only reason. baton's own runs come first once they have measured that same model; today none has (they ran on Opus 5.5).
+**The rule:** the geometric mean of the ratio in every source that has the model at `high`, to two decimals below 1 and one above; **†** when the highest source is more than 1.25 times the lowest, so the figure is an order of size and never a row's only reason. baton's own runs come first once they have measured that same model; today none has (they ran on Opus 5.5).
 
 | Model | low | medium | high | xhigh | max | Sources |
 |---|---|---|---|---|---|---|
@@ -76,7 +76,7 @@ Haiku 5.5, thousands of output tokens in AA: 39.8, 70.2, 109, 164, 281.
 - **AA**, Artificial Analysis Intelligence Index v5.1 (`artificialanalysis.ai/models/claude-opus-5-6` and each model's page): independent; nine evaluations, not only coding.
 - **FC**, FrontierCode 2.0 (chart of `anthropic.com/claude-opus-5-6-and-sonnet-5-6`): coding in Claude Code, but published by the vendor. Opus 5.6 stays between 55.7 and 57.6 at every effort, a spread that may mean nothing; its `max` covers 629 of 660 attempts.
 - **CB**, CursorBench 4.1 (`cursor.com/evals`): coding, in another vendor's harness.
-- **BH**, Bug Hunt Bench (`github.com/phuryn/bug-hunt-bench`), a score of 105: no 5.6 model yet, and 9 points of range on one same configuration.
+- **BH**, Bug Hunt Bench (`github.com/phuryn/bug-hunt-bench`), a score of 105, with 9 points of range on one same configuration. Its README of 2026-12-21 (273 rows, read 2026-12-22) has Opus 5.6 only at `xhigh` (34.95 USD · 58) and `max` (216.14 USD · 64.3), 3 runs each: with no `high` they give no ratio, so they are in no table here.
 
 **What they show, and what they do not.** From `medium` to `high` Opus 5.6 costs 1.32 times more for +2.3, −0.3 and +2.4 points (AA, FC, CB); from `high` to `xhigh`, 1.6 times more for +0.8, +1.9 and −0.1. Opus 5.6 at `low` scores above Sonnet 5.6 at `xhigh` in the three. Fable 5.2 scores below Opus 5.6 at the same effort in the three and costs some four times more at `high`; Anthropic still calls it its most capable model and sends to it the work where Opus at `xhigh` or `max` falls short (*Choosing the right model*, read 2026-12-22). All of them score work done alone, from one prompt: none measures a part of a plan with a reviewer behind it, nor a pair of models reading each other.
 
@@ -85,6 +85,6 @@ Haiku 5.5, thousands of output tokens in AA: 39.8, 70.2, 109, 164, 281.
 ## Bringing it up to date
 
 1. Read each source above again, and the vendor's *Models*, *Effort* and *Pricing* pages; change the figures, the reading dates and the date at the top.
-2. **A new version of a model with no data yet** takes its family's place at once: its id here and in `start.md` and `models.md`, since a session's subagents inherit its version; the vendor's default effort for the new one, not the old row's; its family's previous ratios and weight with † in every cell, until a source gives its cost by effort. A level does not spend the same from one version to the next: from Opus 5.5 to 5.6, `low` went from 0.37 to 0.69 and `max` from 2.6 to 5.6.
+2. **A new version of a model with no data yet** takes its family's place at once: its id here and in `start.md` and `models.md`, since a session's subagents inherit its version; the vendor's default effort for the new one, not the old row's; its family's previous ratios and weight with † in every cell, until a source gives its cost by effort. A level does not spend the same from one version to the next: from Opus 5.5 to 5.6, over the same three sources (AA, FC, CB, both read 2026-12-21), `low` went from 0.32 to 0.69 and `max` from 3.6 to 5.6. In USD per task, `low`, `high` and `max`, Opus 5.5 cost 1.164, 4.167 and 12.222 in AA; 0.7461, 2.423 and 12.8661 in FC; 1.43, 3.87 and 11.88 in CB.
 3. Copy into `models.md` the ratios, weights and row factors that changed, and into `usage.mjs` the prices.
 4. Run `node --test scripts/test/model-data.test.mjs`, and read `models.md` again: a starting point whose figures changed may no longer hold.

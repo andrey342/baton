@@ -22,14 +22,14 @@ Read the part first; then take the line of its role and its model, and say what 
 
 | Role | Begin at | What in the part moves it | How well it is known |
 |---|---|---|---|
-| Implementer | Opus 5.6 `medium` | steps prescribed one by one and proved by a gate: Sonnet 5.6; a script's work that a gate proves line by line: Haiku 5.5 | cost well, quality fairly |
-| Reviewer | Opus 5.6 `medium` | the risk is in checking it: `high`; a routine part with a gate: Sonnet 5.6 | one source |
+| Implementer | Opus 5.6 `medium` | the risk is in writing it (an open design, concurrency, a long part, a mistake that loses data): `high`; steps prescribed one by one and proved by a gate: Sonnet 5.6; a script's work that a gate proves line by line: Haiku 5.5 | cost well, quality fairly |
+| Reviewer | Opus 5.6 `medium` | the risk is in checking it, or its acceptance is subtle: `high`; a routine part with a gate: Sonnet 5.6 | one source |
 | Critic | Fable 5.2 `high`, for being another model than the one that wrote it | a mistake that is cheap to redo, or its price (four times Opus) for what it guards: Opus 5.6 `high`; its meter ("The quota", below): `medium`, or Opus 5.6 `high` | weakly: nobody measured the pair |
 | Final review | Opus 5.6 `high` | the size and the riskiest parts of the pull request | weakly |
 
 Of each model's efforts:
 
-- **Opus 5.6:** `medium`; `high` when the part's risk is in checking it, its acceptance is subtle or a mistake loses data; `xhigh` only with a reason that says what `high` would not see; `low` for a short part with its steps prescribed.
+- **Opus 5.6:** `medium`; `high` for the implementer when the part's risk is in writing it, and for the reviewer or the Critic when it is in checking it or its acceptance is subtle (the table above); `xhigh` only with a reason that says what `high` would not see; `low` for a short part with its steps prescribed.
 - **Sonnet 5.6:** `medium` for prescribed work, `high` otherwise, never above: Opus `medium` costs no more than Sonnet `xhigh` and scores higher.
 - **Fable 5.2:** `high`, or `medium` with its meter short; only as a Critic or a first round of the final review, or where the person asks for it.
 - **Haiku 5.5:** `medium`.
@@ -89,7 +89,7 @@ The weight compares parts with one another; it is not an amount in USD.
 | Opus 5.6 (2) | 0.69 → 2.07 | 0.76 → 2.28 | 1 → 3 | 1.6 → 4.8 | 5.6 † → 16.8 |
 | Fable 5.2 (8) | 0.39 † → 4.68 | 0.45 † → 5.4 | 1 → 12 | 1.7 † → 20.4 | 4.1 † → 49.2 |
 
-The costs are the geometric mean of the sources that measured that model; **†**: they differ by more than 1.25 times, so the figure is an order of size, never a row's only reason. The weights are the cost of a whole task, not the price per token: Fable costs twice Opus per token and some four times per task. Haiku's prompts cost five times more past 100K tokens, which a session in an M or L part passes. The sources and prices are in `model-data.md`; `scripts/usage.mjs` prices a run's transcripts with the same ones, for the report's cost per role (D-84).
+The costs are the geometric mean of the sources that measured that model at `high`; **†**: they differ by more than 1.25 times, so the figure is an order of size, never a row's only reason. The weights are the cost of a whole task, not the price per token: Fable costs twice Opus per token and some four times per task. Haiku's prompts cost five times more past 100K tokens, which a session in an M or L part passes. The sources and prices are in `model-data.md`; `scripts/usage.mjs` prices a run's transcripts with the same ones, for the report's cost per role (D-84).
 
 A `FIX-<n>` part's rows are compared with the rows the person approved in the run by this factor and by model (Haiku < Sonnet < Opus < Fable; an id such as `claude-fable-5-2` counts as its model), as "Reopening a delivered run" in `skills/event/reopen.md` says (D-97).
 
@@ -99,9 +99,9 @@ A part's weight is its size times its implementer's factor plus a fifth of its r
 
 `get_usage` gives the week's use of all models and of Fable apart, with each reset.
 
-- **In the proposal**, a line under the table: «Quota: all models 44 %, Fable 71 % (resets Mon 21:00)». Not available: «Quota: not read», and no row changes by it.
-- **With Fable's meter above 40 %**, each row on Fable carries **a reserve** in the same yes, the row you would recommend without Fable («B's Critic: Fable high; reserve Opus high»), and its note says what is lost: the reader on another model. Under 40 %, it runs on the row alone. The final review's Fable row or first round has its reserve whatever the meter reads, since it runs last. At 100 % already, the table recommends the row without Fable and says that Fable was the recommendation. Other chats spend the same meter: `r1-kit-ia` approved nine Fable rows at 43 %, and it reached 100 % before any ran.
-- **At each part change** the reading goes to `decisions.md`, and a row on Fable with its meter at 100 % goes to its reserve, or, without one, asks before the part starts ("A Fable row and its meter" in `skills/event/start.md`).
+- **In the proposal**, a line under the table: «Quota: all models 44 %, Fable 71 % (resets Mon 21:00)». Not available: «Quota: not read»; an answer without Fable's meter: «Fable: not given», and the note as above 40 %. No row changes by either.
+- **Every row on Fable carries a reserve** in the same yes, whatever the meter reads, the final review's and its first round's too: the row you would recommend without Fable («B's Critic: Fable high; reserve Opus high»). **Above 40 %**, a note says that the reserve will probably be needed and what is lost with it: the reader on another model. At 100 % already, the table recommends the row without Fable and says that Fable was the recommendation. Other chats spend the same meter: `r1-kit-ia` approved nine Fable rows at 43 %, and it reached 100 % before any ran.
+- **At each part change** the reading goes to `decisions.md`, and a row on Fable with its meter at 100 % goes to its reserve; "A Fable row and its meter" in `skills/event/start.md` settles one without.
 
 A short meter moves a row's model or effort, never whether the part needs a Critic: say what you recommended and that the meter moved it.
 

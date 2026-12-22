@@ -40,6 +40,7 @@ On «continúa», "sigue" or `/baton:status continue`, for a run `paused` (D10).
    - **Anything in `paused.held`:** handled as if it had just arrived (steps 2 and 3 of `/baton:event`).
    
    Then, after that loop, **a `done` closed while paused** (`paused.next` set) goes on exactly as "Then the next part" in `done.md` says after a `done`, from the part that closed:
+   - `paused.pauseAnswered` ("A Fable row and its meter" in `start.md`): that part's start, its meter read again and its pause not asked again;
    - the next part has `pauseBefore`: its `plan-pause` question, or its delegation, with its `pauseDeliver`; with `prep`, its first step not done, as "A `prep` pause" in `start.md` says;
    - another part: its start;
    - `paused.next: "deliver"` (the last part closed): the delivery, as `deliver.md` says.
