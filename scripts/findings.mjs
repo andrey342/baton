@@ -8,7 +8,10 @@
 // `log` reads every `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and
 // `audit-<part>-r<n>-b<k>.md` (an audit's batch answers, D-86) of a part in the run folder and
 // appends one JSON line per `### F-` heading to findings.jsonl, in one format for every kind,
-// with the round's `at` (its file's time, UTC). With `--final`, also the final review's rounds
+// with the round's `at` (its file's time, UTC), its `model` (the round's `Model:` line, else the
+// approved row's) and its `effort` (the approved row's in the state, since no round file says it;
+// the row's reserve when the round ran on it). Both are null when neither gives them, and a register
+// from before 0.7 has lines without them (D-108). With `--final`, also the final review's rounds
 // of those repos (D-78, D-86): `final-<repo>-<part>-r<n>-b<k>.md`, and the first delivery's
 // `final-<repo>-r<n>-b<k>.md`, which carry no part and are logged under the part given, the
 // run's last part when deliver.md step 0 runs it. With `--question`, the question of that
@@ -36,6 +39,7 @@ const iso = (date) => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const FENCE_RE = /^\s*(```|~~~)/;
 const VERDICT_RE = /^\s*(?:Verdict|Veredicto)\s*:\s*\**\s*([A-Za-z]+)/;
+const MODEL_RE = /^\s*(?:Model|Modelo)\s*:\s*[`*]*\s*([\w.[\]-]+)/;
 const HEADING_RE = /^###\s+(F-[0-9A-Za-z]+)\s*(.*)$/;
 
 /** A path with its links and junctions resolved; a path that does not exist is only made absolute. */
@@ -49,7 +53,7 @@ const samePath = (a, b) => samePathKey(a) === samePathKey(b);
 // ---------------------------------------------------------------- reading one round
 
 /**
- * The verdict and the findings of one review or Critic file.
+ * The verdict, the model (null without its line) and the findings of one review or Critic file.
  * A file wrapped whole in a code fence is read inside it; any other fenced block is
  * skipped, so a heading quoted in a code sample is not a finding.
  */
@@ -66,6 +70,9 @@ export function parseRound(text) {
   }
   const verdictMatch = first >= 0 ? VERDICT_RE.exec(lines[first]) : null;
   const verdict = verdictMatch ? verdictMatch[1].toUpperCase() : null;
+  // The `Model:` line is the second one: a line of the same shape further down is the review's text.
+  const second = first >= 0 ? lines.slice(first + 1).find((l) => l.trim() !== '') : undefined;
+  const modelMatch = second ? MODEL_RE.exec(second) : null;
   const findings = [];
   let fenced = false;
   for (const line of lines) {
@@ -74,7 +81,7 @@ export function parseRound(text) {
     const m = HEADING_RE.exec(line.trimEnd());
     if (m) findings.push(parseHeading(m[1], m[2]));
   }
-  return { verdict, findings };
+  return { verdict, model: modelMatch ? modelMatch[1] : null, findings };
 }
 
 /**
@@ -131,16 +138,36 @@ export function roundFiles(runFolder, part, { final = [] } = {}) {
     || String(a.repo ?? '').localeCompare(String(b.repo ?? '')) || a.round - b.round || (a.batch ?? 0) - (b.batch ?? 0));
 }
 
+const isRow = (row) => row !== null && typeof row === 'object' && typeof row.model === 'string';
+const family = (model) => (/haiku|sonnet|opus|fable|mythos/.exec(String(model).toLowerCase()) || [String(model)])[0];
+
+/**
+ * The approved row a round ran on (D-108): the part's reviewer (an audit's too) or Critic, or the
+ * final review's, whose first round may have its own. Its `reserve` when the round's model is the
+ * reserve's and not the row's. Null when the state does not say.
+ */
+function rowOf(state, part, { kind, round }, model) {
+  const s = state !== null && typeof state === 'object' ? state : {};
+  const p = (Array.isArray(s.parts) ? s.parts : []).find((x) => x && x.id === part) || {};
+  const last = s.finalReview || {};
+  const row = kind === 'final' ? (round === 1 && last.firstRound) || last : kind === 'critic' ? p.critic : p.reviewer;
+  if (!isRow(row)) return null;
+  const onReserve = model && isRow(row.reserve) && family(model) === family(row.reserve.model) && family(model) !== family(row.model);
+  return onReserve ? row.reserve : row;
+}
+
 /** One line per finding of the part, in the register's single format. */
-export function partLines(runFolder, part, plan, { final = [] } = {}) {
+export function partLines(runFolder, part, plan, { final = [], state = null } = {}) {
   const out = [];
   for (const r of roundFiles(runFolder, part, { final })) {
-    const { verdict, findings } = parseRound(fs.readFileSync(r.file, 'utf8'));
+    const { verdict, model, findings } = parseRound(fs.readFileSync(r.file, 'utf8'));
     const at = iso(fs.statSync(r.file).mtime);
+    const row = rowOf(state, part, r, model);
     for (const f of findings) {
       const line = {
         plan, part, kind: r.kind, round: r.round, verdict, id: f.id,
         priority: f.priority, category: f.category, file: f.file, title: f.title, at,
+        model: model ?? row?.model ?? null, effort: row?.effort ?? null,
       };
       // An audit's or a final review's batch says which file it came from (D-86).
       if (r.kind === 'audit' || r.kind === 'final') Object.assign(line, { batch: r.batch, repo: r.repo, source: r.name });
@@ -197,6 +224,11 @@ export function registerOf(stateFile) {
   return path.join(path.dirname(path.dirname(path.resolve(stateFile))), 'findings.jsonl');
 }
 
+/** The run's state, for the rows its rounds ran on; one that does not parse gives none, and `log` goes on. */
+function readState(stateFile) {
+  try { return JSON.parse(fs.readFileSync(stateFile, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+
 /** Stops a `log` whose register is not the one of the run's state (r1-kit-ia logged 66 findings in another, D-105). */
 function checkRegister(registerFile, stateFile) {
   if (!stateFile) throw new CallError('log needs --state <runDir>/state.json, the state file of the run: nothing was written ("Logging findings" in /baton:event)');
@@ -215,11 +247,11 @@ const keyOf = (l) => (l.source
  * Append the part's findings that the register does not hold yet. Written whole, through a
  * temporary file; a register that cannot be read stops it before anything is written.
  */
-export function logPart(runFolder, part, registerFile, plan, { final = [], question = null } = {}) {
+export function logPart(runFolder, part, registerFile, plan, { final = [], question = null, state = null } = {}) {
   if (!plan) throw new FindingsError('log needs --plan <run id>');
   const existing = readRegister(registerFile);
   const seen = new Set(existing.map(keyOf));
-  const lines = partLines(runFolder, part, plan, { final });
+  const lines = partLines(runFolder, part, plan, { final, state });
   if (question) lines.push(questionLine(runFolder, part, plan, question));
   const added = [];
   for (const l of lines) {
@@ -304,7 +336,7 @@ export function main(argv) {
     if (cmd === 'log' && args.length === 3) {
       checkRegister(args[2], opts.state);
       const final = opts.final ? opts.final.split(',').map((r) => r.trim()).filter(Boolean) : [];
-      process.stdout.write(`${JSON.stringify(logPart(args[0], args[1], args[2], opts.plan, { final, question: opts.question ?? null }))}\n`);
+      process.stdout.write(`${JSON.stringify(logPart(args[0], args[1], args[2], opts.plan, { final, question: opts.question ?? null, state: readState(opts.state) }))}\n`);
       return 0;
     }
     if (cmd === 'repeated' && args.length >= 1) {

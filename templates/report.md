@@ -131,7 +131,7 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Cost
 
-<The cost per role (12, 74, D-84), from `node PLUGIN/scripts/usage.mjs` over the run's transcripts, never counted by hand: USD at the official prices of `prompts/models.md`, the equivalent API price and not what a subscription paid. The implementers' work subagents and the explorer go on rows of their own. The review and Critic rounds run by `claude -p` (D-91) are in no transcript: the script adds them to their role from the parts' `reviewer_usage` and names them in `claudeP`, its `unmeasured` rounds said as "not measured". What the script could not find (a part without a transcript, a coordinator whose title was not found) is "not measured", never 0.>
+<The cost per role (12, 74, D-84), from `node PLUGIN/scripts/usage.mjs` over the run's transcripts, never counted by hand: USD at the official prices of `prompts/model-data.md`, the equivalent API price and not what a subscription paid. The implementers' work subagents and the explorer go on rows of their own. The review and Critic rounds run by `claude -p` (D-91) are in no transcript: the script adds them to their role from the parts' `reviewer_usage` and names them in `claudeP`, its `unmeasured` rounds said as "not measured". What the script could not find (a part without a transcript, a coordinator whose title was not found) is "not measured", never 0.>
 
 | Role | USD | % | Messages | Models |
 |---|---|---|---|---|
@@ -145,7 +145,7 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 | **Total** | **136.05** | | | |
 
 - **Per part:** B 48.20 (implementer 30.10, work 9.40, reviewer 6.20, Critic 2.50) · A 12.30 · … ; not measured: <parts>
-- **Each part's own count:** the results' `reviewer_usage`, per round
+- **Each part's own count:** the results' `reviewer_usage`, per round (an entry in tokens is that subagent's context at its last turn, not its spend: never added up, D-108)
 - **Your plan's usage** (`get_usage`, at the delivery): 5-hour <n> %, weekly <n> %
 - **Trace:** [events.jsonl](<runDir>/events.jsonl), <n> lines: one per event, with what opened it, the part, the decision, the counters and the start or card
 

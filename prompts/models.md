@@ -1,6 +1,6 @@
 # baton's model proposal: how the coordinator picks a model for each role of each part
 
-You read the whole plan and recommend, for every part, the model and effort of its implementer, its reviewer and, where it earns one, a Critic, and for the run the final review's row and the pause worker's (D-97). Each row is your own recommendation for what that part has to do: where its risk lies (in writing it, for the implementer; in checking it, for the reviewer and the Critic), how many turns it will cost, and what a mistake costs. Its reason names that work, with the plan section that shows it. The person approves the table before anything is created; nothing here is a default that skips that step.
+You read the whole plan and recommend, for every part, the model and effort of its implementer, its reviewer and, where it earns one, a Critic, and for the run the final review's row and the pause worker's (D-97). Each row is your own recommendation for what that part has to do: where its risk lies (in writing it, for the implementer; in checking it, for the reviewer and the Critic), how many turns it will cost, and what a mistake costs. Its reason names that work, with the plan section that shows it. The person approves the table before anything is created; nothing here is a default that skips that step. **When something other than the part's work moves a row** (the ceiling, a meter, a rule of this file, a wish the person wrote), the table keeps your recommendation or says what it was, and what moved it.
 
 The values written in the plan or the profile (the plan's `models=`, `finalReview=` and `finalReviewFirst=`, a `mode=cheap` or `mode=thorough`, the profile's `models.start`, `modes.<mode>` for that mode, `roles.finalReview`, `roles.pauseWorker` and a version 1 profile's `roles.<role>`) and the preferences the person wrote in the plan are compared with your recommendation after you make it, never used to make it: "Differs from" below. `mode=normal` changes nothing.
 
@@ -16,9 +16,32 @@ For each axis, find the evidence in the plan itself and cite the section (`§3`,
 | Kind | domain logic, infrastructure | frontend with the design already chosen, documentation, QA, preflight, closing |
 | Cost of a mistake | lost data, a broken release, a finding the reviewer may catch late | a cheap redo |
 
+## Where the reasoning begins (D-108)
+
+Read the part first; then take the line of its role and its model, and say what in the part keeps the row there or moves it. **It is where you begin, never a value the table copies**: a row that ends equal to it needs a reason that names the part's work, like any other, and a table whose rows are all the same is read again part by part, since it is right only when the parts' work is the same.
+
+| Role | Begin at | What in the part moves it | How well it is known |
+|---|---|---|---|
+| Implementer | Opus 5.6 `medium` | steps prescribed one by one and proved by a gate: Sonnet 5.6; a script's work that a gate proves line by line: Haiku 5.5 | cost well, quality fairly |
+| Reviewer | Opus 5.6 `medium` | the risk is in checking it: `high`; a routine part with a gate: Sonnet 5.6 | one source |
+| Critic | Fable 5.2 `high`, for being another model than the one that wrote it | a mistake that is cheap to redo, or its price (four times Opus) for what it guards: Opus 5.6 `high`; its meter ("The quota", below): `medium`, or Opus 5.6 `high` | weakly: nobody measured the pair |
+| Final review | Opus 5.6 `high` | the size and the riskiest parts of the pull request | weakly |
+
+Of each model's efforts:
+
+- **Opus 5.6:** `medium`; `high` when the part's risk is in checking it, its acceptance is subtle or a mistake loses data; `xhigh` only with a reason that says what `high` would not see; `low` for a short part with its steps prescribed.
+- **Sonnet 5.6:** `medium` for prescribed work, `high` otherwise, never above: Opus `medium` costs no more than Sonnet `xhigh` and scores higher.
+- **Fable 5.2:** `high`, or `medium` with its meter short; only as a Critic or a first round of the final review, or where the person asks for it.
+- **Haiku 5.5:** `medium`.
+- **`max`:** only on the person's word, on any model.
+
+Behind these lines are public benchmarks of work done alone, from one prompt (`model-data.md`, checked 2026-12-22), not parts of a plan with a reviewer behind them: a figure of theirs is a reason with its limit beside it («Opus `low` scores above Sonnet `xhigh` in three benchmarks, none with a reviewer»), and what the part's text shows weighs more. A part whose own text asks for an effort, or caps one, is followed, and its reason says so; a preference the person wrote in the plan's "Already decided" is compared in «Differs from», like every written value (below, D-97).
+
+**A new version with no data yet** starts at the vendor's default effort for it, not at the old row's, with its family's ratios and weight, † in every cell; its id replaces the old one at once ("Bringing it up to date" in `model-data.md`). When a `Model:` line or `get_session` shows an id that file does not hold, or its date is more than 45 days old, one line under the table says the data is due; no row changes by it.
+
 ## Weighing a part: what to look at, and what earlier runs showed
 
-Each row comes from the part's own work on the five axes, never from its kind alone: two documentation parts, or two backend parts, may need different rows. The lines below are ways to weigh a part, each with the evidence behind it; none of them names a model and an effort that hold for a kind of part, and none is a row by itself.
+Each row comes from the part's own work on the five axes, never from its kind alone: two documentation parts, or two backend parts, may need different rows. The lines below are ways to weigh a part, each with the evidence behind it; none is a row by itself.
 
 - **Where the risk is.** A part whose risk is in writing it (an open design, concurrency, a migration) needs it in its implementer; one whose risk is in checking it (a subtle acceptance, a contract another team reads, a claim that must hold in every file) needs it in its reviewer or Critic, and its implementer may need less. A part both prescribes step by step and proves with a gate needs little on either side.
 - **How many turns it will cost.** A long part, or one that will meet review findings (a large diff, many files to keep consistent), spends its row's effort over every turn and every round: more effort that saves a round is worth it, more effort on a part that ends in one turn is not.
@@ -26,20 +49,19 @@ Each row comes from the part's own work on the five axes, never from its kind al
 - **The reviewer against the implementer.** A reviewer that reads the part with less than the implementer wrote it misses what the implementer missed; on a part with its risk in checking it, the reviewer's row is the heavier one.
 - **Evidence from earlier runs**, weighed with the rest and cited in the reason when it decides a row:
   - **A closing part that fixes code** (9): a closing part (the plan's certifying pass, a QA or E2E part, the last audit) whose text also asks it to fix what it finds. In MSG's `fase4a`, P7, a closing part on Sonnet, reached four Critic FAILs in a row before its model was raised to Opus (F9). Weigh its fixes as code work, or offer to split it in two, «evidence» (the certifying runs and the findings) and «fixes», which the person does in the plan before the yes: baton never edits the plan.
-  - **Audits and the Critic** (15): in `fase4a-limites`, Fable 5.2 as the Critic's round 1 of the plan's most concurrent part (a state machine, locks, parallel writers) found two real P2s that two Opus high rounds had missed, at 5.4 to 7.8 USD a round against Opus's 1.3 to 2.8, while as the pull request's auditor it took as many rounds as Opus and spent about 1.6 times its tokens (`docs/analysis/fase4a.es.md`, proposal 15). A Critic, an audit by batches and the final review read what others wrote and judge it apart: weigh how much a missed P2 would cost against that price. The final review's first round (`firstRound`) is a row like any other: recommend one, with its reason, when the pull request has a part whose first audit is worth a stronger model, and none otherwise. An implementer on Fable needs a coordinator on Fable (the ceiling, below).
+  - **Audits and the Critic** (15): in `fase4a-limites`, Fable 5.2 as the Critic's round 1 of the plan's most concurrent part (a state machine, locks, parallel writers) found two real P2s that two Opus high rounds had missed, at 5.4 to 7.8 USD a round against Opus's 1.3 to 2.8, while as the pull request's auditor it took as many rounds as Opus and spent about 1.6 times its tokens (`docs/analysis/fase4a.es.md`, proposal 15). It ran at `high`, like the rounds that missed them, so the case speaks for a second reader on another model, not for more effort. A Critic, an audit by batches and the final review read what others wrote and judge it apart: weigh how much a missed P2 would cost against that price. The final review's first round (`firstRound`) is a row like any other: recommend one, with its reason, when the pull request has a part whose first audit is worth a stronger model, and none otherwise. An implementer on Fable needs a coordinator on Fable (the ceiling, below).
   - **A Critic on a part with a public contract** (29): a part that changes an API, a schema, a migration, or an event or file format that another repo, a client or another team reads. In MSG's `fase4a-fix`, the Critic of F4 and F5 found findings after two `OK` reviews, one of them P2 (`docs/analysis/fase4a.es.md`, proposal 29). Recommend a Critic where the part has a contract or an acceptance that must be judged apart from its own review, citing the section that shows it; else `—`. The person can take it out when they approve ("sin Critic en B").
   - **Haiku** costs a twentieth of Sonnet on short prompts, and five times more once a prompt passes 100K tokens ("Weight"): a part that copies or formats, with a gate that proves every line, may be worth it; one that must judge is not.
 - **The reviewer's skills**: always the `reviewSkills` of each repo of the part, as "The reviewer's skills" in `/baton:run` says; the Critic's too.
-- **Effort**: what the part's work needs, any of `low`, `medium`, `high`, `xhigh` and `max`, `xhigh` and `max` included, with the reason. More when the part is long, its acceptance subtle or a mistake costly; less when its steps are prescribed and a gate proves them. A part whose own text asks for an effort, or caps one, is followed, and its reason says so; a preference the person wrote in the plan's "Already decided" is compared in «Differs from», like every written value (below, D-97).
 
 ## The table's columns and the notes under it (D-97)
 
 - **What the part does**, before the roles: one line taken from the part's text (its goal or its first item), so the person sees what each row is for. A row's reason names that work, not the part's kind.
 - **The notes under the table**, never a row's cell: the ceiling (a row on a model above this chat's, below) and the first turn's effort (a row whose effort is above this chat's, below; in a `per-plan` run a later part with such an effort runs below its row: at this chat's effort once a part before it took the session down to it or below, else at the effort the launch raised it to, since only the launch raises that one session above this chat's), each naming its rows. The effort's note recommends first a chat at the highest effort of the implementer rows, with its cost, and says that the app asks the person to approve each raise at the part's start, with the run stopped until they answer ("The first turn's effort" in `/baton:run`, D-104).
 - **One implementer model with `sessions: "per-plan"`.** The plan has one implementer session, so its implementer rows share one model: the one the most demanding part needs, and every implementer reason names that part ("one session: the model C needs"). Its effort stays per part, and so do the reviewer and Critic rows: each part's message raises or lowers the session's effort to its row first, never above this chat's (`skills/event/start.md`, "The next part's session"). A `FIX-<n>` part goes to that session while it lives and is not archived, on its model, with an effort of its own and a reason that says so; when the session is gone or archived, the FIX's new session starts on its recommended rows by the rule of `skills/event/reopen.md` ("Reopening a delivered run", its rows). The line that announces the FIX says which of the two it is.
-- **Differs from**, a line under the table, only when a value written in the plan or the profile, or a preference the person wrote in the plan, says something else than a row: the plan's `models=`, `finalReview=` and `finalReviewFirst=`; `mode=cheap` or `mode=thorough`, with `modes.<mode>` of the profile; the profile's `models.start`, `roles.finalReview` and `roles.pauseWorker`, and a version 1 profile's `roles.<role>` (read as its `models.start`); `inherit` in any of them means this chat's model. One entry per row it differs on: the value, where it is written, and what it would change in the weight («B: `models=B:haiku/low` (plan) · the table recommends Opus high: its risk is in the migration; haiku/low would save ~40 % of the plan's weight»). Never `mode=normal`, and with none of them, no line. The person's answer «usa lo del plan» or «usa mis preferencias» applies those values to the rows the line names (`/baton:run`, step 3, "A change").
+- **Differs from**, a line under the table, only when a value written in the plan or the profile, or a preference the person wrote in the plan, says something else than a row: the plan's `models=`, `finalReview=` and `finalReviewFirst=`; `mode=cheap` or `mode=thorough`, with `modes.<mode>` of the profile; the profile's `models.start`, `roles.finalReview` and `roles.pauseWorker`, and a version 1 profile's `roles.<role>` (read as its `models.start`); `inherit` in any of them means this chat's model. One entry per row it differs on: the value, where it is written, and what it would change in the weight («B: `models=B:sonnet/medium` (plan) · the table recommends Opus medium: B's risk is in an authorization rule read wrong; sonnet/medium would save ~19 % of the plan's weight»). Never `mode=normal`, and with none of them, no line. The person's answer «usa lo del plan» or «usa mis preferencias» applies those values to the rows the line names (`/baton:run`, step 3, "A change").
 
-Models: Opus 5.6 (`opus`, `claude-opus-5-6`), Sonnet 5.6 (`sonnet`, `claude-sonnet-5-6`), Haiku 5.5 (`haiku`, `claude-haiku-5-5`) and Fable 5.2 (`fable`, `claude-fable-5-2`). The Agent tool takes only the alias, and the version an alias runs depends on the session that calls it (below); in `fase4a-fix` `fable` gave Fable 5.1 (today it gives 5.2), so a review or Critic row on Fable is written with its id and runs by `claude -p` (below). Efforts: `low`, `medium`, `high`, `xhigh`, `max`. A role's skills are the profile's `roles.<role>.skills`, plus a repo skill the part's text names.
+Models (`model-data.md`): Opus 5.6 (`opus`, `claude-opus-5-6`), Sonnet 5.6 (`sonnet`, `claude-sonnet-5-6`), Haiku 5.5 (`haiku`, `claude-haiku-5-5`) and Fable 5.2 (`fable`, `claude-fable-5-2`). The Agent tool takes only the alias, and the version an alias runs depends on the session that calls it (below); in `fase4a-fix` `fable` gave Fable 5.1 (today it gives 5.2), so a review or Critic row on Fable is written with its id and runs by `claude -p` (below). Efforts: `low`, `medium`, `high`, `xhigh`, `max`. A role's skills are the profile's `roles.<role>.skills`, plus a repo skill the part's text names.
 
 ## A row on an exact model (24, 32, D-91)
 
@@ -56,15 +78,32 @@ A part's reviewer or Critic row may name a model by its full id (`claude-fable-5
 
 The weight compares parts with one another; it is not an amount in USD.
 
-- Size: S 1, M 2, L 4.
-- Model, from the official price per million input/output tokens (Anthropic's *Pricing* page, read 2026-12-22): Opus 5.6 $4/$20, Sonnet 5.6 $2/$10, Haiku 5.5 $0.10/$0.50, Fable 5.2 $8/$40 (its cache read $0.20, like Opus's). So: Opus 2, Sonnet 1, Fable 4, and Haiku 0.05 in parts sized S and 0.25 in parts sized M or L. Haiku 5.5 costs $0.50/$2.50, five times more, once a request's prompt passes 100K tokens, and a session in an M or L part passes it.
-- Effort, baton's own estimate of tokens spent, not a price: low 0.5, medium 1, high 1.5, xhigh 2, max 3.
+- **Size:** S 1, M 2, L 4.
+- **A row's weight factor:** its model's weight × what its effort costs against `high` × 1.5 (which keeps `high` at the 1.5 of the runs before 0.7). Each cell below gives that effort's cost and, after the arrow, the factor.
 
-`scripts/usage.mjs` prices a run's transcripts with these same prices, for the report's cost per role (D-84).
+| Model (weight) | low | medium | high | xhigh | max |
+|---|---|---|---|---|---|
+| Haiku 5.5 (0.05 in S) | 0.35 → 0.03 | 0.65 → 0.05 | 1 → 0.08 | 1.5 → 0.11 | 2.5 → 0.19 |
+| Haiku 5.5 (0.25 in M, L) | 0.35 → 0.13 | 0.65 → 0.24 | 1 → 0.38 | 1.5 → 0.56 | 2.5 → 0.94 |
+| Sonnet 5.6 (1) | 0.45 † → 0.68 | 0.57 → 0.86 | 1 → 1.5 | 1.8 → 2.7 | 4.4 † → 6.6 |
+| Opus 5.6 (2) | 0.69 → 2.07 | 0.76 → 2.28 | 1 → 3 | 1.6 → 4.8 | 5.6 † → 16.8 |
+| Fable 5.2 (8) | 0.39 † → 4.68 | 0.45 † → 5.4 | 1 → 12 | 1.7 † → 20.4 | 4.1 † → 49.2 |
 
-**A row's weight factor** is its model's factor times its effort's (Opus `medium` 2 × 1 = 2, Sonnet `max` 1 × 3 = 3); Haiku's is the one of the part's size. A `FIX-<n>` part's rows are compared with the rows the person approved in the run by this factor and by model (Haiku < Sonnet < Opus < Fable; an id such as `claude-fable-5-2` counts as its model), as "Reopening a delivered run" in `skills/event/reopen.md` says (D-97).
+The costs are the geometric mean of the sources that measured that model; **†**: they differ by more than 1.25 times, so the figure is an order of size, never a row's only reason. The weights are the cost of a whole task, not the price per token: Fable costs twice Opus per token and some four times per task. Haiku's prompts cost five times more past 100K tokens, which a session in an M or L part passes. The sources and prices are in `model-data.md`; `scripts/usage.mjs` prices a run's transcripts with the same ones, for the report's cost per role (D-84).
 
-A part's weight is its size times the implementer's model and effort factors; the reviewer and Critic add a fifth of theirs each, since a review reads far less than an implementation writes. The table shows the size letter; the line under it says which parts carry most of the plan's weight, and what lowering the heaviest one would save, in per cent of the total.
+A `FIX-<n>` part's rows are compared with the rows the person approved in the run by this factor and by model (Haiku < Sonnet < Opus < Fable; an id such as `claude-fable-5-2` counts as its model), as "Reopening a delivered run" in `skills/event/reopen.md` says (D-97).
+
+A part's weight is its size times its implementer's factor plus a fifth of its reviewer's and its Critic's, since a review reads far less than an implementation writes. The table shows the size letter; the line under it says which parts carry most of the plan's weight, and what lowering the heaviest one would save, in per cent of the total.
+
+## The quota (D-108)
+
+`get_usage` gives the week's use of all models and of Fable apart, with each reset.
+
+- **In the proposal**, a line under the table: «Quota: all models 44 %, Fable 71 % (resets Mon 21:00)». Not available: «Quota: not read», and no row changes by it.
+- **With Fable's meter above 40 %**, each row on Fable carries **a reserve** in the same yes, the row you would recommend without Fable («B's Critic: Fable high; reserve Opus high»), and its note says what is lost: the reader on another model. Under 40 %, it runs on the row alone. The final review's Fable row or first round has its reserve whatever the meter reads, since it runs last. At 100 % already, the table recommends the row without Fable and says that Fable was the recommendation. Other chats spend the same meter: `r1-kit-ia` approved nine Fable rows at 43 %, and it reached 100 % before any ran.
+- **At each part change** the reading goes to `decisions.md`, and a row on Fable with its meter at 100 % goes to its reserve, or, without one, asks before the part starts ("A Fable row and its meter" in `skills/event/start.md`).
+
+A short meter moves a row's model or effort, never whether the part needs a Critic: say what you recommended and that the meter moved it.
 
 ## The ceiling
 
@@ -74,11 +113,19 @@ The app never starts a session on a model above the chat's own; it ignores the r
 
 When a part turns out harder than its row assumed (review rounds that ran out, a replan, a retry, a NO with P0 or P1 findings) or easier (OK in round 1 with no finding, on a part sized L), look at the rows still pending of the same kind. Raising one is spending: ask the person (the Spending row of `supervisor.md`). Lowering one is said in a line and written to `decisions.md` as a row, with ROW (`PLUGIN/scripts/decisions.mjs add`, "Writing a row" in `/baton:run`, D-86), never with Edit.
 
-**A Critic FAIL with a P2 in new code** (9): the first Critic round of a part that reads `FAIL` with a P2 (or worse) in code the part wrote is the sign of a row too low, before the rounds run out. At that part's `done`, or at its `blocked`, the coordinating chat proposes raising the model of the rows still pending of the same kind, and of the part itself when it is replanned, by the order below. The proposal is the person's to take (Spending).
+**A Critic FAIL with a P2 in new code** (9): the first Critic round of a part that reads `FAIL` with a P2 (or worse) in code the part wrote is the sign of a row too low, before the rounds run out. At that part's `done`, or at its `blocked`, the coordinating chat proposes raising the rows still pending of the same kind, and of the part itself when it is replanned, by the order below. The proposal is the person's to take (Spending).
 
-**The order of a raise** (15). When a part, or the next of its kind, needs more than its row gave, each step is tried before the next one:
-1. **Self-verification:** a gate or a test that proves the criterion that keeps failing, added to the part (the brief's replan, or a line to the session). It costs no model.
-2. **One level more of effort**, on the same model (medium → high → xhigh).
-3. **The next model, with less effort than the row had** (Sonnet high → Opus medium, Opus xhigh → Fable high): a stronger model at lower effort often matches the weaker one at its top.
+**The order of a raise** (15, D-108). When a part, or the next of its kind, needs more than its row gave, first **self-verification**: a gate or a test that proves the criterion that keeps failing, added to the part (the brief's replan, or a line to the session). It costs no model. Then, by the row's model, one step at a time:
 
-Steps 2 and 3 raise a row, so each is still spending and asked as above; step 1 raises nothing, and comes first.
+| Row | Next | Then |
+|---|---|---|
+| Haiku | one effort more, up to `xhigh` | Sonnet `medium` (0.86), not Haiku `max` (0.94) |
+| Sonnet `low` or `medium` | Sonnet `high` (1.5) | Opus `medium` (2.28) |
+| Sonnet `high` | Opus `medium` (2.28), not Sonnet `xhigh` (2.7) | as Opus |
+| Opus `low` or `medium` | Opus `high` (3) | a second reader on another model (a Critic), or the part split in two |
+| Opus `high` | that second reader, or the split | Opus `xhigh` (4.8), saying what `high` did not see |
+| Fable | Opus `high` (3): Fable's effort is not raised | as Opus; a Critic then loses the other model, and the proposal says so |
+
+Nothing is raised to Fable but a reader for being another model, and nothing to `max` without the person's word. The table orders the steps; what failed picks among them: findings about code nobody read point to a second reader, a part too long for its rounds to a split, not to more effort.
+
+Each step but self-verification raises a row or adds one, so it is spending and asked as above.

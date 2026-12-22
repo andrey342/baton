@@ -2781,3 +2781,21 @@ test('the card of a -final, -ci, -steps or -close session: the run waits, and it
     assert.deepEqual([partOf(after, 'B').session.id, partOf(after, 'B').status, partOf(after, 'B').startedAt], ['local_card', 'done', partOf(s, 'B').startedAt]);
   }
 });
+
+test('a row may carry its reserve, checked as a row; the Fable question waits on a part not started, and its pause holds the next (D-108)', () => {
+  const s = runningState();
+  const b = partOf(s, 'B');
+  b.critic = { model: 'claude-fable-5-2', effort: 'high', skills: [], reason: 'x', reserve: { model: 'opus', effort: 'high' } };
+  assert.deepEqual(validateState(s), []);
+  for (const [reserve, said] of [[{ model: 'opus' }, 'critic.reserve.effort'], ['opus high', 'critic.reserve:'], [{ model: 'opus', effort: 'high', reserve: { model: 'haiku', effort: 'low' } }, 'critic.reserve.reserve']]) {
+    const bad = structuredClone(s);
+    partOf(bad, 'B').critic.reserve = reserve;
+    assert.ok(validateState(bad).some((e) => e.includes(said)), said);
+  }
+  const asked = applyEvent(doneA(s), { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'B' } } }, { now: NOW });
+  assert.equal(asked.waiting.kind, 'question');
+  assert.equal(partOf(asked, 'B').status, 'pending');
+  const paused = applyEvent(asked, { event: 'update', person: 'Wait for the reset', set: { status: 'paused', waiting: null, paused: { at: '$now', from: 'running', parts: [], next: 'B', held: [], waiting: null, reason: 'usage-limit', resumeAt: '2999-01-01T03:00:00Z' } } }, { now: NOW });
+  assert.equal(paused.paused.next, 'B');
+  assert.deepEqual(validateState(paused), []);
+});

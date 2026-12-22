@@ -17,7 +17,7 @@ const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
 // usage() rounds each sum to the cent.
 const cents = (a, b) => assert.ok(Math.abs(a - b) <= 0.005 + 1e-9, `${a} ≈ ${b} to the cent`);
 
-test('each model is priced from prompts/models.md: Fable 5.2, 5.1 and 5 apart, Haiku 5.5 with its tier above 100K', () => {
+test('each model is priced from prompts/model-data.md: Fable 5.2, 5.1 and 5 apart, Haiku 5.5 with its tier above 100K', () => {
   const M = { input_tokens: 1e6, output_tokens: 1e6 };
   close(messageCost(M, 'claude-opus-5-6'), 24);
   close(messageCost(M, 'claude-sonnet-5-6'), 12);

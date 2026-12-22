@@ -95,7 +95,8 @@ const TRACE_DECISION_MAX = 300;
 // `coordinatorEvents` also marks a state that 0.5 started, as `coordinators` marks one of 0.3.1.
 export const COORDINATOR_EVENTS = ['proposal', 'launch'];
 // `reviewer_usage` (D-86): `r<n> <amount>` per review round, `c<n> <amount>` per Critic round,
-// the amount `<number> USD`, `<integer> tokens`, or `?` when the round's result gave none. A round run by
+// the amount `<number> USD`, `<integer> tokens` (the subagent's context at its last turn, as the Agent tool
+// gives it, not what the round spent: D-108), or `?` when the round's result gave none. A round run by
 // `claude -p` on an exact model (D-91) adds ` (claude -p)`: its USD are in no transcript, so usage.mjs adds them.
 const USAGE_ENTRY_RE = /^([rc])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)(\s*\(claude -p\))?$/i;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
@@ -278,6 +279,11 @@ function checkRow(row, at, errors) {
   if (!isObj(row)) { errors.push(`${at}: missing (model, effort)`); return; }
   if (typeof row.model !== 'string' || !row.model) errors.push(`${at}.model: missing`);
   if (typeof row.effort !== 'string' || !row.effort) errors.push(`${at}.effort: missing`);
+  // The row that takes its place when Fable's meter is at 100 % (D-108): approved with it, with no reserve of its own.
+  if (row.reserve !== undefined && row.reserve !== null) {
+    if (isObj(row.reserve) && row.reserve.reserve) errors.push(`${at}.reserve.reserve: a reserve has none of its own`);
+    else checkRow(row.reserve, `${at}.reserve`, errors);
+  }
   if (row.actual !== undefined && row.actual !== null) {
     if (!isObj(row.actual)) errors.push(`${at}.actual: must be an object (model, effort, at)`);
     else if (typeof row.actual.model !== 'string') errors.push(`${at}.actual.model: missing`);
