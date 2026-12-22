@@ -46,7 +46,7 @@
     "emails": null
   },
   "scope": { "backend": 30, "root": 10 },
-  "finalReview": { "model": "opus", "effort": "high", "firstRound": null, "axes": ["Preconditions reproducible from an empty organization"], "skills": { "backend": ["backend-review"] } },
+  "finalReview": { "model": "opus", "effort": "high", "firstRound": { "model": "claude-fable-5-2", "effort": "high", "reserve": false }, "axes": ["Preconditions reproducible from an empty organization"], "skills": { "backend": ["backend-review"] } },
   "parts": [
     {
       "id": "P1", "title": "First piece", "repos": ["root"], "status": "done",
@@ -64,11 +64,11 @@
       "id": "P2", "title": "Next piece", "repos": ["backend", "root"], "status": "working",
       "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: security and a public contract (§3)", "actual": { "model": "claude-opus-5-6", "effort": "medium", "at": "2026-11-01T11:01:00Z" } },
       "reviewer": { "model": "opus", "effort": "high", "skills": [], "reason": "One step above the implementer on a risky part" },
-      "critic": { "model": "fable", "effort": "high", "skills": [], "reason": "Independent acceptance of the contract, by another model", "reserve": { "model": "opus", "effort": "high" } },
+      "critic": { "model": "claude-fable-5-2", "effort": "high", "skills": [], "reason": "Independent acceptance of the contract, by another model", "reserve": { "model": "opus", "effort": "high" } },
       "weight": "L", "uses": ["docker-stack"],
       "pauses": [{ "before": "P2.8", "text": "data reset", "step": null }],
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "<its Claude Code session id>", "archived": false, "archiveTries": 0 },
-      "monitorWait": null,
+      "monitorWait": null, "noBlock": null,
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
       "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []

@@ -60,7 +60,7 @@ Every row, observations included: [decisions.md](<runDir>/decisions.md)
 
 ## Notes
 
-<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed in a later review round of the part, with that round, by the final review as its 🟡 (with its round), or left open. "None." when there are none.>
+<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed in a later review round of the part, with that round, by the final review as its 🟡 (with its round), or left open. And each part whose Critic did not run because its condition did not hold, with both (D-110). "None." when there are none.>
 
 - Part B · critic r1 · `src/api.ts:40` · <the note> · fixed in `<sha>`, checked in review r3
 

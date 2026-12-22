@@ -59,7 +59,7 @@
       "id": "P2", "title": "Last piece", "repos": ["backend", "root"], "status": "done",
       "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: a public contract (§3)", "actual": { "model": "claude-opus-5-6", "effort": "medium", "at": "2026-11-01T11:01:00Z" } },
       "reviewer": { "model": "opus", "effort": "high", "skills": ["backend-review"], "reason": "One step above the implementer on a risky part" },
-      "critic": { "model": "claude-opus-5-6", "effort": "high", "skills": ["backend-review"], "reason": "Independent acceptance of the contract, on the exact model: its round runs by claude -p (D-91)" },
+      "critic": { "model": "claude-opus-5-6", "effort": "high", "skills": ["backend-review"], "reason": "Independent acceptance of the contract, on the exact model: its transcript is checked against the id (D-91, D-110)" },
       "weight": "L", "uses": [], "pauses": [],
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "<its Claude Code session id>", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
