@@ -200,12 +200,21 @@ test('answer.md names the rule of each kind of waiting the script takes, in file
   for (const kind of WAITING_KINDS) {
     const rows = answers.filter(([what]) => what.includes(`\`${kind}\``));
     assert.ok(rows.length, `"${kind}" has no row in "Where the rule of each answer is": what waits, its buttons and the file of its rule`);
-    for (const [what, , rule] of rows) assert.match(rule, /[bB]elow|\w\.md`/, what);
+    for (const [what, , rule] of rows) assert.match(rule, /below|\w\.md`|\/baton:\w+`/, what);
   }
   for (const [what, , rule] of answers) {
     for (const [, file] of rule.matchAll(/`((?:PLUGIN\/)?[\w/-]+\.md)`/g)) {
       assert.ok(fs.existsSync(path.join(root, file.startsWith('PLUGIN/') ? file.slice(7) : `${EVENT}/${file}`)), `${what}: ${file}`);
     }
+  }
+});
+
+test('a `blocked` wait has a row for each file that asks with it, not one for all (round 2 of the review of part 5, D-107)', () => {
+  const rules = answers.filter(([what]) => what.includes('`blocked`')).map(([, , rule]) => rule);
+  for (const file of ['stops.md', 'start.md', 'done.md', '/baton:event', 'resume.md', 'close.md', 'deliver.md', 'reopen.md', 'PLUGIN/skills/run/hooks.md']) {
+    // The first file a row names is the one that asks; the hooks' row has three.
+    const first = rules.some((r) => (r.match(/`((?:PLUGIN\/)?[\w/-]+\.md|\/baton:event)`/) || [])[1] === file);
+    assert.ok(first || (file.startsWith('PLUGIN/') && rules.some((r) => r.includes(file))), file);
   }
 });
 

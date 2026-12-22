@@ -4,34 +4,38 @@ Read by the coordinator from `/baton:event` when the person writes in this chat,
 
 ## Where the rule of each answer is
 
-Read the files of the answer's row that are not whole in this conversation, in one more message, before deciding (D-107). «Below» is "The person's answer".
+Read the files of the answer's row that are not whole in this conversation, in one more message, before deciding (D-107). «Below» is "The person's answer". A `kind` alone does not tell the row, `blocked` least of all: `waiting.question` and the part's last rows of `decisions.md` say what was asked. A wait that no row names has its rule in the file that asked it.
 
 | What waits | The buttons, or their words | The rule |
 |---|---|---|
-| `question` of a part | their words | below; asked by a check of its `done`, `done.md`; a mixed question or `needs: coordinator`, `stops.md`, "A question, a block or a failure" |
+| `question` of a part | their words | below; a mixed question or `needs: coordinator`, `stops.md`, "A question, a block or a failure" |
 | `question` with `finalReview` | «One more round on them», «One more round on them, up to r<N> while they stay» («…, hasta r<N> mientras sigan»), «Publish as it is», «Leave the branch» | `deliver.md`, step 0 |
 | `pause` before a part | «Continue with <next>», «Publish <repos> and continue», «Publish all of this and continue», «Continue without publishing», «Stop here» | below; the part that starts, "Then the next part" in `done.md` (its `next` with `startSha` per repo, the message of a `per-plan` run) and `start.md`; what is published, or «Stop here», `deliver.md` |
-| `pause` with `inside` | «Go on past <id>», «Stop here» | below; work it leaves this chat, `stops.md`; a resource lent, `resources.md` |
-| `blocked`, a part stopped twice | «Start a new session for <X>», «I'll look at it» | `stops.md`, "A part stopped without a result", with `resume.md` and `start.md` for the new session |
+| `pause` with `inside` | «Go on past <id>», «Stop here» | below; work it leaves this chat, or its worker's question, `stops.md`; a resource lent, `resources.md` |
+| `blocked`, a part's session stopped twice, gone, or waiting in its own window | «Start a new session for <X>», «I'll look at it», or their words | `stops.md`, "A part stopped without a result", with `resume.md` and `start.md` for the new session |
 | `blocked`, the run folder not writable | «Stop and launch again with another `runsDir`», «Go on and copy the files» | `stops.md`, "A question, a block or a failure" |
-| `blocked` or `failed`, a part; a raise asked with its retry or replan held | their words | `stops.md`, "A question, a block or a failure"; the raise, "While the plan runs" in `PLUGIN/prompts/models.md` too |
+| `blocked`, a part whose own result is `blocked` or `failed`; a raise asked with its retry or replan held | their words | `stops.md`, "A question, a block or a failure"; the raise, "While the plan runs" in `PLUGIN/prompts/models.md` too |
+| `blocked`, a start the app refused with its own error, or twice on its arguments | their words («inténtalo otra vez») | `start.md`, "The next part's session": the start again, never a message or a retry of the part, which has no session; its `next`, when not written yet, "Then the next part" in `done.md`; for the close's work, as in the `start` row |
+| `blocked` or `question`, a check of a `done` that failed twice, or a deviation that is theirs | their words | `done.md`, checks 1, 3b and 6 |
+| `blocked`, a message the app refused; an escalated turn end with no result file, twice | their words | "3. Write, in one message" in `/baton:event`; the second, the end of "Nothing new" in `/baton:event` |
+| `blocked` or `question`, something lost after a wait | their words | "What it left open" in `resume.md` |
 | `blocked` with `findings` | «Mended: log again», «Go on without logging» | below; what it held, `done.md` and `start.md`, or `deliver.md` |
 | `blocked` in the final review | their words | `deliver.md`, step 0 |
 | `blocked` in a step of the close | «Run the step again», «Skip the step» | `close.md`, "A step's result" |
-| `blocked` by a hook | their words | the step the hook stopped: `start.md`, `deliver.md`, or `PLUGIN/skills/run/hooks.md` for the close |
+| `blocked` by a hook, or by the close's session (`closing.phase: "close"`) | their words | the step it stopped: `start.md`, `deliver.md`, or `PLUGIN/skills/run/hooks.md` for the close |
 | `blocked` with the run still `delivered`, a branch that diverged | their words | `reopen.md` |
 | `publish` | «Publish», «Publish all of this», «Leave the branch», «Leave the branches» | below, and `deliver.md`, steps 3 and 4 |
 | `publish` with `size` | «Publish it», «Leave the branch» | below, and `deliver.md`, step 1b |
 | `publish` with `localCi` | «Comment it», «Leave it in the report» | below, and `deliver.md`, step 4b |
 | `quota` | «Continuar», «Continue» | below; a held start, `start.md` |
-| `start` | «I'll start it from the desktop», «Run it in this chat as a subagent», «I clicked it: wait», «I did not: start it» | below, and `start.md` |
+| `start` | «I'll start it from the desktop», «Run it in this chat as a subagent», «I clicked it: wait», «I did not: start it» | below, and `start.md`; for the close's work, the phase's message, which the session starts with: `deliver.md` (`review`, `deliver`, `local-ci`), `close.md` (`steps`) or `PLUGIN/skills/run/hooks.md` (`close`) |
 | `machine` | «Free the run's sessions and check again», «Start the stack and check again», «Check again», «Start <part> anyway», «I'll free memory myself», «I'll start them myself» | `start.md`, "The machine check before a part"; sessions to free, `archive.md`; the part that starts, `done.md` |
 | `prep`, or `prepAhead` set | «Done», «Later», «Stop here» | `start.md`, "A `prep` pause"; the part that starts, `done.md`; «Stop here», `deliver.md` |
 | `resource` | none | never asked since 0.5 (`resources.md`) |
 | `userReview` at work | «Nothing to change», «Skip the review», what they saw | step 2 of "The steps" in `close.md`; what they saw, `reopen.md` and `start.md` too |
 | nothing: a `FIX-<n>`'s raise | their yes | the FIX's rows in "Reopening a delivered run" of `reopen.md` |
 | nothing: a raise of the pending rows | their yes | "While the plan runs" in `PLUGIN/prompts/models.md` |
-| any of them, with «…, and the same for the next ones like it» | that button | its own row, and `PLUGIN/prompts/supervisor.md`, "How to escalate" |
+| any of them, with «…, and the same for the next ones like it»; a finding that comes back in a part's review rounds, and its `spending` question | that button; «up to r<N>, while it stays» («hasta r<N> mientras siga») | its own row, and `PLUGIN/prompts/supervisor.md`, "How to escalate" |
 | nothing: they updated baton | «he actualizado baton», "I updated baton" | step 1c of "Resuming" in `resume.md` |
 | nothing: a run `done-not-delivered`; the work is merged | «continúa»; «ya está mergeado» | `/baton:status`, `continue`; `close` |
 

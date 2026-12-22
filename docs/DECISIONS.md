@@ -1408,7 +1408,7 @@ D-59, D-60 and D-62 stay open.
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 45,147 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 13,786 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
-| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 22,069 |
+| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 23,543 |
 | `reopen.md` | "Reopening a delivered run" | 13,616 |
 | `resume.md` | "Resuming", "Resuming a paused run" | 13,996 |
 | `resources.md` | "Resources" | 4,938 |
@@ -1429,7 +1429,7 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes.
   - What each status does in a `paused` run stays in `SKILL.md`: one paragraph for all of them, and the event does not know beforehand that the run is paused.
   - "The usage limit's scheduled wake" goes with "Resuming a paused run", in `resume.md`; how it is scheduled and cancelled, in `start.md`.
   - The scheduled wake's prompt now names `resume.md`. A wake scheduled by an earlier version says only the section, and the table sends that turn to the file.
-- **The rule of each answer of the person** (review of part 5, F-2). In one file, an answer had its rule somewhere in front; in nine, `answer.md` did not say that «Go on and copy the files» is in `stops.md`, or that the `next` of a pause's «Continue» is in `done.md`. So `answer.md` opens with a table: what waits, its buttons, the files of its rule. It names every `waiting.kind` the script takes and every button the event skill offers, and the questions that leave no `waiting` (a FIX's raise, a step asked ahead, «he actualizado baton»). `SKILL.md`'s row for the person's word sends to it. No rule was added: where the skills never said what an answer does (the yes to a raise that is not a FIX's; the answer after a `blocked` final review, a hook that failed or a pull that diverged), the table names the file that asks.
+- **The rule of each answer of the person** (review of part 5, F-2). In one file, an answer had its rule somewhere in front; in nine, `answer.md` did not say that «Go on and copy the files» is in `stops.md`, or that the `next` of a pause's «Continue» is in `done.md`. So `answer.md` opens with a table: what waits, its buttons, the files of its rule. `blocked` has a row per place that asks with it (a start the app refused with its own error in `start.md`, a check of a `done` in `done.md`, a message the app refused in `/baton:event`, and so on), since one row for all sent a refused start to the retries of a part that has no session (round 2). It names every `waiting.kind` the script takes and every button the event skill offers, and the questions that leave no `waiting` (a FIX's raise, a step asked ahead, «he actualizado baton»). `SKILL.md`'s row for the person's word sends to it. It says one thing no file said: a start the app refused with its own error is made again at their word, which is what their turn allows. No other rule was added: where the skills never said what an answer does (the yes to a raise that is not a FIX's; the answer to a `blocked` final review, a hook or a close's session that failed, a pull that diverged, a message the app refused, a turn end with no result file twice, a session waiting in its own window, a check of a `done` other than 3b, a part `blocked` or `failed` past its retries, or something lost after a wait), the table names the file that asks.
 - **A `FIX-<n>` that waited its turn** takes its name and its prompt's task from `reopen.md`: `start.md` and the table say so (F-3).
 - **`archive.md` at a `done`** is asked for only when something is archived or a tab may close: `tabs` not empty or, in a `per-part` run with `archiveSessions` true, a next part that starts or a session in `archiveDue` (F-5).
 - **New headings**, where a list lost the section it was in: "A part stopped without a result" and "A question, a block or a failure" in `stops.md`, "A result while the run is closing" in `deliver.md`. "Then the next part" ended a paragraph and now opens its own, since four files send to it.
@@ -1449,10 +1449,10 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes.
 | another result while `closing`, with a `closing` | 254,756 | 126,432 | `deliver.md`, `close.md` |
 | a `question`, `blocked` or `failed` | 184,726 | 67,778 | `stops.md` |
 | a result `paused` for the usage limit; a card's first event | 184,726 | 99,139 | `start.md` |
-| the person's word | 184,726 | 76,061 | `answer.md` |
-| the same, and a part starts | 184,726 | 139,148 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 134,824 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 90,057 | `resume.md`, `answer.md` |
+| the person's word | 184,726 | 77,535 | `answer.md` |
+| the same, and a part starts | 184,726 | 140,622 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 136,298 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 91,531 | `resume.md`, `answer.md` |
 | the usage limit's wake | 184,726 | 113,135 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
