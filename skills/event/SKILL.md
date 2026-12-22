@@ -137,11 +137,12 @@ By the result's `status`:
 - **reviewing**, at any run status (read here only when the event did not quote it, or through "Reconciling"): as "Turn ends that need no reads" says. Nothing is checked or sent, and the part's turn that brings the verdict is its event.
 - **waiting-start**, at any run status (D-92): as "Turn ends that need no reads" says. It is never a result of the part, never decided (no `resultAt`), and a part whose start message went out reads it as no result.
 - **any result while the run is `paused`** (D10): the part's session answering the `baton · pausa` message, or a turn that ended before it arrived.
+  - **a phase's** (step 1), a `done` too, first: nothing is checked or sent. `paused.held` keeps it, handled on «continúa» as if it had just arrived (D-107).
   - **paused**: `pause-<X>.md` exists and says what is done, half done and next. Then a `decisions.md` row "part <X> paused: pause-<X>.md", and the run stays `paused`. With `reason: usage limit` too, its `resumeAt` goes into `paused` (`reason`, `resumeAt`) as "The account's usage limit" in `start.md` says, so «continúa» waits for the reset. Without the file: "baton · part <X>: write `pause-<X>.md` as the pausa message says, then end with status: paused."
   - **done**: checked as `done.md` says. When every check passes, the part becomes `done` and leaves `paused.parts`, but nothing starts, nothing is asked and nothing is delivered: what follows the part waits for «continúa». `paused.next` holds the next part's id, or `"deliver"` when it was the last part. «continúa» then goes through "Then the next part" in `done.md`, with its pause and its delivery. A check that fails is not sent now: it goes into `paused.held`, sent on «continúa».
-  - **question**, **blocked** or **failed**, and any result of a phase: recorded, and nothing is sent. The part stays `paused`, and `paused.held` keeps the result, handled on «continúa» as if it had just arrived.
+  - **question**, **blocked** or **failed**: recorded, and nothing is sent. The part stays `paused`, and `paused.held` keeps the result, handled on «continúa» as if it had just arrived.
 - **paused** at a run that is not `paused`: with `reason: usage limit`, "The account's usage limit" in `start.md`; any other (no pausa was sent) is read as a `question`.
-- **any result while a phase is on** is not a part's, and goes by `closing.phase`, as "A result while the run is closing" in `deliver.md` says.
+- **any result while a phase is on**, the run not `paused`, is not a part's, and goes by `closing.phase`, as "A result while the run is closing" in `deliver.md` says.
 - **done**: `done.md`, its checks and then the next part.
 - **question**, **blocked** or **failed**: `stops.md`, "A question, a block or a failure".
 

@@ -236,7 +236,7 @@ test('the status an answer writes is told by the state, a phase\'s file has its 
   const rule = (words) => answers.find(([what]) => what.startsWith(words))[2];
   for (const kind of ['`quota`', '`start`']) for (const f of ['deliver.md', 'close.md', 'PLUGIN/skills/run/hooks.md']) assert.ok(rule(kind).includes(`\`${f}\``), `${kind}: ${f}`);
   const said = texts['answer.md'].split('**The status is told by the state**')[1]?.split(' Then:\n')[0] ?? '';
-  const cases = ['`closing`, while a phase is on', 'or when the answer starts one', 'the one the run has, when `waiting` was set over another', 'else `running`', 'An answer that ends the phase then writes what its file says'].map((c) => said.indexOf(c));
+  const cases = ['`running` with `closing.phase: null`, when the answer ends a phase', 'or answers a wait that no phase asks (a pause, a `prep` step, the machine check, a yes to publish other than the local CI\'s comment, the findings register\'s `start` or `delivery`)', 'unless its file gives another status', '`closing`, while a phase is on', 'or when the answer starts one', 'the one the run has, when `waiting` was set over another', 'else `running`'].map((c) => said.indexOf(c));
   assert.ok(cases.every((at, n) => at > (cases[n - 1] ?? -1)), `the cases, in their order: ${cases}`);
   assert.doesNotMatch(texts['answer.md'], /`set` with `status: running` and `waiting: null`; the one line/);
   for (const kind of ['`machine`', '`prep`']) assert.match(rule(kind), /"The sessions opened ahead" in `PLUGIN\/skills\/run\/SKILL\.md`/, kind);
@@ -248,6 +248,18 @@ test('whose turn an end is goes by `closing.phase`, never by the status `closing
   for (const [phase, file] of [['review', 'final'], ['deliver', 'deliver'], ['local-ci', 'ci'], ['steps', '<step>'], ['close', 'close']]) assert.match(files, new RegExp(`\`${phase}\`[^;]*\`result-<current>-(?:after-merge\\.md\` when it exists, else \`result-<current>-)?${file}\\.md\``), phase);
   for (const f of ['SKILL.md', 'resume.md', 'deliver.md']) assert.doesNotMatch(texts[f], /(?:while|when) the run is `closing`|the run is not `closing`|own file while `closing`/i, f);
   assert.match(texts['deliver.md'].split('## A result while the run is closing')[1], /^\s+Any result while a phase is on [^\n]*whatever the run's status/);
+  // A run paused holds it, a `done` too, before the cases of a part's result (round 5).
+  assert.match(skill, /\*\*any result while the run is `paused`\*\*[^\n]*\n  - \*\*a phase's\*\* \(step 1\), a `done` too, first: nothing is checked or sent\. `paused\.held` keeps it/);
+  assert.match(texts['deliver.md'], /goes by `closing\.phase` \(D-107\); only a run `paused` holds it first/);
+});
+
+test('each place that ends a phase gives the run\'s status beside it (round 5 of the review of part 5, D-107)', () => {
+  const places = Object.entries({ ...texts, 'hooks.md': read('skills/run/hooks.md') })
+    .flatMap(([f, text]) => [...text.matchAll(/`closing\.phase: null`/g)].map((m) => [f, text.slice(Math.max(0, m.index - 220), m.index + 120)]));
+  assert.ok(places.length >= 12, `${places.length} places`);
+  for (const [f, near] of places) assert.match(near, /`status: (?:running|waiting|delivered|done-not-delivered)`|`running` with `closing|the status (?:back to what it was|of its case)/, `${f}: ${near}`);
+  const open = texts['deliver.md'].split('the second records them')[1].split('\n')[0];
+  assert.match(open, /^[^;]*`status: running`, `waiting: null` and `closing\.phase: null`[^;]*; the third writes the same `set`/);
 });
 
 test('each button a question of the event skill offers is in answer.md\'s table (F-2 of the review of part 5, D-107)', () => {

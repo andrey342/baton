@@ -2293,12 +2293,19 @@ test('a phase stays on while its work goes on, whatever the status, and is null 
     }
     // Ended by the script: the run over, or a wait no phase asks, its answer included.
     for (const status of ['stopped', 'done-not-delivered', ...(phase === 'steps' ? [] : ['delivered'])]) assert.equal(phaseOf(applyEvent(s, { event: 'update', set: { status } }, at)), null, `${phase}, ${status}`);
-    for (const kind of ['pause', 'prep', 'machine', 'publish']) {
-      assert.equal(phaseOf(applyEvent(s, wait({ kind }), at)), null, `${phase}, ${kind}`);
+    assert.equal(phaseOf(applyEvent(s, wait({ kind: 'blocked', findings: 'none' }), at)), phase, `${phase}, the register inside another wait`);
+    for (const w of [{ kind: 'pause' }, { kind: 'prep' }, { kind: 'machine' }, { kind: 'publish' }, { kind: 'blocked', findings: 'start' }, { kind: 'blocked', findings: 'delivery' }]) {
+      const kind = w.findings ?? w.kind;
+      assert.equal(phaseOf(applyEvent(s, wait(w), at)), null, `${phase}, ${kind}`);
       // A state of 0.6 that crosses with it: the answer's own event ends it, and one that starts a phase keeps what it writes.
-      const crossed = { ...structuredClone(s), status: 'waiting', waiting: { kind, part: 'B' } };
+      const crossed = { ...structuredClone(s), status: 'waiting', waiting: { ...w, part: 'B' } };
       assert.equal(phaseOf(applyEvent(crossed, { event: 'update', set: { status: 'running', waiting: null } }, at)), null, `${phase}, ${kind} answered`);
       assert.equal(phaseOf(applyEvent(crossed, { event: 'update', set: { status: 'closing', waiting: null, 'closing.phase': 'deliver' } }, at)), 'deliver');
+      // «closing» written over it, with no phase: refused, with both ways out; and the way out passes.
+      if (!w.findings) {
+        assert.throws(() => applyTo(crossed, { event: 'update', person: 'x', set: { status: 'closing', waiting: null } }, LATER2), (e) => /needs one of review, .*the phase that is on.*"status": "running" with "closing\.phase": null/.test(e.errors.join('\n')), `${phase}, ${kind}`);
+        assert.equal(applyTo(crossed, { event: 'update', person: 'x', set: { status: 'running', waiting: null, 'closing.phase': null } }, LATER2).status, 'running', `${phase}, ${kind}`);
+      }
     }
   }
   // A partial delivery that failed left its phase, and the next part starts.
@@ -2558,6 +2565,12 @@ test('archiveDue: the sessions due and not archived, by session, after every app
   assert.deepEqual(change(ended), ['A', 'B', 'C']);
   // A part done whose next one has not started yet.
   assert.deepEqual(change((s) => { partOf(s, 'D').startedAt = null; }), ['A', 'B']);
+  // A phase on, whatever the status: its session is at work, though a later part started (D-107).
+  for (const status of ['closing', 'waiting', 'running']) {
+    const on = (s, phase) => { ended(s); Object.assign(s, { current: 'C', status, waiting: status === 'waiting' ? { kind: 'blocked', part: 'C', question: 'q', since: NOW, push: NOW } : null, closing: { phase, steps: [], sessions: [] } }); };
+    assert.deepEqual(change((s) => on(s, 'deliver')), ['A', 'B'], status);
+    if (status !== 'closing') assert.deepEqual(change((s) => on(s, null)), ['A', 'B', 'C'], `${status}, no phase`);
+  }
   // A session opened ahead whose part has not started, and one a later part holds.
   assert.deepEqual(change((s) => { Object.assign(partOf(s, 'D'), { status: 'pending', startedAt: null }); partOf(s, 'D').session.openedBy = 'local_coord1'; partOf(s, 'D').session.openedAt = NOW; Object.assign(partOf(s, 'C'), { status: 'working', doneAt: null, endSha: null, verified: null }); s.current = 'C'; }), ['A', 'B']);
   assert.deepEqual(change((s) => { partOf(s, 'D').session.id = 'local_B'; }), ['A', 'C'], 'B\'s session works on D');

@@ -942,7 +942,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   checkUpgrades(state, errors);
   if (state.status === 'closing') {
     // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
-    if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}`);
+    if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}, the phase that is on. When none is (the person's answer ended it, or answers a pause, a prep step, the machine check or a yes to publish), write "status": "running" with "closing.phase": null`);
     // `local-ci`: the replica was sent, so the state says so and names the heads it runs on.
     else if (state.closing.phase === 'local-ci' && !(isObj(state.delivery) && isObj(state.delivery.localCi) && state.delivery.localCi.replica === 'sent' && isObj(state.delivery.localCi.heads) && Object.keys(state.delivery.localCi.heads).length)) errors.push('closing.phase: "local-ci" needs delivery.localCi with replica "sent" and the heads it runs on');
     // `steps`: one step at work, and none of its FIX parts still to finish: the close waits for them (D-94).
@@ -1582,9 +1582,10 @@ function phaseOn(state) {
   return state.parts.find((p) => isObj(p) && p.id === state.current)?.status === 'done';
 }
 
-/** A wait that is asked only with no phase on: a pause, its steps, the machine check, a yes to publish. */
+/** A wait that is asked only with no phase on: a pause, its steps, the machine check, a yes to publish, the findings register's own. */
 const waitsOutsidePhase = (state) => isObj(state) && state.status === 'waiting' && isObj(state.waiting)
-  && (['pause', 'prep', 'machine'].includes(state.waiting.kind) || (state.waiting.kind === 'publish' && !state.waiting.localCi));
+  && (['pause', 'prep', 'machine'].includes(state.waiting.kind) || (state.waiting.kind === 'publish' && !state.waiting.localCi)
+    || (state.waiting.kind === 'blocked' && ['start', 'delivery'].includes(state.waiting.findings)));
 
 /**
  * A phase left behind where none can be on goes back to null (D-107), unless this event writes it: a part at
