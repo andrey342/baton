@@ -2252,6 +2252,33 @@ test('the chain of a -final, -ci, -steps or -close session orders no "session" e
   assert.match(applyTo(delegate(closingStates().review, 'live-session-clear'), refused, LATER2).startChain.steps[2], /clear_session on it.*the whole prompt the refused session would have had.*without emptying\. Then the message/);
 });
 
+test('a part already done keeps its session while closing.phase is on: "session" and "parts" with another id are refused (D-104)', () => {
+  const other = (id, part = 'B') => ({ event: 'session', part, session: { id, name: 'baton-demo-close' }, trace: { start: 'card' } });
+  for (const [phase, s] of Object.entries(closingStates())) {
+    const waits = applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'B', taskId: 'task_1', push: '$now' } } }, { now: LATER2 });
+    const says = new RegExp(`part B another session, .*done and keeps its own \\(local_b\\) while "closing.phase" is "${phase}".*"push" \\{ "closing.sessions": "<its id>" \\}.*"When the session is not a part's"`);
+    for (const st of [s, waits]) {
+      // A new session, and the null a replacement writes first; by `parts`, what a part's card writes.
+      for (const id of ['local_close', null]) {
+        assert.throws(() => applyEvent(st, other(id), { now: LATER2 }), says, `${phase} ${id}`);
+        assert.throws(() => applyEvent(st, { event: 'update', parts: { B: { session: { name: 'baton-demo-close', id } } } }, { now: LATER2 }), says, `${phase} ${id}`);
+      }
+      assert.throws(() => applyEvent(st, { event: 'update', parts: { B: { 'session.id': 'local_close' } } }, { now: LATER2 }), says, phase);
+      assert.throws(() => applyEvent(st, other('local_close', 'A'), { now: LATER2 }), /gives part A another session/, phase);
+    }
+    // Its own id passes: the `actual` a lost get_session left null, and the archive of an earlier part.
+    const own = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, actual: { model: 'opus', effort: 'high' } }, { now: LATER2 });
+    assert.deepEqual([partOf(own, 'B').session.id, partOf(own, 'B').implementer.actual.effort, own.closing.phase], ['local_b', 'high', phase]);
+    assert.equal(partOf(applyEvent(s, { event: 'update', parts: { A: { 'session.archived': true } } }, { now: LATER2 }), 'A').session.archived, true, phase);
+  }
+  // A close step's FIX gets its session, and a new one when that is lost: its reopening ends the phase and it is at work.
+  const fix = { id: 'FIX-1', title: 'QA', repos: ['root'], implementer: { model: 'opus', effort: 'high' }, reviewer: { model: 'opus', effort: 'high' }, critic: null };
+  let f = applyEvent(closingStates().steps, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fix] }, { now: LATER2 });
+  assert.deepEqual([f.closing.phase, partOf(f, 'FIX-1').status], [null, 'working']);
+  for (const id of ['local_f1', null, 'local_f1b']) f = applyEvent(f, { event: 'session', part: 'FIX-1', session: { id, name: 'baton-demo-f1' } }, { now: LATER2 });
+  assert.deepEqual([partOf(f, 'FIX-1').session.id, partOf(f, 'FIX-1').replacedSessions], ['local_f1b', ['local_f1']]);
+});
+
 test('archiveDue leaves out the session that took the work of the close while its phase is on (D-104)', () => {
   const s = closingStates().review;
   s.archiveSessions = true;

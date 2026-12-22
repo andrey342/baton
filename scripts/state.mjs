@@ -1117,6 +1117,15 @@ function retireSession(part, before) {
   if (!part.replacedSessions.includes(before)) part.replacedSessions.push(before);
 }
 
+// While the delivery or the close is under way (`closing.phase`), a part already done keeps the session it holds
+// (D-104): the one that starts then is the delivery's or the close's, and goes in `closing.sessions`. Its own id
+// passes, for the `actual` or the transcript a start lost.
+function keepsSession(state, part, own, id, what) {
+  const closing = closingStart(state, part.id);
+  if (!closing || (id ?? null) === own) return;
+  throw new StateError(`${what} gives part ${part.id} another session, and that part is done and keeps its own (${own ?? 'none'}) while "closing.phase" is "${closing.phase}": the session that starts now is the delivery's or the close's. Once it starts, or takes the message, write an "update" with "set" { "status": "closing", "waiting": null }, "push" { "closing.sessions": "<its id>" }, "sent": 1 (none for a card's) and "trace": { "start": "<how>" }, with no "session" event and no "parts" ("When the session is not a part's" in /baton:event, D-104)`);
+}
+
 function switchCoordinator(state, coordinator, now) {
   if (!isObj(coordinator) || typeof coordinator.sessionId !== 'string') throw new StateError('"coordinator" needs { sessionId, model, effort }');
   // `coordinators` marks a state that 0.3.1 started (it is asked for 0.3.1's fields): a state of 0.3.0
@@ -1375,6 +1384,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const part = findPart(s, ev.part, 'session');
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
+    keepsSession(s, part, sessionIdOf(part), given.id, 'this "session" event');
     // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
     // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
     const how = isObj(ev.trace) ? ev.trace.start : null;
@@ -1528,6 +1538,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
         guard(k, PART_PROTECTED, `"parts.${id}"`);
         setPath(part, k, v);
       }
+      keepsSession(s, part, before, sessionIdOf(part), `"parts.${id}"`);
       retireSession(part, before);
     }
   }
