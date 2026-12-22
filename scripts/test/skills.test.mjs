@@ -259,6 +259,13 @@ test('a usage limit in a phase pauses the phase, not the part, and its own messa
   const limit = texts['start.md'].split('**With a phase on**')[1].split('- **Without the row')[0];
   for (const said of ['`"parts": []`, `"from": "closing"` and `"waiting": null`', 'leaves `closing.phase` as it is', 'it stays `done`', 'the phase\'s own message goes again']) assert.ok(limit.includes(said), said);
   assert.match(texts['start.md'], /at a run `running`, `reopened`, `closing` or `waiting`/);
+  // A question of another part stands through the pause; and a turn the limit cut leaves no block, so the transcript is read first (round 7).
+  assert.match(limit, /A `waiting` whose `part` is another than `current`[^\n]*goes whole in `paused\.waiting`/);
+  assert.match(texts['resume.md'], /A `paused\.waiting` of another part[^\n]*asked again beside that message/);
+  assert.match(texts['deliver.md'].split('## A phase\'s result')[1].split('\n## ')[0], /ends with no new result\*\*[^\n]*Before the message that asks for the block, its transcript is read: "With a phase on" of "The account's usage limit" in `start\.md`/);
+  assert.match(limit, /ended a turn with no new result[^\n]*`tail -n 3 [^\n]*before «end your turn with the baton-result block»[^\n]*is this case[^\n]*nothing is sent[^\n]*"Reconciling"/);
+  assert.match(texts['SKILL.md'], /the file is stale \(a phase's: "A phase's result" in `deliver\.md` first\)/);
+  assert.match(texts['resume.md'], /\*\*alive and idle\*\*, when the last lines of its transcript show the usage limit with a reset still ahead/);
   const [again, paused] = [texts['resume.md'].split('**During the delivery or the close**')[1], texts['resume.md'].split('## Resuming a paused run')[1]];
   for (const [phase, message] of [['review', 'final review'], ['deliver', 'entrega'], ['local-ci', 'local ci'], ['steps', 'close step'], ['close', 'close']]) assert.match(again, new RegExp(`- \`${phase}\`: \`baton · ${message}: `), phase);
   assert.match(paused, /\*\*With a phase on\*\*[^\n]*\*\*the phase's own message goes again to its session\*\*, never «continue part <X>»/);
