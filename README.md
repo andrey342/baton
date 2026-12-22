@@ -332,12 +332,13 @@ The lab of 0.6.1, with 0.7's skills (D-112, `lab-0.7.md` in the plan's run folde
 | FIX-1 (frontend) | Haiku medium | the red check, from its log to a redelivery to the same pull request, green |
 
 - **The usage limit:** `limit.mjs` printed `pause` and then `resume`, and the chat did that and no more.
+- **The usage limit again**, in a replay of ten turns after its rules changed (the cuts written by hand): a part cut while its question waits for you changes nothing, and your answer reaches it once; «sigue» before the reset keeps the pause, and said again goes on; a session already at work gets no message.
 - **The wakes:** at the ninth, the notice once, with the note that there is no push. Nothing waited, and no later turn said it again. Seven of the nine were written by the lab.
 - **A real compaction** (`/compact`) between two events: `/baton:event` came back whole, and the next event read its three files whole before deciding.
 - **The red pull request** was never called delivered: the line named the check and offered the `FIX`.
 - **The report** after the `FIX`: its four sections rebuilt, the rest as it was with the `FIX` added.
 - **Your messages:** 6, one of them an approval that the `FIX` asked for though its brief already held the answer. **Starts:** 4, none refused.
-- **Cost:** 6.12 USD (see "Cost, and which model where").
+- **Cost:** 6.12 USD (see "Cost, and which model where"), and 1.86 the replay.
 
 **What it showed that was not right.** None stopped the run, and all are mended in 0.7.0, after the round (D-111):
 - the report's own lines held the full paths of this machine, with the user's folder, as 0.6's did. The chat took them out of the copy it published, both times, and no rule asked for it. Now a script does, in every body and comment baton publishes;
