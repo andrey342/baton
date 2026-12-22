@@ -1,17 +1,46 @@
 #!/usr/bin/env node
-// Whether a session's last turn was cut by the account's usage limit, from its transcript (D-107).
+// Whether the account's usage limit stopped a session, and what the run does about it (D-107).
 //
-//   node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--projects <dir>]
+//   node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--app-continue | --person]
+//                  [--result <path>] [--said <UTC time | unknown>] [--projects <dir>] [--now <UTC time>]
 //
-// Prints one JSON line, exit 0:
-//   { "found": true, "transcript", "limit", "at", "resetsAt", "words", "error" }
-//   { "found": false, "reason" }     no transcript of that session, or none that can be read
-// `limit` is true only when the session's last message is the app's own record of the usage limit, never for a session
-// that quotes its words, nor for one that went on after it. The app writes `error: "rate_limit"` for other refusals
-// too (a server busy for a moment, a 429 of capacity, a model under high load, 1M context without credits): those,
-// as any other error of the app, give `limit: false` and their words in `error`, null otherwise. `at` is the time of that last message. `resetsAt` is the
-// reset, in UTC, past or ahead: the caller compares it with the time; null when the record has none. `words` is the
-// app's message («You've hit your … limit · resets …»), null when `limit` is false. Wrong arguments: exit 2.
+// Prints one JSON line, exit 0 (wrong arguments: exit 2):
+//   { "found": true, "transcript", "limit", "at", "resetsAt", "words", "error", "result", "decide" }
+//   { "found": false, "reason", "result", "decide" }     no transcript of that session, or none that can be read
+//   { "found": false, "reason" }                         the state cannot be read: nothing is decided
+//
+// The transcript. `limit` is true only when the session's last message is the app's own record of the usage limit,
+// never for a session that quotes its words, nor for one that went on after it. The app writes `error: "rate_limit"`
+// for other refusals too (a server busy for a moment, a 429 of capacity, a model under high load, 1M context without
+// credits): those, as any other error of the app, give `limit: false` and their words in `error`, null otherwise.
+// `at` is the time of that last message. `resetsAt` is the reset, in UTC, past or ahead, from the record or from its
+// words; null when neither has one. `words` is the app's message («You've hit your … limit · resets …»), null when
+// `limit` is false.
+//
+// The result. `result` is the file of a **new** result of the turn (later than the part's `resultAt`, D-86; not a
+// `reviewing` or a `waiting-start`), null with none: the part's in the state's `workerRunDir`, or the phase's own while
+// one is on. --result names one elsewhere, and counts as new. It stopped on the limit when it is `paused`, `blocked`
+// or `failed` with the usage limit as its `reason`. Any other new result is the event's to decide: `none`.
+//
+// `decide`: { "do", "by", "resumeAt", "message", "phase", "pauseFile", "paused" }, what the caller does.
+//   `pause`   the reset is ahead (`resumeAt`), or a result does not know it and nothing else does (`resumeAt` null)
+//   `send`    the reset is past: `message`, to the part's session, or that of `phase`; `pauseFile` when there is one
+//   `stop`    a cut turn with no reset known (credits, a spend limit), which waiting does not cure: a stop like any other
+//   `none`    no limit stopped it
+// The reset is the result's `resumeAt` when that is a time, then the cut turn's record; the record goes first when it
+// was written after the result. With neither, it counts as past when the app's own continue opened this turn
+// (--app-continue), when the person's word to go on did (--person), or when the session answered another turn after
+// that result. `by` says which: `result`, `transcript`, `said`, `app-continue`, `person`, `went-on`, or null.
+// A record more than 5 minutes earlier than the state's `lastSentAt` is from before the last message: no limit now.
+// --said is the reset that the event or the person gives; it counts only with no transcript found.
+//
+// A run already `paused`: `paused` says whose the pause is (`person` or `usage-limit`; null in any other run), and
+//   `pause`   a reset ahead that the pause does not hold yet
+//   `hold`    nothing is sent and the pause stays as it is: `send` would work inside it
+//   `resume`  the pause ends in this turn: at the person's word, once no known reset is ahead; and, for a pause of the
+//             limit's own, at the app's continue, which shows the reset is over. Never the person's pause, nor one whose
+//             wake is scheduled (it comes by itself) or was cancelled by their word (they were told it would not go on).
+// There the pause's own `resumeAt` (`by: "pause"`) counts when nothing newer names a reset.
 //
 // Which transcript: `<id>.jsonl` under --projects (by default the app's own folder, $CLAUDE_CONFIG_DIR/projects or
 // ~/.claude/projects) when --session gives the id, which is not the app's `local_…` one. Without it, or with no file
@@ -19,7 +48,7 @@
 // they have had, and the part's `session.transcript` (its Claude Code session id, D-111, or a path). A session that holds several parts is found by any of them. Of
 // several (a replaced session, the close's), the one with the latest message.
 // The app writes lines of its own after the limit's record, some of them `user` or `assistant` records that open no
-// turn (a background task's notice, a `/model`, «No response requested.»): the search passes over them all.
+// turn (a background task's notice, a `/model`, «No response requested.», a compaction's summary): the search passes over them all.
 // Node 18 or later, no dependencies.
 
 import fs from 'node:fs';
@@ -31,19 +60,24 @@ import { candidates, ofRun, runSession, runsFolder, titledFor, transcriptFile, t
 export class LimitError extends Error {}
 
 /**
- * Whether a record is one the app wrote without opening a turn. `after` is the record that follows it, among those
+ * Whether a record is one the app wrote without opening a turn. An `isMeta` one that does open it (a scheduled prompt,
+ * another session's idle notice) carries an `origin` or a `promptSource`. `after` is the record that follows it, among those
  * passed over: a slash command is the app's own only when its output comes next, since a skill's opens a turn.
  */
 function noTurn(d, after) {
   if (d.type === 'assistant') return d.message?.model === '<synthetic>' && d.isApiErrorMessage !== true;
   const text = typeof d.message?.content === 'string' ? d.message.content : '';
-  return d.queueTranscriptOnly === true || (d.isMeta === true && !d.origin) || /^\s*<local-command-std(out|err)>/.test(text)
+  return d.queueTranscriptOnly === true || d.isCompactSummary === true || (d.isMeta === true && !d.origin && !d.promptSource) || /^\s*<local-command-std(out|err)>/.test(text)
     || (/^\s*<command-name>/.test(text) && /^\s*<local-command-std(out|err)>/.test(after?.message?.content ?? ''));
 }
 
-/** The last `assistant` or `user` record of a transcript that is of a turn, whatever the app wrote after it; null when it has none. */
-export function lastMessage(file) {
+/**
+ * The last `assistant` or `user` record of a transcript that is of a turn, whatever the app wrote after it, and the
+ * last one that opened a turn: { last, opener }, each null when it has none.
+ */
+export function lastTurn(file) {
   const text = fs.readFileSync(file, 'utf8');
+  const out = { last: null, opener: null };
   let after = null;
   for (let end = text.length; end > 0;) {
     const from = text.lastIndexOf('\n', end - 1);
@@ -53,15 +87,50 @@ export function lastMessage(file) {
     try {
       const d = JSON.parse(line);
       if (d?.type !== 'assistant' && d?.type !== 'user') continue;
-      if (!noTurn(d, after)) return d;
-      after = d;
+      if (noTurn(d, after)) { after = d; continue; }
+      out.last ??= d;
+      const content = d.message?.content;
+      if (d.type === 'user' && !(Array.isArray(content) && content.some((c) => c?.type === 'tool_result'))) return { ...out, opener: d };
     } catch { /* a torn line */ }
   }
-  return null;
+  return out;
 }
 
 // How the app begins the message of a limit, and a gateway's spend limit, which it puts after its own «API Error».
 const LIMIT_WORDS = /^You['’]ve (hit|reached) your |^You['’]re out of usage credits|^Your org is out of usage|(^|· )spend limit reached/;
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** A clock's time in a time zone (this machine's when it is null or unknown to Node), as a Date. */
+function zoned(year, month, day, hour, minute, zone) {
+  const wall = Date.UTC(year, month, day, hour, minute);
+  let format;
+  try { format = zone && new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }); } catch { /* a zone Node does not know */ }
+  if (!format) return new Date(year, month, day, hour, minute);
+  let at = wall;
+  for (let i = 0; i < 2; i += 1) {
+    const p = Object.fromEntries(format.formatToParts(new Date(at)).map((x) => [x.type, Number(x.value)]));
+    at += wall - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  }
+  return new Date(at);
+}
+
+/** The reset the app's words name («resets 3am (Europe/Madrid)», «resets Dec 21, 10pm»), the first after `at`; null when they name none. */
+export function resetInWords(words, at) {
+  const m = /\bresets (?:([A-Z][a-z]{2})[a-z]* (\d{1,2})(?:, )?)?(?:(\d{1,2})(?::(\d{2}))? ?([ap]m))?(?: ?\(([^)]+)\))?/.exec(words ?? '');
+  const from = new Date(at);
+  const month = m?.[1] ? MONTHS.indexOf(m[1].toLowerCase()) : null;
+  if (!m || (!m[1] && !m[3]) || month === -1 || Number.isNaN(from.getTime())) return null;
+  const hour = m[3] ? (Number(m[3]) % 12) + (m[5] === 'pm' ? 12 : 0) : 0;
+  // A day with no hour is the gateway's, in UTC.
+  const zone = m[3] ? m[6] ?? null : 'UTC';
+  for (let i = -1; i <= 2; i += 1) {
+    const reset = m[1] ? zoned(from.getUTCFullYear() + i, month, Number(m[2]), hour, Number(m[4] ?? 0), zone)
+      : zoned(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + i, hour, Number(m[4] ?? 0), zone);
+    if (reset > from) return reset.toISOString();
+  }
+  return null;
+}
 
 /** What a transcript's last message says of the limit: { limit, at, resetsAt, words, error }. */
 export function readLimit(record) {
@@ -76,7 +145,90 @@ export function readLimit(record) {
     && (record.quotaLimits?.status === 'rejected' || LIMIT_WORDS.test(words ?? ''));
   if (!limit) return { ...none, error: words ?? String(record.error ?? 'unknown') };
   const reset = new Date(Number.isFinite(record.quotaLimits?.resetsAt) ? record.quotaLimits.resetsAt * 1000 : NaN);
-  return { ...none, limit, resetsAt: Number.isNaN(reset.getTime()) ? null : reset.toISOString(), words };
+  return { ...none, limit, resetsAt: Number.isNaN(reset.getTime()) ? resetInWords(words, at) : reset.toISOString(), words };
+}
+
+const time = (s) => { const t = Date.parse(s ?? ''); return Number.isNaN(t) ? null : t; };
+
+/** A time written by a session or given by --said, in UTC unless it says another zone; null for `unknown` or anything else. */
+function utcTime(s) {
+  const m = /^\W*(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?) ?(Z|UTC|[+-]\d{2}:?\d{2})?/.exec(s ?? '');
+  const t = m && time(`${m[1]}T${m[2]}${!m[3] || m[3] === 'UTC' ? 'Z' : m[3]}`);
+  return t ? new Date(t).toISOString() : null;
+}
+
+// A `reason` that is the limit, as `implementer.md` words it or as a session did («usage limit reached before …»), and never one that only mentions it.
+const LIMIT_REASON = /^\W*(?:(?:paused|stopped|blocked|cut|interrupted) (?:by|for|on) )?(?:(?:the|my|account['’]s|app['’]s|session|5-hour|weekly) )*usage limit\b|^\W*(?:se (?:ha )?(?:alcanz|agot)\S+ )?(?:el )?l[ií]mite de uso\b|^\W*you['’]ve (?:hit|reached) your [^·]*limit\b/i;
+
+const PHASE_FILES = { review: ['final'], deliver: ['deliver'], 'local-ci': ['ci'], close: ['after-merge', 'close'] };
+
+/** The phase whose work the part's session does, null when none is on (`closing.phase` set and `current` done, D-107). */
+function phaseOf(state, part) {
+  return state?.closing?.phase && state.current === part?.id && part.status === 'done' ? state.closing.phase : null;
+}
+
+/** The turn's new result: { file, at, limit, reset }, null when there is none. */
+function newResult(state, part, phase, named) {
+  const step = phase === 'steps' ? (state.closing.steps ?? []).filter((s) => s.status === 'working').map((s) => s.step) : [];
+  const names = phase ? [...(PHASE_FILES[phase] ?? []), ...step].map((n) => `result-${part.id}-${n}.md`) : part ? [`result-${part.id}.md`] : [];
+  const file = named ?? names.map((n) => path.join(state.workerRunDir ?? '', n)).find((f) => state.workerRunDir && fs.existsSync(f));
+  if (!file || !fs.existsSync(file)) return null;
+  const at = fs.statSync(file).mtimeMs;
+  // `resultAt` holds whole seconds, as the skills read the file's time.
+  const decided = time(part?.resultAt);
+  if (!named && decided !== null && Math.floor(at / 1000) <= Math.floor(decided / 1000)) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  const field = (key) => new RegExp(`^${key}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim() ?? '';
+  if (['reviewing', 'waiting-start'].includes(field('status'))) return null;
+  const limit = ['paused', 'blocked', 'failed'].includes(field('status')) && LIMIT_REASON.test(field('reason'));
+  return { file, at, limit, reset: limit ? utcTime(field('resumeAt')) : null };
+}
+
+/** `pause-<part>.md` when it is of this stop: not one from before the last result decided. */
+function pauseFileOf(state, part) {
+  const file = state?.workerRunDir && part ? path.join(state.workerRunDir, `pause-${part.id}.md`) : null;
+  return file && fs.existsSync(file) && fs.statSync(file).mtimeMs > (time(part.resultAt) ?? 0) ? file : null;
+}
+
+const STALE = 5 * 60 * 1000;
+
+/** What a run that nobody paused does: the result and the cut turn against the time and who opened this turn. */
+function decideRunning({ state, part, phase, result, read, wentOnAt, opener, said, now }) {
+  const out = { do: 'none', by: null, resumeAt: null, message: null, phase, pauseFile: null, paused: null };
+  const at = time(read.at);
+  const sentAt = time(state?.lastSentAt);
+  let cut = null;
+  if (read.limit && !(at !== null && sentAt !== null && at < sentAt - STALE)) cut = { by: 'transcript', at: at ?? now, reset: read.resetsAt };
+  if (!read.found && said) cut = { by: 'said', at: now, reset: utcTime(said) };
+  if (result ? !result.limit : !cut) return out;
+  const known = [result && { by: 'result', reset: result.reset }, cut].filter((x) => x?.reset);
+  // The newer first when the session was cut again after its result.
+  const reset = result && cut && cut.at > result.at ? known.at(-1) : known[0];
+  if (reset && time(reset.reset) > now) return { ...out, do: 'pause', by: reset.by, resumeAt: reset.reset };
+  const past = reset?.by ?? opener ?? (result && wentOnAt > result.at ? 'went-on' : null);
+  if (!past) return { ...out, do: result ? 'pause' : 'stop' };
+  const pauseFile = result ? pauseFileOf(state, part) : null;
+  const message = !part || phase ? null : pauseFile ? `baton · continúa ${part.id} desde \`pause-${part.id}.md\``
+    : `baton · continue part ${part.id} from your brief \`${state.workerRunDir}/brief.md\` (or its replan brief); check \`git log\` for what is done.`;
+  return { ...out, do: 'send', by: past, message, pauseFile };
+}
+
+/** What the run does, a paused one included. */
+export function decide(input) {
+  const { state, opener, now } = input;
+  const out = decideRunning(input);
+  if (state?.status !== 'paused') return out;
+  const pause = state.paused ?? {};
+  const own = pause.reason === 'usage-limit';
+  const answer = (what, by, resumeAt = null) => ({ ...out, do: what, by, resumeAt, message: null, pauseFile: null, paused: own ? 'usage-limit' : 'person' });
+  if (out.do === 'stop' || (out.do === 'none' && !own && !(opener === 'person'))) return answer(out.do, out.by);
+  const wake = state.scheduledWake?.resumeAt && state.scheduledWake.resumeAt === pause.resumeAt ? state.scheduledWake.status : null;
+  if (out.do === 'pause' && out.resumeAt && out.resumeAt !== pause.resumeAt && wake !== 'scheduled') return answer('pause', out.by, out.resumeAt);
+  // A new result of another kind is the event's, held or handled as in any pause.
+  const stay = input.result && !input.result.limit ? 'none' : 'hold';
+  if (time(pause.resumeAt) > now) return answer(stay, stay === 'hold' ? 'pause' : null, stay === 'hold' ? pause.resumeAt : null);
+  if (opener === 'person' || (opener === 'app-continue' && own && !['scheduled', 'cancelled'].includes(wake))) return answer('resume', opener);
+  return answer(stay, out.by);
 }
 
 /** The transcripts a Claude Code session id names, one per project folder that holds it. */
@@ -109,45 +261,60 @@ function byPart(state, id, projects, unread) {
 }
 
 /** The answer for a session: by its id, else by the part it holds. */
-export function limitOf({ state = null, part = null, session = null, projects }) {
+export function limitOf({ state = null, part = null, session = null, result = null, opener = null, said = null, projects, now = Date.now() }) {
   const unread = [];
   const latest = (files) => {
     let best = null;
     for (const file of files) {
-      let record;
-      try { record = lastMessage(file); } catch { unread.push(file); continue; }
-      const at = Date.parse(record?.timestamp) || 0;
-      if (!best || at > best.time) best = { file, record, time: at };
+      let turn;
+      try { turn = lastTurn(file); } catch { unread.push(file); continue; }
+      const at = time(turn.last?.timestamp) ?? 0;
+      if (!best || at > best.time) best = { file, ...turn, time: at };
     }
     return best;
   };
   const hit = latest(byId(projects, session)) ?? (state ? latest(byPart(state, part, projects, unread)) : null);
-  if (hit) return { found: true, transcript: hit.file, ...readLimit(hit.record) };
+  const holder = state?.parts?.find((p) => p?.id === part) ?? null;
+  const phase = phaseOf(state, holder);
+  const fresh = newResult(state, holder, phase, result);
+  const read = hit ? { found: true, transcript: hit.file, ...readLimit(hit.last) } : { found: false };
+  // The session answered a turn opened after its result: the limit that result names is over.
+  const wentOnAt = hit?.opener && hit.last !== hit.opener && !read.limit && !read.error ? time(hit.opener.timestamp) : null;
+  const rest = { result: fresh?.file ?? null, decide: decide({ state, part: holder, phase, result: fresh, read, wentOnAt, opener, said, now }) };
+  if (hit) return { ...read, ...rest };
   const sought = [session && `session ${session}`, state && `part ${part}`].filter(Boolean).join(' or ');
-  return { found: false, reason: `no transcript of ${sought} under ${projects}${unread.length ? `; could not read ${unread.join(', ')}` : ''}` };
+  return { found: false, reason: `no transcript of ${sought} under ${projects}${unread.length ? `; could not read ${unread.join(', ')}` : ''}`, ...rest };
 }
 
-const USAGE = 'usage: node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--projects <dir>]';
+const USAGE = 'usage: node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--app-continue | --person] [--result <path>] [--said <UTC time | unknown>] [--projects <dir>] [--now <UTC time>]';
 
 export function main(argv) {
-  const opts = { part: null, session: null, projects: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects') };
+  const opts = { part: null, session: null, opener: null, result: null, said: null, now: null, projects: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects') };
   const rest = [...argv];
   const stateFile = rest.length && !rest[0].startsWith('--') ? rest.shift() : null;
-  for (let i = 0; i < rest.length; i += 2) {
-    const key = { '--part': 'part', '--session': 'session', '--projects': 'projects' }[rest[i]];
-    if (!key || rest[i + 1] === undefined) {
-      process.stderr.write(`${key ? `${rest[i]} needs a value` : `unknown option ${rest[i]}`}\n${USAGE}\n`);
-      return 2;
+  const wrong = (why) => { process.stderr.write(`${why}\n${USAGE}\n`); return 2; };
+  while (rest.length) {
+    const option = rest.shift();
+    if (option === '--app-continue' || option === '--person') {
+      if (opts.opener) return wrong('--app-continue and --person: one of them opened the turn');
+      opts.opener = option.slice(2);
+      continue;
     }
-    opts[key] = rest[i + 1];
+    const key = { '--part': 'part', '--session': 'session', '--projects': 'projects', '--result': 'result', '--said': 'said', '--now': 'now' }[option];
+    if (!key) return wrong(`unknown option ${option}`);
+    if (!rest.length) return wrong(`${option} needs a value`);
+    opts[key] = rest.shift();
   }
+  const now = opts.now === null ? Date.now() : time(utcTime(opts.now));
+  if (now === null) return wrong('--now needs a UTC time');
+  if (opts.said !== null && opts.said !== 'unknown' && !utcTime(opts.said)) return wrong('--said needs a UTC time, or unknown');
   if ((stateFile === null) !== (opts.part === null) || (stateFile === null && opts.session === null)) {
     process.stderr.write(`${USAGE}\n`);
     return 2;
   }
   let out;
   try {
-    out = limitOf({ ...opts, state: stateFile ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null });
+    out = limitOf({ ...opts, now, state: stateFile ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null });
   } catch (e) {
     out = { found: false, reason: e.message };
   }
