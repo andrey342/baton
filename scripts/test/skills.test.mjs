@@ -281,6 +281,8 @@ test("whether a session stopped on the usage limit is `limit.mjs`'s to say, neve
   assert.match(texts['stops.md'], /\*\*Still stopped\*\*[^\n]*when `limit\.mjs` gave an `error`, the app's words in it, quoted/);
   for (const f of ['SKILL.md', 'answer.md']) assert.match(texts[f], /`get_session` for its session, its result file, the result's time and `limit\.mjs`/, f);
   assert.match(rule, /`error` holds the app's words[^\n]*no reset is waited for/);
+  // A report of `/baton:status` asks it too, before it says that a part stopped with no reason (0.7.0, part 10).
+  assert.match(read('skills/status/SKILL.md'), /«stopped without a result», or «stopped by the usage limit»[^\n]*`node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/limit\.mjs" "<runDir>\/state\.json" --part <X>`/);
   // Whose limit it is comes after the call, by its words and its reset (the join, D-108).
   assert.match(rule, /\*\*Whether a session stopped on it\*\*[\s\S]*\*\*Whose limit it is\*\*, before anything is paused[\s\S]*the call's `words` name Fable's limit[\s\S]*the call's `resetsAt`/);
   // «sigue» for a part the limit cut (round 8).
