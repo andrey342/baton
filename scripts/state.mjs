@@ -160,6 +160,18 @@ export function atLeast(version, min) {
   return n === -1 || a[n] > b[n];
 }
 
+/**
+ * An old copy of baton (D-112): after an update, the app may bring back in a compaction the skill of before, which
+ * names the old folder, still on disk with its scripts. Such a script would write by the old rules and offer an
+ * `upgrade` backwards, so it writes nothing. Reading (`validate`) works from any copy.
+ */
+function refuseOldCopy(state) {
+  const [stored, loaded] = [state?.pluginVersion, loadedPluginVersion()];
+  // Two versions that can be compared, and this script's the earlier one.
+  if (!atLeast(stored, '0.0.0') || !atLeast(loaded, '0.0.0') || atLeast(loaded, stored)) return;
+  throw new StateError(`this chat holds an old copy of baton: this script is ${loaded}'s (${PLUGIN}), and the state is of ${stored}; nothing was written. Load /baton:event again with the Skill tool, and any other /baton: skill in use: its first line names the folder to use from now on. Then repeat this write with that folder's scripts/state.mjs. If it still names ${loaded}, the app loads an older baton than this run's: say so to the person, who updates it and restarts the app (D-112)`);
+}
+
 /** A state that 0.5 started: it has `coordinatorEvents` (D-86), as one of 0.3.1 has `coordinators`. */
 export function isV05(state) {
   return state !== null && typeof state === 'object' && Array.isArray(state.coordinatorEvents);
@@ -2949,6 +2961,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
     state = markOldSilence(parseJson(text, stateFile));
     // Written back through JSON.stringify, a key read twice is kept once (the last, as JSON.parse reads it).
     repaired = duplicateKeys(text);
+    refuseOldCopy(state);
   } else if (!isObj(events[0]) || events[0].event !== 'propose') {
     throw new StateError(`${stateFile} does not exist: only "propose" creates a state`);
   }

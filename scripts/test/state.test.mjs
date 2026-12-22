@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, atLeast, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf, loadedPluginVersion } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -2292,6 +2292,32 @@ test('a run of 0.6 held for its wakes goes on with «Continuar», and the warnin
   file = fileOf({ ...held, status: 'running', waiting: null, messagesSinceUser: 8 });
   applyFile(file, { event: 'upgrade', by: 'version' });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).warnedAt8, held.warnedAt8);
+});
+
+test('a script of an older baton than the state writes nothing, offers no upgrade and says how to load the new one; it still reads (D-112)', () => {
+  const [, major, minor, patch] = /^(\d+)\.(\d+)\.(\d+)/.exec(loadedPluginVersion());
+  // The next power of ten sorts before this version as text (0.10.0 < 0.7.0), and after it as numbers.
+  const later = `${major}.${10 ** minor.length}.0`;
+  assert.ok(later < loadedPluginVersion());
+  for (const stored of [later, `${major}.${minor}.${Number(patch) + 1}`]) {
+    const file = fileOf({ ...runningState(), pluginVersion: stored, upgrades: [] });
+    const before = fs.readFileSync(file, 'utf8');
+    for (const ev of [{ event: 'update', wake: true }, { event: 'upgrade', by: 'version' }, [{ event: 'update', person: 'sigue' }]]) {
+      const out = spawnSync(process.execPath, [script, 'apply', file, JSON.stringify(ev)], { encoding: 'utf8' });
+      assert.equal(out.status, 1, JSON.stringify(ev));
+      assert.equal(out.stdout, '', 'no upgrade is offered');
+      for (const says of ['an old copy of baton', `${loadedPluginVersion()}'s`, `the state is of ${stored}`, 'Load /baton:event again', 'repeat this write']) assert.ok(out.stderr.includes(says), says);
+    }
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    assert.equal(fs.existsSync(path.join(path.dirname(file), 'events.jsonl')), false);
+    assert.equal(spawnSync(process.execPath, [script, 'validate', file]).status, 0, 'reading works');
+  }
+  // The same version, an earlier one and none, as before: written, with the `upgrade` offered for the last two.
+  for (const [stored, offered] of [[loadedPluginVersion(), false], ['0.6.1', true], [undefined, true]]) {
+    const s = { ...runningState(), pluginVersion: stored };
+    if (stored === undefined) delete s.upgrades;
+    assert.equal('upgrade' in applyFile(fileOf(s), { event: 'update', wake: true }), offered, String(stored));
+  }
 });
 
 // ---- what the script reminds and checks since 0.6.1 (D-103)

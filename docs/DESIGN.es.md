@@ -126,7 +126,7 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
 La 0.7 cierra lo que quedaba de `docs/analysis/backlog-0.7.es.md`: lo que un run hacía, o dejaba de hacer, mientras la persona no estaba. La 0.6.1 recordaba y comprobaba las reglas; la 0.7 cambia las que hacían esperar a alguien que no iba a venir, y hace que las demás quepan en el chat que decide con ellas.
 
 - **La skill de los eventos, en diez archivos** (D-107). La app devuelve cada skill cortada a unos 60.000 caracteres tras una compactación, y `/baton:event` tenía 184.726.
-  - **`SKILL.md` cabe entera** (53.661) y tiene lo que usa todo evento. Una tabla dice qué archivos de al lado lee cada uno (`done.md`, `start.md`, `stops.md`, `answer.md`…), y una prueba impide que ninguno pase de 60.000.
+  - **`SKILL.md` cabe entera** (53.367) y tiene lo que usa todo evento. Una tabla dice qué archivos de al lado lee cada uno (`done.md`, `start.md`, `stops.md`, `answer.md`…), y una prueba impide que ninguno pase de 60.000.
   - **Un archivo de al lado no vuelve nunca** tras una compactación: se lee otra vez el que el evento pide.
   - **Tras una actualización, la skill se carga de nuevo**: la copia que el chat tenía está entera y es la de antes.
 - **De quién es un final de turno durante la entrega y el cierre** (D-107). Lo dice `closing.phase`, con la parte actual ya `done`, y no el estado del run, que puede estar `waiting` o `running`. El script la deja en null donde ninguna fase puede estar activa.
@@ -159,7 +159,7 @@ La 0.7 cierra lo que quedaba de `docs/analysis/backlog-0.7.es.md`: lo que un run
   - **Toda respuesta de la persona tiene regla**: la que no tiene una propia sigue la general de `answer.md` («any other wait»). Su palabra se atiende en ese turno, nada hecho se repite, y el run sigue o dice qué espera.
 - **Lo medido y la ronda de la 0.7** (D-112):
   - **Los despertares.** Los 10 seguidos de D-56 eran ciertos en noviembre de 2026, y ya no: desde el 11 de diciembre (Claude Code 2.1.341) se han visto 14, 27, 29 y 36 sin una palabra de la persona. Los 10 mensajes siguen. Así que baton ya no para a los 9 despertares, tampoco en un run de la 0.6 que sigue con la 0.7: da un aviso a los 8, uno por cada palabra de la persona, que dice qué hacer si el run se queda callado en una app anterior («sigue»), y continúa. Lo que `wake-cap` pedía por su nombre lo hace todo run.
-  - **Las compactaciones.** El corte es de 60.000 caracteres por skill, también con varias en el chat. Una skill cargada desde la última compactación se pierde si la app se reinicia antes de la siguiente, y puede volver en su lugar la copia de una versión anterior. La regla de carga cubre la que falta, no la que es vieja.
+  - **Las compactaciones.** El corte es de 60.000 caracteres por skill, también con varias en el chat. Una skill cargada desde la última compactación se pierde si la app se reinicia antes de la siguiente, y puede volver en su lugar la copia de una versión anterior. La regla de carga cubre la que falta. La vieja la descubre el script: `state.mjs` de una versión anterior a la del estado no escribe nada ni propone una actualización hacia atrás, y dice que se cargue la skill otra vez (desde la 0.7.0; las copias de la 0.6 no saben hacerlo).
   - **`docs/probes/0.7-app.md`** es el kit de lo que solo la app real contesta, para una persona y una sentada.
 
 ## El estado de una pausa
