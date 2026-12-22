@@ -68,6 +68,7 @@
       "weight": "L", "uses": ["docker-stack"],
       "pauses": [{ "before": "P2.8", "text": "data reset", "step": null }],
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
+      "monitorWait": null,
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
       "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []

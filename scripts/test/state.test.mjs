@@ -2858,6 +2858,7 @@ test('with next-part delegated, an automated turn offers the live session before
   assert.match(steps[0], /\(3\) goes before \(2\) here.*"next-part" is delegated.*the card, which waits for a click, is only for when no session takes it/);
   assert.match(steps[2], /^\(2\) the card, only when no session took it, and unless the app refused the card itself/);
   for (const ev of [REFUSED, R1_WRITE]) assert.throws(() => applyTo(delegate(r1State(), 'next-part'), ev, R1_AT), (e) => /\(3\)[\s\S]*\n\(2\)[\s\S]*\n\(4\)/.test(e.errors.join('\n')), JSON.stringify(ev.set));
+  assert.match(steps[1], /set_session_title to "baton · <plan title> · FIX-2" when the session's label says "\(title set by an agent\)"/);
   // The model: what an automated turn may set without asking anyone.
   assert.match(steps[1], /to this chat's own model id or a cheaper family alone \(any other asks the person, and the run waits\)/);
   assert.ok(!applyTo(by061(r1State()), mine, R1_AT).startChain.steps[2].includes('asks the person'));

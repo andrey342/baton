@@ -19,7 +19,7 @@ const LIMIT = 60000;
 const MAP = {
   'SKILL.md': {
     headings: ['State versions', 'Turn ends that need no reads', '1. Read, in one message', '2. Decide', '3. Write, in one message'],
-    bold: ['Loading this skill', 'Every event is three calls', 'The state is written only by STATE',
+    bold: ['Loading this skill', 'Every event is three calls', 'The state is written only by STATE', 'What an automated turn never asks for',
       ['The app\'s calls on a session carry session from the first one', 'The app\'s calls on a session'],
       'The result block', 'A shared session', 'A result already handled', ['Reconciling with the app\'s list', 'Reconciling'],
       'The watchdog', 'Nothing new', 'The row\'s model', 'Logging findings', 'Every decision and escalation', 'The message quota',
@@ -41,7 +41,7 @@ const MAP = {
   'archive.md': { headings: [], bold: ['Archiving sessions', 'Terminal tabs'], points: [] },
   'answer.md': {
     headings: ['Where the rule of each answer is', 'The person\'s answer'],
-    bold: ['Words that delegate'],
+    bold: ['Words that delegate', 'The pending raise'],
     points: ['a card still waiting', 'no card taken', 'the findings register', 'the implementer as a subagent'],
   },
   'reopen.md': { headings: [['Reopening a delivered run (5)', 'Reopening a delivered run']], bold: ['Which run, and when not', 'After it'], points: [] },
@@ -220,7 +220,7 @@ const ROWS = [
   ['in a step of the close', 'close.md'], ['by a hook', 'start.md'], ['a branch that diverged', 'reopen.md'],
   ['`publish`', 'below', true], ['`publish` with `size`', 'below'], ['`publish` with `localCi`', 'below'],
   ['`quota`', 'below'], ['`start`', 'below'], ['`machine`', 'start.md'], ['`prep`', 'start.md'], ['`resource`', 'resources.md'], ['`userReview`', 'close.md'],
-  ["a `FIX-<n>`'s raise", 'reopen.md'], ['a raise of the pending rows', 'PLUGIN/prompts/models.md'], ['the same for the next ones', 'PLUGIN/prompts/supervisor.md'],
+  ["a `FIX-<n>`'s raise", 'reopen.md'], ['a raise of the pending rows', 'PLUGIN/prompts/models.md'], ['a part at work below its row', 'below'], ['the same for the next ones', 'PLUGIN/prompts/supervisor.md'],
   ['a run `paused`', 'resume.md'], ['they updated baton', 'resume.md'], ['`done-not-delivered`', '/baton:status'],
 ];
 
