@@ -347,14 +347,23 @@ test('what a limit of the whole account stops is said where the row `usage-limit
 
 test('a usage limit in a phase pauses the phase, not the part, and its own message goes again (the Critic of part 5, F-1, D-107)', () => {
   const limit = texts['start.md'].split('**With a phase on**')[1].split('- **Without the row')[0];
-  for (const said of ['`"parts": []`, `"from": "closing"` and `"waiting": null`', 'leaves `closing.phase` as it is', 'it stays `done`', 'the phase\'s own message goes again']) assert.ok(limit.includes(said), said);
+  for (const said of ['`"parts": []` and `"from": "closing"`', 'leaves `closing.phase` as it is', 'it stays `done`', 'the phase\'s own message goes again']) assert.ok(limit.includes(said), said);
   // A question of another part stands through the pause; and a turn the limit cut leaves no block, so `limit.mjs` reads the transcript first (round 7 and the Critic's second).
-  assert.match(limit, /A `waiting` whose `part` is another than `current`[^\n]*goes whole in `paused\.waiting`/);
+  // The question of `current` too (the Critic's round 4, F-1).
+  assert.match(limit, /the run's `waiting` goes whole in `paused\.waiting`, whichever part it names: that question still stands\. Null only for one of `current` with `noResult`, or of kind `start`/);
+  assert.match(texts['start.md'], /\*\*Not a `none` with `by: "waiting"`\*\*[^\n]*the quiet row alone, nothing sent or counted, and the question stands/);
+  assert.match(texts['stops.md'], /with `by: "waiting"`, nothing: its question stands/);
+  // A pause goes on: a new result and a session at work are looked at first, and its own question is asked, never passed (review round 12, F-5).
+  const goesOn = texts['resume.md'].split('## Resuming a paused run')[1];
+  assert.match(goesOn, /its result file with the result's time[^\n]*`get_session` of its session/);
+  assert.match(goesOn, /What came or went on in the pause, first\*\*[^\n]*\*\*new\*\* result[^\n]*not in `paused\.held` is handled as one there[^\n]*\*\*running\*\*[^\n]*nothing is sent to it/);
+  assert.match(goesOn, /`paused\.waiting` is its own question\*\*[^\n]*nothing is sent/);
+  assert.match(limit, /at `stop`, which no one else would tell, escalates as "Still stopped" in `stops\.md`, with the app's words/);
   assert.match(texts['resume.md'], /A `paused\.waiting` of another part[^\n]*asked again beside that message/);
   assert.match(texts['deliver.md'].split('## A phase\'s result')[1].split('\n## ')[0], /ends with no new result\*\*[^\n]*Before the message that asks for the block, `limit\.mjs` decides: "The account's usage limit" in `start\.md`/);
   assert.match(limit, /"Reconciling"[^\n]*makes the same call and does what it prints, but at `none` does nothing more/);
   // The limit is looked at before D-109's count of the turn ends with no result, for a part and for a phase: only a `stop` or a `none` is counted (the join, D-111).
-  assert.match(texts['SKILL.md'], /the file is stale\. \*\*First, `limit\.mjs`\*\* \("The account's usage limit" in `start\.md`, a phase's turn too\): with a `decide` other than `stop` or `none` the turn goes by that section, and nothing below counts it\. Otherwise STATE `update` with `part`, `"noBlock": true`/);
+  assert.match(texts['SKILL.md'], /the file is stale\. \*\*First, `limit\.mjs`\*\* \("The account's usage limit" in `start\.md`, a phase's turn too\): with a `decide` other than `stop` or `none`, or `by: "waiting"`, the turn goes by that section, and nothing below counts it\. Otherwise STATE `update` with `part`, `"noBlock": true`/);
   assert.match(texts['start.md'], /\*\*Only these two are counted in `noBlock`\*\*[^\n]*in a run `paused` in `paused\.waiting`: with a reset known, the limit is why that session was silent/);
   assert.match(texts['resume.md'], /\*\*alive and idle\*\*, when `limit\.mjs --person` prints `pause`[^\n]*is paused for the limit, and nothing is sent/);
   const [again, paused] = [texts['resume.md'].split('**During the delivery or the close**')[1], texts['resume.md'].split('## Resuming a paused run')[1]];

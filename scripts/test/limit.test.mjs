@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { main } from '../limit.mjs';
+import { WAITING_KINDS } from '../state.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'limit.mjs');
 const RESET = Date.UTC(2026, 11, 22, 3, 0, 0) / 1000;
@@ -282,10 +283,68 @@ test('decide at a run already paused: nothing is sent inside a pause, and only t
   }
   const same = { ...own, paused: { ...own.paused, resumeAt: AHEAD } };
   for (const args of Object.values(openers)) assert.deepEqual([played({ rows: [cutBy(T(6), AHEAD)], more: same, args })].map((d) => [d.do, d.by, d.resumeAt])[0], ['hold', 'pause', AHEAD], args[0]);
+  // Their word against the wake holds for the whole pause, whatever reset it learns later; one of an earlier pause does not.
+  const learnt = (scheduledAt) => ({ ...own, scheduledWake: { id: 'c', status: 'cancelled', resumeAt: T(9), scheduledAt } });
+  assert.deepEqual([T(9), T(8), T(7)].map((at) => played({ more: learnt(at), args: ['--app-continue'] }).do), ['hold', 'hold', 'resume']);
   // A `done` that arrives in the limit's pause is the event's to handle, never a `hold` that would take its time and lose it.
   const done = { 'result-A.md': [block('done'), T(7)] };
   for (const more of [own, later, wake('scheduled'), wake('cancelled')]) assert.equal(played({ files: done, more }).do, 'none');
   assert.deepEqual([later, wake('scheduled'), own].map((more) => played({ files: done, more, args: ['--app-continue'] }).do), ['none', 'none', 'resume']);
+});
+
+// The Critic of part 5, round 4, F-1: a cut turn of a session that waits on the person holds no work of the run.
+const WAITS = { question: true, pause: true, blocked: true, publish: true, quota: true, resource: true, machine: true, prep: true, start: false, noResult: false };
+test('decide while the run waits on the person: the question stands, cut or not, but for a start and a silence', () => {
+  assert.deepEqual(Object.keys(WAITS).filter((k) => k !== 'noResult').sort(), [...WAITING_KINDS].sort());
+  for (const [kind, waits] of Object.entries(WAITS)) for (const phase of [null, 'review']) for (const reset of ['ahead', 'past', 'unknown']) for (const [i, [opener, args]] of Object.entries(openers).entries()) {
+    const wait = kind === 'noResult' ? { kind: 'blocked', part: 'A', noResult: true } : { kind, part: 'A' };
+    const at = { ahead: AHEAD, past: PAST }[reset] ?? reset;
+    const go = (waiting, more = {}) => { const d = played({ rows: [notice(T(5)), cutBy(T(6), at)], phase, args, more: { status: 'waiting', waiting, ...more } }); return `${d.do} ${d.by}`; };
+    const what = `${kind}, ${phase}, ${reset}, ${opener}`;
+    const free = { ahead: 'pause transcript', past: 'send transcript', unknown: ['stop null', 'send app-continue', 'send person'][i] }[reset];
+    assert.equal(go(wait), waits ? 'none waiting' : free, what);
+    // One that names no part is this one's too; another part's is not.
+    if (waits) assert.deepEqual([go({ kind }), go({ kind, part: 'B' })], ['none waiting', free], what);
+    // Kept by a pause: the person's prints the same; the limit's own ends as ever, and never sends.
+    const kept = (reason) => go(null, { status: 'paused', paused: { at: T(4), from: 'waiting', parts: [], waiting: wait, reason, resumeAt: null } });
+    if (waits) assert.deepEqual([kept('person'), kept('usage-limit')], [opener === 'person' ? 'resume person' : 'none waiting', i ? `resume ${opener}` : 'hold waiting'], what);
+  }
+  // A new result is of work done since the question, and is decided as ever.
+  const d = played({ files: { 'result-A.md': [block('paused', 'usage limit', AHEAD), T(7)] }, more: { status: 'waiting', waiting: { kind: 'question', part: 'A' } } });
+  assert.deepEqual([d.do, d.by], ['pause', 'result']);
+  assert.deepEqual([played({ more: { status: 'waiting', waiting: { kind: 'question', part: 'A' } } })].map((o) => [o.do, o.by])[0], ['none', null]);
+});
+
+test('the transcript read is of the session the part has now, never of one replaced (the Critic of part 5, round 4, F-4)', () => {
+  const at = (m, part, name, ...rows) => [{ ...start(part), timestamp: T(m) }, ...title(name), ...rows];
+  const of = (files, parts, more = {}, id = 'B') => { const o = lab(files, parts, more).part(id); return [o.file ?? null, o.decide.do]; };
+  const s = (id, transcript) => ({ id, name: 'x', ...(transcript ? { transcript } : {}) });
+  const cut = limit(T(9), { quotaLimits: { status: 'rejected', resetsAt: Date.parse('2099-01-01T00:00:00Z') / 1000 } });
+  // A part's session replaced: the old one cut, the new one at work, or the other way round.
+  const B = [{ id: 'B', status: 'working', session: s('local_2'), replacedSessions: ['local_1'] }];
+  const b = (m, ...rows) => at(m, 'B', 'baton · Demo · B', ...rows);
+  assert.deepEqual(of({ o1: b(1, cut), n1: b(5, said(T(6))) }, B), ['n1', 'none']);
+  assert.deepEqual(of({ o1: b(1, said(T(10))), n1: b(5, cut) }, B), ['n1', 'pause']);
+  // The new one has none yet, or the start was refused: the old one's is not read in its place.
+  assert.deepEqual(of({ o1: b(1, cut) }, B), [null, 'none']);
+  assert.deepEqual(of({ o1: b(1, cut) }, [{ ...B[0], session: null }]), [null, 'none']);
+  assert.match(lab({ o1: b(1, cut) }, B).part('B').reason, /one that may be of a replaced session is not read/);
+  // Its Claude Code id tells it, and one that began after it (the same session in a new file) still counts.
+  const o1 = '11111111-1111-4111-8111-111111111111', n1 = '22222222-2222-4222-8222-222222222222';
+  assert.deepEqual(of({ [o1]: b(1, said(T(10))), [n1]: b(5, cut) }, [{ ...B[0], session: s('local_2', n1) }]), [n1, 'pause']);
+  assert.deepEqual(of({ [o1]: b(1, said(T(3))), [n1]: b(5, cut) }, [{ ...B[0], replacedSessions: [], session: s('local_2', o1) }]), [n1, 'pause']);
+  // A `per-plan` run whose session was replaced after A, with A holding either id.
+  const p = (m, ...rows) => at(m, 'A', 'baton · Demo', ...rows);
+  for (const a of ['local_1', 'local_2']) {
+    const parts = [{ id: 'A', status: 'done', session: s(a) }, B[0]];
+    assert.deepEqual(of({ o1: p(1, said(T(10))), n1: p(5, cut) }, parts, { sessions: 'per-plan' }), ['n1', 'pause'], a);
+    assert.deepEqual(of({ o1: p(1, cut) }, parts, { sessions: 'per-plan' }), [null, 'none'], a);
+  }
+  // The live session of A took B, whose own had been refused: A's title is the one.
+  const took = [{ id: 'A', status: 'done', session: s('local_a') }, { id: 'B', status: 'working', session: s('local_a'), replacedSessions: ['local_b'] }];
+  assert.deepEqual(of({ a1: at(1, 'A', 'baton · Demo · A', cut), b1: at(5, 'B', 'baton · Demo · B', said(T(10))) }, took), ['a1', 'pause']);
+  // A part whose own session is in a list of replaced ones has none to read.
+  assert.deepEqual(of({ a1: at(1, 'A', 'baton · Demo · A', cut) }, [{ id: 'A', status: 'working', session: s('local_1') }, B[0]], {}, 'A'), [null, 'none']);
 });
 
 test('2026-12-10, part 1 of plan-0-5-es: `paused` with its reset unknown, a word cut after it, and the app going on with both chats', () => {
@@ -315,9 +374,9 @@ test('2026-12-11, part 8 of plan-0-5-es: `blocked` by the limit, with no resumeA
   assert.deepEqual([d.out.limit, d.do, d.by, d.message, d.pauseFile, d.result], [false, 'send', 'app-continue', CONTINUE(d.dir), null, 'result-A.md']);
   assert.deepEqual([night([], '2026-12-11T03:17:49Z').do, night(['--person']).do], ['pause', 'send']);
   // Other ways a session words it.
-  for (const why of ['usage limit reached before any change', 'se alcanzó el límite de uso de la sesión; el resto queda por hacer', "the account's usage limit"]) assert.equal(night(['--app-continue'], undefined, why).do, 'send', why);
+  for (const why of ['usage limit reached before any change', 'se alcanzó el límite de uso de la sesión; el resto queda por hacer', "the account's usage limit", 'account usage limit reached', 'hit the usage limit', 'Fable usage limit', "Fable's limit reached", 'weekly limit reached', 'usage-limit', '5-hour limit · resets 3am', 'alcanzado el límite de uso']) assert.equal(night(['--app-continue'], undefined, why).do, 'send', why);
   // A block of another kind is the event's, whatever it says of the limit.
-  for (const why of ['review rounds exhausted', 'an install that fails, not the usage limit', '']) assert.equal(night(['--app-continue'], undefined, why).do, 'none', why);
+  for (const why of ['review rounds exhausted', 'an install that fails, not the usage limit', 'the session limit of the database is 5', 'rate limit of the registry', '']) assert.equal(night(['--app-continue'], undefined, why).do, 'none', why);
 });
 
 test('which result and which record count', () => {
@@ -343,6 +402,13 @@ test('which result and which record count', () => {
   assert.deepEqual(after(said(T(9))), ['send', 'went-on', 'result-A.md']);
   assert.deepEqual(after(cutBy(T(9), 'unknown')), ['pause', null, 'result-A.md']);
   assert.deepEqual(after(limit(T(9), { error: 'server_error', quotaLimits: undefined, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }] } })), ['pause', null, 'result-A.md']);
+  // One nobody answered yet shows nothing; and a reset that is this very second is past.
+  assert.deepEqual(after(asked(T(9))), ['pause', null, 'result-A.md']);
+  assert.deepEqual(of({ rows: [cutBy(T(6), PAST)], now: PAST }), ['send', 'transcript', null]);
+  // A cut turn left no pause file: one of that name is of an earlier stop.
+  assert.equal(played({ rows: [cutBy(T(6), PAST)], files: { 'pause-A.md': ['# Paused', T(4)] } }).pauseFile, null);
+  // Only the step at work has a result to read.
+  assert.deepEqual(of({ phase: 'steps', files: { 'result-A-replica.md': [block('paused', 'usage limit', PAST), T(7)] }, more: { closing: { phase: 'steps', steps: [{ step: 'replica', status: 'done' }, { step: 'qaMatrix', status: 'working' }] } } }), ['none', null, null]);
   // Each phase's file, the part's own not being its; and the person's step of the close has none.
   for (const [phase, name] of [['review', 'final'], ['deliver', 'deliver'], ['local-ci', 'ci'], ['steps', 'qaMatrix'], ['close', 'close'], ['close', 'after-merge']]) {
     const file = `result-A-${name}.md`;

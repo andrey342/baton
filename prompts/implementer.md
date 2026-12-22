@@ -247,7 +247,7 @@ pause: <the plan's pause inside the part, e.g. P2.8>
 question: <only with status question: the question in one paragraph>
 needs: human            # only when a person must answer; needs: coordinator for an action auto mode denied you (rule 7) or a line at Fable's limit with no reserve to take
 pr: <url>; <url>
-reason: <only with blocked or failed: why, in one or two lines; with paused for the account's limit: usage limit>
+reason: <only with blocked or failed: why, in one or two lines; whatever the status, when the account's limit stopped you: usage limit, first>
 resumeAt: <only with reason: usage limit: when the limit resets, in UTC, as the app said it, or unknown>
 ```
 
