@@ -117,7 +117,10 @@ test('the presses against the chat: a message with none is in the report by its 
   assert.ok(needed.includes('the total is not rounded, $& and $1'));
   // An entry with no message near it, and what is no message of the person.
   assert.equal(comparePresses([{ at: '2026-12-03T10:00:00Z' }], [{ at: '2026-12-03T08:00:00Z', text: 'x' }]).alone.length, 1);
-  const rows = [human('2026-12-03T10:00:00Z', '<command-name>/model</command-name>'), { ...human('2026-12-03T10:01:00Z', 'a session'), origin: { kind: 'peer' } }, human('2026-12-03T10:02:00Z', '<command-name>/baton:status</command-name>')];
+  const rows = [human('2026-12-03T10:00:00Z', '<command-name>/model</command-name>'), { ...human('2026-12-03T10:01:00Z', 'a session'), origin: { kind: 'peer' } }, human('2026-12-03T10:02:00Z', '<command-name>/baton:status</command-name>'),
+    // What the app writes after a usage limit's reset, as its older records and the later ones are (D-107).
+    human('2026-12-03T10:03:00Z', 'I hit my usage limit while you were working, but it has reset now. Please continue from where you left off.'),
+    human('2026-12-03T10:04:00Z', 'Alcancé mi límite de uso mientras trabajabas, pero ya se restableció.'), { ...human('2026-12-03T10:05:00Z', 'in another language'), appContinue: true }];
   assert.deepEqual(personMessages(rows).map((m) => m.at), ['2026-12-03T10:02:00Z']);
 });
 

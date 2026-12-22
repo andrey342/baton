@@ -348,6 +348,10 @@ export function costBlock(state, u, { planUsage = null, trace = null, traceLink 
 const NOTES = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 const textOf = (c) => (typeof c === 'string' ? c : list(c).filter((x) => x.type === 'text').map((x) => x.text).join('\n'));
 
+// What the app writes by itself after a usage limit's reset, in the person's voice: its records said `origin: human` before
+// it marked them `appContinue` (D-107).
+const APP_CONTINUE = /^(I hit my usage limit while you were working|Alcancé mi límite de uso mientras trabajabas)/;
+
 /** The person's messages in a coordinator's transcript, `[{ at, text }]`: typed, typed while a turn ran, or a question's answer. */
 export function personMessages(rows) {
   const out = [];
@@ -366,11 +370,11 @@ export function personMessages(rows) {
     }
     if (d.type !== 'user') continue;
     if (isObj(d.toolUseResult) && isObj(d.toolUseResult.answers)) { add(d, oneLine(Object.values(d.toolUseResult.answers).join(' · '))); continue; }
-    if (d.origin?.kind !== 'human') continue;
+    if (d.origin?.kind !== 'human' || d.appContinue === true) continue;
     const text = textOf(d.message?.content).replace(NOTES, '').trim();
     // The app's own commands (/model, /compact) ask nothing of the run; a skill's (`/baton:status`) does.
     const command = /<command-name>\/?([^<]*)<\/command-name>/.exec(text)?.[1];
-    if (/^\[Request interrupted/.test(text) || /^<local-command-/.test(text) || (command !== undefined && !command.includes(':'))) continue;
+    if (APP_CONTINUE.test(text) || /^\[Request interrupted/.test(text) || /^<local-command-/.test(text) || (command !== undefined && !command.includes(':'))) continue;
     add(d, oneLine(text));
   }
   return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));

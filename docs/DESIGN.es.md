@@ -71,7 +71,7 @@ La 0.6 cierra las filas L1…L14 de `docs/analysis/backlog-0.6.es.md`: lo que de
   - Un hallazgo de una afirmación falsa se busca con tres variantes de sus palabras, y la búsqueda se repite tras el arreglo.
   - Los comandos que solo leen pueden ir con una tubería o detrás de un `cd <ruta> &&`. Desde la 0.6.1 (D-104) el revisor no: lee git de otra carpeta con `git -C <ruta>`, porque una ronda por `claude -p` tiene denegado un `cd` a otra carpeta unido a `git`.
 - **Despertarse solo** (D-99; L2, L7):
-  - Con la fila `usage-limit-wake`, una pausa por el límite de uso con una hora de reinicio conocida programa un solo despertar, 5 minutos después del reinicio (`CronCreate`, `state.scheduledWake`), y cualquier palabra de la persona antes lo cancela.
+  - Con la fila `usage-limit-wake`, una pausa por el límite de uso con una hora de reinicio conocida programa un solo despertar, 5 minutos después del reinicio (`CronCreate`, `state.scheduledWake`), y cualquier palabra de la persona antes lo cancela. No sirve para un límite de toda la cuenta (el de 5 horas o el semanal), que para también al chat coordinador: ahí el run espera a la persona, o a que la app continúe los chats sola (D-107).
   - Con `wake-cap`, los despertares no se paran en 9: un aviso a los 8 y cada 5 después. Los mensajes siguen parándose en 9.
   - Las dos son apuestas hasta medir S5 y S8.
 - **Las llamadas a la app y las sesiones** (D-100; L4, L10, L13):
@@ -120,7 +120,7 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
   - **Lo que se vio.** `/baton:event` cargada antes de la primera lectura en un chat vacío; un arranque rechazado que llegó a la tarjeta, y otro que en 46 segundos llegó a la sesión viva; las cinco llamadas con su etiqueta, sin una denegación; nada por archivar al cerrar; el aviso de los 8 despertares una sola vez sin herramienta de push; y la nota del esfuerzo.
   - **Lo que no.** Una skill cortada por una compactación, la aprobación de la app para una subida, un push que llega y una ronda por `claude -p`.
   - **El coste.** El coordinador costó el 77 % de 5,32 USD. No encontró ningún fallo.
-- **De quién es un final de turno durante la entrega y el cierre** (D-107, 0.7.0): lo dice `closing.phase`, con la parte actual ya `done`, y no el estado del run, que puede estar `waiting` o `running`. El script la deja en null donde ninguna fase puede estar activa. Un límite de uso en una fase pausa la fase, con `paused.parts` vacío: la parte sigue `done`, y con «continúa» vuelve a salir el mensaje de la fase.
+- **De quién es un final de turno durante la entrega y el cierre** (D-107, 0.7.0): lo dice `closing.phase`, con la parte actual ya `done`, y no el estado del run, que puede estar `waiting` o `running`. El script la deja en null donde ninguna fase puede estar activa. Un límite de uso en una fase pausa la fase, con `paused.parts` vacío: la parte sigue `done`, y con «continúa» vuelve a salir el mensaje de la fase. Si el límite cortó un turno sin dejar resultado, de una parte o de una fase, lo dice `scripts/limit.mjs`: encuentra el transcript de la sesión, por su id o como `usage.mjs`, y lee el registro de la app con la hora del reinicio.
 
 ## La 0.7: ningún turno automático espera a la app
 
