@@ -58,7 +58,7 @@ On «continúa», "sigue" or `/baton:status continue`, for a run `paused` (D10).
    - another part: its start;
    - `paused.next: "deliver"` (the last part closed): the delivery, as `deliver.md` says.
 3. **Write, in one message:**
-   - STATE `update` with `person`, `set` (`status` back to `paused.from`, `running`, or `waiting` with `waiting` as `paused.waiting` and asked again, unless the card's case above, or a held result, settled it; with a phase on, `closing` in place of `paused.from` or `running`, and `closing.phase` as it is; `paused: null`) and `parts` (only the parts still `paused` back to `working`; never `current` with a phase on, which stays `done`). When the step after `paused.next` asks, waits or delivers, that step's status wins (`waiting` on the plan's pause, `closing`, `delivered`);
+   - STATE `update` with `person`, `set` (`status` back to `paused.from`, `running`, or `waiting` with `waiting` as `paused.waiting` and asked again, unless the card's case above, or a held result, settled it (one with `noResult` whose part's result came is no longer in `paused.waiting`: the script dropped it, D-109); with a phase on, `closing` in place of `paused.from` or `running`, and `closing.phase` as it is; `paused: null`) and `parts` (only the parts still `paused` back to `working`; never `current` with a phase on, which stays `done`). When the step after `paused.next` asks, waits or delivers, that step's status wins (`waiting` on the plan's pause, `closing`, `delivered`);
    - the messages or starts, each counted in `messagesSinceUser`;
    - a `decisions.md` row "continued by the person: <parts, or the phase>";
    - the one line.

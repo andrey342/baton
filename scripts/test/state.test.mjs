@@ -3227,6 +3227,83 @@ test('the wait a session\'s silence raises ends with that part\'s next result, a
   assert.deepEqual([o.noBlock.n, o.noBlock.silent, o.noBlock.escalate], [1, false, false]);
 });
 
+test('a silence wait kept by a pause ends with the result too, and one never replaces another wait (D-109)', () => {
+  const at = (min) => new Date(Date.parse(LATER) + min * 60000);
+  const iso = (min) => at(min).toISOString();
+  const run = (from) => {
+    const file = fileOf(from);
+    return { on: (ev, min) => applyFile(file, ev, { now: at(min) }), all: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  };
+  const W = { kind: 'blocked', part: 'A', noResult: true, question: 'q', push: LATER, since: LATER };
+  const waiting = (more = {}) => { const s = { ...runningState(), status: 'waiting', waiting: { ...W } }; Object.assign(partOf(s, 'A'), more); return s; };
+  const paused = (more = {}) => ({ status: 'paused', paused: { at: '$now', from: 'waiting', waiting: W, parts: ['A'], next: null, held: [], reason: 'person', ...more }, waiting: null });
+  const end = { event: 'update', part: 'A', wake: true, noBlock: true, trace: { origin: 'session' } };
+  // F-1: «para», A's done, «continúa»: nothing of A's is asked again.
+  let r = run(waiting());
+  r.on({ event: 'update', person: 'para', part: 'A', sent: 1, set: paused(), parts: { A: { status: 'paused' } }, trace: { origin: 'person', turn: iso(1) } }, 1);
+  assert.equal(r.all().paused.waiting.noResult, true);
+  let o = r.on({ ...END_A, wake: true, set: { 'paused.parts': [], 'paused.next': 'B' } }, 3);
+  assert.deepEqual([o.status, r.all().paused.waiting, r.all().paused.from, o.waitEnded.part], ['paused', null, 'running', 'A']);
+  assert.match(o.waitEnded.why, /does not ask it again/);
+  // Restored by hand on the part that is over, it is refused.
+  assert.throws(() => r.on({ event: 'update', person: 'sigue', set: { status: 'waiting', waiting: W, paused: null }, trace: { origin: 'person', turn: iso(5) } }, 5), /part A's result is decided, so its session is not silent/);
+  // In the event that writes the pause, with the result `paused` of the limit.
+  r = run(waiting());
+  o = r.on({ event: 'update', part: 'A', wake: true, set: paused({ reason: 'usage-limit', resumeAt: iso(120) }), parts: { A: { status: 'paused', resultAt: iso(1) } } }, 2);
+  assert.deepEqual([r.all().paused.waiting, r.all().paused.from], [null, 'running']);
+  // Another wait kept by a pause stays.
+  r = run(waiting());
+  r.on({ event: 'update', person: 'para', part: 'A', set: paused({ waiting: { kind: 'question', part: 'A', question: 'which?' } }), parts: { A: { status: 'paused' } }, trace: { origin: 'person', turn: iso(1) } }, 1);
+  o = r.on({ event: 'update', part: 'A', wake: true, parts: { A: { resultAt: iso(2) } } }, 3);
+  assert.deepEqual([r.all().paused.waiting.kind, r.all().paused.from, o.waitEnded], ['question', 'waiting', undefined]);
+  // F-2: a pause inside the part waits on the person, and its session goes silent past both limits.
+  const asked = () => run({ ...runningState(), status: 'waiting', waiting: { kind: 'pause', part: 'A', inside: 'p1', question: 'theirs', push: LATER } });
+  r = asked();
+  assert.equal(r.on(end, 1).noBlock.silent, false);
+  r.on({ event: 'update', part: 'A', sent: 1, rows: 1, trace: { origin: 'session' } }, 1);
+  o = r.on(end, 7);
+  assert.deepEqual([o.noBlock.silent, o.noBlock.escalate], [true, false]);
+  assert.match(o.noBlock.next, /something else \("waiting" of kind "pause"\).*never replaced/);
+  assert.equal(r.on({ ...END_A, wake: true }, 9).status, 'waiting');
+  r = asked();
+  const line = { event: 'update', part: 'A', wake: true, monitor: true, trace: { origin: 'session' } };
+  for (const min of [0, 1, 2]) r.on(line, min);
+  r.on({ event: 'update', part: 'A', sent: 1, rows: 1, trace: { origin: 'session' } }, 2);
+  r.on(line, 3);
+  o = r.on(line, 40).monitorWait;
+  assert.deepEqual([o.silent, o.escalate], [true, false]);
+  assert.match(o.next, /never replaced/);
+  // Once it is answered, the silence is escalated.
+  r.on({ event: 'update', person: 'x', set: { status: 'running', waiting: null }, trace: { origin: 'person', turn: iso(41) } }, 41);
+  assert.equal(r.on(line, 42).monitorWait.escalate, true);
+  // F-3: written again with another question, the wait asks something else; with the same one, it is the same.
+  const again = (question) => ({ event: 'update', person: 'x', part: 'A', set: { waiting: { kind: 'blocked', part: 'A', question, push: '$now' } }, trace: { origin: 'person', turn: iso(1) } });
+  r = run(waiting({ noBlock: { n: 4, asked: 3, askedAt: LATER } }));
+  r.on(again('the login is lost'), 1);
+  assert.equal(r.all().waiting.noResult, undefined);
+  assert.equal(r.on({ ...END_A, wake: true }, 2).status, 'waiting');
+  r = run(waiting());
+  r.on(again('q'), 1);
+  assert.equal(r.all().waiting.noResult, true);
+  // A `stalled` of this event stays; an old one goes.
+  const goOn = (more = {}) => ({ event: 'update', person: 'sigue', part: 'A', sent: 1, set: { status: 'running', waiting: null }, trace: { origin: 'person', turn: iso(1) }, ...more });
+  const stalled = { stalled: { at: NOW, nudged: 1 } };
+  r = run(waiting(stalled));
+  r.on(goOn({ parts: { A: { stalled: { at: '$now', nudged: 1 } } } }), 1);
+  assert.equal(Date.parse(partOf(r.all(), 'A').stalled.at), at(1).getTime());
+  r = run(waiting(stalled));
+  r.on(goOn(), 1);
+  assert.equal(partOf(r.all(), 'A').stalled, null);
+  // `findings: "none"` goes beside the mark, written or forgotten; the register's own does not.
+  for (const mark of [{ noResult: true }, {}]) {
+    r = run({ ...runningState(), parts: waiting(stalled).parts });
+    r.on({ event: 'update', part: 'A', set: { status: 'waiting', waiting: { kind: 'blocked', part: 'A', findings: 'none', question: 'q', push: '$now', ...mark } } }, 1);
+    assert.equal(r.all().waiting.noResult, true);
+    assert.deepEqual([r.on({ ...END_A, wake: true }, 2).status, r.all().waiting], ['running', null]);
+  }
+  assert.throws(() => run(waiting()).on({ event: 'update', set: { 'waiting.findings': 'start' } }, 1), (e) => /waiting\.noResult/.test(e.errors.join('\n')));
+});
+
 test('noBlock of a session opened ahead is asked, and never escalated: nothing waits on it (D-109)', () => {
   const at = (min) => new Date(Date.parse(LATER) + min * 60000);
   const from = { ...runningState(), openAhead: 1 };

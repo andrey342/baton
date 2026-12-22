@@ -1405,12 +1405,12 @@ D-59, D-60 and D-62 stay open.
 |---|---|---|
 | `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,587 |
 | `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 18,641 |
-| `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 55,506 |
-| `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 14,985 |
+| `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 55,601 |
+| `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 15,286 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
 | `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 28,781 |
 | `reopen.md` | "Reopening a delivered run" | 13,717 |
-| `resume.md` | "Resuming", "Resuming a paused run" | 17,194 |
+| `resume.md` | "Resuming", "Resuming a paused run" | 17,304 |
 | `resources.md` | "Resources" | 4,938 |
 | `deliver.md` | what it held, and "A phase's result" | 58,860 |
 
@@ -1451,21 +1451,21 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
 | a turn end that needs no reads | 184,726 | 53,587 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **136,792** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 127,734 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 141,730 | and `resources.md` \* |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **136,887** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 127,829 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 141,825 | and `resources.md` \* |
 | a `done`, and the pause waits for the person | 184,726 | 72,228 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 142,719 | `done.md`, `start.md`, `stops.md` \* |
+| a `done`, and a delegated pause with work | 184,726 | 143,115 | `done.md`, `start.md`, `stops.md` \* |
 | the last part's `done` | 239,667 | 131,088 | `done.md`, `deliver.md` |
 | the final review's `done`, with a `closing` | 254,756 | 146,383 | `deliver.md`, `close.md`, `done.md` |
 | another result while a phase is on, with a `closing` | 254,756 | 127,742 | `deliver.md`, `close.md` |
-| a `question`, `blocked` or `failed` | 184,726 | 68,572 | `stops.md` |
-| a result `paused` for the usage limit; a card's first event | 184,726 | 109,093 | `start.md` |
+| a `question`, `blocked` or `failed` | 184,726 | 68,873 | `stops.md` |
+| a result `paused` for the usage limit; a card's first event | 184,726 | 109,188 | `start.md` |
 | the person's word | 184,726 | 82,368 | `answer.md` |
-| the same, and a part starts | 184,726 | 156,515 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 151,591 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 99,562 | `resume.md`, `answer.md` |
-| the usage limit's wake | 184,726 | 126,287 | `resume.md`, `start.md` |
+| the same, and a part starts | 184,726 | 156,610 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 151,686 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 99,672 | `resume.md`, `answer.md` |
+| the usage limit's wake | 184,726 | 126,492 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
 - **Tests**, in `scripts/test/skills.test.mjs`: no file of `skills/event/` passes 60,000 characters; its map of sections is what the files hold (each title opens a heading, a paragraph or a point in its file and in no other, and no `##` is missing from it); and each quoted mention of one of those titles in `skills/`, `prompts/`, `agents/`, `templates/`, `scripts/` and the README names, beside it, the file that holds it. `/baton:event` names only `SKILL.md`. A title written with no quotes right after a file that is not its own fails too («skills/event/SKILL.md, Archiving sessions», which `templates/baton.json` had: F-1). Three more keep the table of answers true: each kind of `WAITING_KINDS` has its row, with files that exist; each button a question of the event skill offers is in it; and each row is there once, with the first file it names (rounds 2 and 3). Two more hold the paragraph's cases with the sessions ahead (rounds 3 and 4), and step 1's files by `closing.phase` (round 4); one more, the status beside each null (round 5); two, the usage limit in a phase and the phrase «whole in this conversation», which every file read once uses (the Critic's round); `scripts/test/state.test.mjs` holds the routes that keep the phase and those that end it. Outside the check of mentions: the README's list for a 0.6.0 run, which names 0.6.0's sections, and the mentions of an equal title of another text, listed in the test. It does not see a reference without the title («above», «step 2», «check 3b»): those were read one by one from the list of a one-off script.
@@ -1507,16 +1507,17 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 - **`chatBelow`** (2 d): the coordinator's effort that a start brings, below the one the state had and below a row that has not started. r0's chat went from `xhigh` to `high` unseen. It is said and the person asked; `set_session_effort` on `self` only on their word. In an automated turn, the usual one, it was said to nobody: `chatBelowDue` keeps it, and the person's next turn prints it with the rows still below. A start by message brings the chat's effort too, since with `next-part` those are the usual starts, and in a `per-plan` run its `next` carries `actual`, without which `raiseDue` had nothing to compare.
 - **`monitorWait`** (8 b), `{ n, since, askedAt }`, on the part, written by `"monitor": true` with `"wake": true`. The turn end of a session whose own work still runs opens with a fixed line, `baton-result: waiting-monitor · part <X>` (rule 9 of `implementer.md`), and is silent up to the third in a row or 30 minutes from the first, looked at only when one comes (D-75). Then one message goes, «go on, in the foreground». The printed `next` holds the whole order, since that route reads no file. It is the only quiet wake that names its part. A phase of the delivery or the close counts as the part does. The first version read it in the session's prose. The Critic counted: of the 27 turn ends of `r0-kit-ia`'s P2, one names a `Monitor` and 14 say nothing of waiting, so 26 would have gone to the message and the escalation.
   - **A turn end with neither** goes to step 1 and is counted in `noBlock`, `{ n, asked, askedAt }`. Its message teaches the line, which a session with 0.6's copy has never read. It is asked each time, and escalated at the fourth in a row or 5 minutes after the first message. The second in a row, the old limit, came 10 to 37 seconds after the first in r0, when nothing showed yet that the message was read. None is silent: each message opens a turn that wakes this chat, so a session that really stopped is never left alone. A part `pending` whose session was opened ahead is asked too, and past the limit gets quiet rows and no escalation: nothing waits on it, and its start message opens its next turn.
-  - **After that message, the line is silent again, by time alone:** 30 minutes from its first one, and then the escalation, with no message in between (review round 3, F-4). A session that writes the line each time says that it is at work, so a few in a minute are no reason for another message, nor for a push at night. The version before counted them as turn ends with no result: on r0's times two more messages in 26 seconds after the order, and one more turn end in that minute would have pushed. The push still comes in the end: a gate that hangs writes the same line, and nobody else would see it. Another message would repeat an order it has not followed for half an hour.
+  - **After that message, the line is silent again, by time alone:** 30 minutes from its first one, and then the escalation, with no message in between (review round 3, F-4). A session that writes the line each time says that it is at work, so a few in a minute are no reason for another message, nor for a push at night. The version before counted them as turn ends with no result: on r0's times two more messages in 26 seconds after the order, and one more turn end in that minute would have pushed. The push still comes in the end: a gate that hangs writes the same line, and nobody else would see it. Another message would repeat an order it has not followed for half an hour. The 30 minutes are looked at only when a turn end arrives: a session that does wait in the foreground, on a gate that hangs, ends no turn, and nobody sees it until the person's next word.
   - **On r0's 27 times** (a test, all 27 asserted), one push each, and quiet rows after it:
     - never the line: three messages in 64 seconds, escalated at 96 (16:25:49);
     - the line from its second turn end on: the message that asks for the block, two quiet rows, «go on in the foreground» at 16:25:49, two quiet rows, and the escalation at 17:08:34, 42 minutes into the second silence;
     - the line always: the same, with the order one turn end earlier.
   - **In the lab**, with a real `Monitor` (0.60 USD), a session with this `implementer.md` wrote the line, and one with 0.6.1's copy wrote it after the message; both ended `done` when the gate did.
 - **`waiting.noResult`** (review round 3, F-1 and F-2): the wait raised by a session's silence, which is the escalation of `noBlock` or `monitorWait`, and the watchdog's (stopped twice, gone, waiting in its own window). The run was left `waiting` with its session at work, and nothing said what its result did: the next part either waited all night, or started in a run still `waiting`, where the person's next words went to that next part as an answer.
-  - **That part's next result ends it, of any status:** the script writes `waiting: null` and `status: running` (`reopened`, or `closing` in a phase) in the event that decides the result, clears `stalled`, and prints `waitEnded`. A `question` to the person puts its own wait there instead.
+  - **That part's next result ends it, of any status:** the script writes `waiting: null` and `status: running` (`reopened`, or `closing` in a phase) in the event that decides the result, clears `stalled`, and prints `waitEnded`. A `question` to the person puts its own wait there instead. The same wait kept by a pause (`paused.waiting`) is dropped by that result too, and a pause for the usage limit does not keep it: the limit is why the session was silent. A `noResult` written for a part whose result is decided is refused (review round 4, F-1).
   - **What a result of the same part never ends:** a `question`, a `pause`, a `publish`, a `quota`, a `start`, a `machine`, a `prep`, and a `blocked` of any other origin (a result `blocked` or `failed`, the findings register, a check of a `done`, a run folder, a refused message). Those ask something that the result does not answer.
-  - **The mark** is in the `set` that `next` prints. Forgotten, the script writes it when the part's own counts are past their limit or it has `stalled`.
+  - **The mark** is in the `set` that `next` prints. Forgotten, the script writes it when the part's own counts are past their limit or it has `stalled`; on a wait already marked and written again, only with the same question. `findings: "none"` goes beside it, since it holds nothing.
+  - **One question at a time:** with another wait standing (a pause inside the part, say), a silence past its limit gets the quiet row and no escalation, which would have replaced the person's question and let a `done` end it (review round 4, F-2). It is escalated at the first turn end after the answer.
   - **While it stands**, that part's turn ends print a quiet row: r0's times would have brought up to 23 more pushes. «I'll look at it» ends it with nothing sent, and the counts start again; before, the run kept waiting and the next silence was escalated at once, or never.
 - **Three small ones.**
   - A session that takes a part gets its title (1 d), only when its label says an agent set the last one: the app asks the person to change a title of theirs.
