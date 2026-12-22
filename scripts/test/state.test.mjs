@@ -1682,6 +1682,81 @@ test('the review rounds a Critic round opens count apart, up to criticRoundLimit
   assert.deepEqual(validateState(oldDone, { now: new Date(NOW) }), []);
 });
 
+const criticRow = (extra = {}) => ({ model: 'opus', effort: 'high', skills: [], ...extra });
+const withCritic = (extra = {}, fields = {}) => applyEvent(runningState(), { event: 'update', parts: { A: { critic: criticRow(extra), ...fields } } }, { now: NOW });
+const criticDone = (rounds, criticRounds, criticReviewRounds, more = {}) => ({ event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds, criticRounds, criticReviewRounds, reviewerUsage: USAGE(rounds, criticRounds), ...more });
+
+test('a Critic round granted without a replan raises that part\'s limit alone, and the output says the limit in force (9, D-110)', () => {
+  // r1 P1: a fourth review round opened by the Critic, granted by the person; until 0.6 only a made-up replan passed it.
+  const s = withCritic();
+  assert.throws(() => applyEvent(s, criticDone(7, 4, 4), { now: NOW }), /past criticRoundLimit 3: critic rounds exhausted, not done.*"extraCriticRounds": <how many in all>.*"blocked on exhausted review rounds after a Critic FAIL"/);
+  const granted = withCritic({}, { extraCriticRounds: 1 });
+  const done = applyEvent(granted, criticDone(7, 4, 4), { now: NOW });
+  assert.equal(done.parts[0].extraCriticRounds, 1);
+  assert.equal(done.parts[0].replanned, false);
+  assert.deepEqual(validateState(done, { now: new Date(NOW) }), []);
+  assert.throws(() => applyEvent(granted, criticDone(8, 5, 5), { now: NOW }), /past criticRoundLimit 3 and 1 granted/);
+  const both = withCritic({}, { extraCriticRounds: 1, replanned: true });
+  assert.doesNotThrow(() => applyEvent(both, criticDone(10, 7, 7), { now: NOW }));
+  assert.throws(() => applyEvent(both, criticDone(11, 8, 8), { now: NOW }), /twice \(replanned\) and 1 granted/);
+  // validate counts it too, and refuses what is no count.
+  const over = structuredClone(done);
+  over.parts[0].extraCriticRounds = 0;
+  assert.ok(validateState(over, { now: new Date(NOW) }).some((e) => e.includes('critic rounds exhausted')));
+  over.parts[0].extraCriticRounds = 'one';
+  assert.ok(validateState(over, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.extraCriticRounds: must be a count')));
+
+  // The output: r0 P2's coordinator read 3 where the replanned part had 6, and asked the person for a round it had.
+  const dir = tmpDir();
+  const file = path.join(dir, 'state.json');
+  const limit = (state, ev) => {
+    fs.writeFileSync(file, JSON.stringify(state));
+    return applyFile(file, ev, { now: new Date(NOW) }).criticLimit;
+  };
+  assert.deepEqual(limit(withCritic({}, { replanned: true }), { event: 'update', part: 'A', criticReviewRounds: 4 }), [{ part: 'A', opened: 4, limit: 6, how: '4 of 6: 3 × 2, replanned' }]);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).parts[0].criticReviewRounds, 0); // only compared: the done writes it
+  assert.deepEqual(limit(withCritic(), { event: 'update', parts: { A: { extraCriticRounds: 1 } } }), [{ part: 'A', opened: null, limit: 4, how: '4: 3 + 1 granted' }]);
+  assert.deepEqual(limit(both, criticDone(7, 4, 4)), [{ part: 'A', opened: 4, limit: 7, how: '4 of 7: 3 × 2, replanned, + 1 granted' }]);
+  assert.deepEqual(limit(withCritic(), criticDone(2, 1, 1)), [{ part: 'A', opened: 1, limit: 3, how: '1 of 3' }]);
+  // Nothing of a part without a Critic, nor of an event that touches none.
+  assert.equal(limit(runningState(), { event: 'update', part: 'A' }), undefined);
+  assert.equal(limit(withCritic(), { event: 'update', wake: true }), undefined);
+});
+
+test('a Critic row with a condition, and a done that says why the Critic did not run (12, D-110)', () => {
+  const when = 'the diff touches the public API';
+  const s = withCritic({ when });
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  const skip = (more = {}, state = s) => applyEvent(state, { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 2, reviewerUsage: USAGE(2), criticSkipped: 'the diff touches no public API', ...more }, { now: NOW });
+  const done = skip();
+  const a = done.parts[0];
+  assert.equal(a.criticSkipped, 'the diff touches no public API');
+  assert.deepEqual([a.criticRounds, a.criticReviewRounds, a.critic.when], [0, 0, when]);
+  assert.deepEqual(validateState(done, { now: new Date(NOW) }), []);
+  assert.doesNotThrow(() => skip({ criticRounds: 0, criticReviewRounds: 0 }));
+  // The condition held: the Critic ran and the done is as ever.
+  assert.equal(applyEvent(s, criticDone(2, 1, 0), { now: NOW }).parts[0].criticSkipped, undefined);
+  // Without the reason, the refusal says both ways.
+  assert.throws(() => skip({ criticSkipped: undefined }), /needs "criticRounds".*or "criticSkipped": "<why>" when the row's condition did not hold \(«the diff touches the public API»/);
+  assert.throws(() => skip({ criticSkipped: ' ' }), /"criticSkipped" is the reason/);
+  assert.throws(() => skip({ criticRounds: 1, criticReviewRounds: 0, reviewerUsage: USAGE(2, 1) }), /exclude each other/);
+  assert.throws(() => skip({}, withCritic()), /has a Critic row with no "when", so its Critic always runs.*"critic.when": "<the condition>"/);
+  assert.throws(() => skip({}, runningState()), /has no Critic: "criticSkipped" is only/);
+  // Only the done writes the reason, and validate reads it against the row and the counts.
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { criticSkipped: 'x' } } }, { now: NOW }), /may not set/);
+  for (const change of [(p) => { p.criticRounds = 1; }, (p) => { delete p.critic.when; }, (p) => { p.criticSkipped = ''; }]) {
+    const bad = structuredClone(done);
+    change(bad.parts[0]);
+    assert.ok(validateState(bad, { now: new Date(NOW) }).some((e) => e.startsWith('parts.A.criticSkipped')));
+  }
+  // The condition is text, in the Critic's row alone, beside its reserve and not inside it.
+  const wrong = (parts) => validateState(applyEvent(runningState(), { event: 'update', parts: { A: parts } }, { now: NOW }), { now: new Date(NOW) });
+  assert.ok(wrong({ critic: criticRow({ when: true }) }).some((e) => e.startsWith('parts.A.critic.when: the condition')));
+  assert.ok(wrong({ 'reviewer.when': when }).some((e) => e.startsWith("parts.A.reviewer.when: only a part's Critic row")));
+  assert.ok(wrong({ critic: criticRow({ reserve: { model: 'opus', effort: 'high', when } }) }).some((e) => e.includes('critic.reserve.when') && e.includes('beside "reserve"')));
+  assert.deepEqual(wrong({ critic: criticRow({ when, reserve: { model: 'opus', effort: 'high' } }) }), []);
+});
+
 test('state.tabs: whoever opens a Terminal tab closes it, at its part\'s done or at the close (L10, D-87)', () => {
   // The proposal starts with none.
   assert.deepEqual(proposedState().tabs, []);

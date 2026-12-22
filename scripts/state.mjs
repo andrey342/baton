@@ -121,7 +121,7 @@ const SESSION_NAME_MAX = 24;
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'inventory', 'batches', 'monitorWait']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -247,6 +247,9 @@ export function parseJson(text, what) {
 function isObj(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
+function isText(v) {
+  return typeof v === 'string' && v.trim() !== '';
+}
 
 function isCount(v) {
   return Number.isInteger(v) && v >= 0;
@@ -292,6 +295,11 @@ function checkRow(row, at, errors) {
   if (row.reserve !== undefined && row.reserve !== null) {
     if (isObj(row.reserve) && row.reserve.reserve) errors.push(`${at}.reserve.reserve: a reserve has none of its own`);
     else checkRow(row.reserve, `${at}.reserve`, errors);
+  }
+  // A Critic that runs only when a condition holds (12, D-110): the table's words, on the Critic's row alone.
+  if (row.when !== undefined && row.when !== null) {
+    if (!at.endsWith('.critic')) errors.push(`${at}.when: only a part's Critic row has a condition${at.endsWith('.critic.reserve') ? ': it goes beside "reserve", in the row' : ''}`);
+    else if (!isText(row.when)) errors.push(`${at}.when: the condition under which the part's Critic runs, in a few words, or no "when" for a Critic that always runs`);
   }
   if (row.actual !== undefined && row.actual !== null) {
     if (!isObj(row.actual)) errors.push(`${at}.actual: must be an object (model, effort, at)`);
@@ -535,6 +543,26 @@ function criticSets(part) {
 }
 
 /**
+ * The part's limit in force (9, D-110), which bounds its Critic rounds and, apart, the review rounds they open:
+ * criticRoundLimit, again after a replan, and the rounds granted one by one in `extraCriticRounds`. `how` is
+ * its sum in words («3 × 2, replanned, + 1 granted»); null in a state without the limit.
+ */
+function criticLimitOf(state, part) {
+  if (!isCount(state.criticRoundLimit)) return null;
+  const [sets, extra] = [criticSets(part), isCount(part.extraCriticRounds) ? part.extraCriticRounds : 0];
+  const how = `${state.criticRoundLimit}${sets > 1 ? ` × ${sets}, replanned` : ''}${extra ? `${sets > 1 ? ',' : ''} + ${extra} granted` : ''}`;
+  return { limit: state.criticRoundLimit * sets + extra, how };
+}
+
+/** «past criticRoundLimit …», for a count over the part's limit in force; null within it. */
+function pastCriticLimit(state, part, opened) {
+  const l = criticLimitOf(state, part);
+  if (l === null || opened <= l.limit) return null;
+  const extra = l.how.includes('granted') ? ` and ${part.extraCriticRounds} granted` : '';
+  return `${opened} review rounds opened by the Critic, past criticRoundLimit ${state.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}${extra}: critic rounds exhausted`;
+}
+
+/**
  * `authority.delegated` in a 0.5 state (L4, D-89): each entry `{ row, scope, at, words }`, the person's
  * words verbatim; a standing delegation of the profile (`standingDelegations`) also carries
  * `from: "profile"`. A row that is never delegated is refused, whoever wrote it: credentials,
@@ -648,7 +676,8 @@ function checkCriticRounds(state, part, label, errors) {
   const opened = part.criticReviewRounds;
   if (!isCount(opened)) return;
   if (isCount(part.rounds) && opened > part.rounds) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, more than the part's ${part.rounds} review rounds`);
-  if (isCount(state.criticRoundLimit) && opened > state.criticRoundLimit * criticSets(part)) errors.push(`${label}.criticReviewRounds: ${opened} review rounds opened by the Critic, past criticRoundLimit ${state.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted`);
+  const past = pastCriticLimit(state, part, opened);
+  if (past) errors.push(`${label}.criticReviewRounds: ${past}`);
 }
 
 /**
@@ -877,8 +906,10 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
     // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43);
     // `criticReviewRounds`, the review rounds among `rounds` that a Critic round opened (L13, D-88).
-    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'extraCriticRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (v05) checkCriticRounds(state, part, label, errors);
+    const skipped = part.criticSkipped !== undefined && part.criticSkipped !== null;
+    if (skipped && (!isText(part.criticSkipped) || !part.critic?.when || part.criticRounds > 0 || part.criticReviewRounds > 0)) errors.push(`${label}.criticSkipped: why the part's Critic did not run, in a part whose Critic row has a "when" and that ran no Critic round (D-110)`);
     // A pause's step of the person (L4, D-89): null when its text asks none, so a plan-pause delegated
     // for the pauses with no step of the person covers it; else the step, in a few words.
     if (part.pauseStep !== undefined && part.pauseStep !== null && (typeof part.pauseStep !== 'string' || !part.pauseStep)) errors.push(`${label}.pauseStep: the person's step at the pause before the part, in a few words, or null when its text asks none (D-89)`);
@@ -915,7 +946,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       if (!isObj(part.endSha) || Object.keys(part.endSha).length === 0) errors.push(`${label}.endSha: missing in a part "done"`);
       if (!isObj(part.verified)) errors.push(`${label}.verified: missing in a part "done"`);
       if (!isCount(part.rounds) || part.rounds === 0) errors.push(`${label}.rounds: a part "done" had at least one review round`);
-      if (isObj(part.critic) && (!isCount(part.criticRounds) || part.criticRounds === 0)) errors.push(`${label}.criticRounds: a part "done" with a Critic had at least one Critic round`);
+      if (isObj(part.critic) && !skipped && (!isCount(part.criticRounds) || part.criticRounds === 0)) errors.push(`${label}.criticRounds: a part "done" with a Critic had at least one Critic round`);
       if (typeof part.doneAt !== 'string') errors.push(`${label}.doneAt: missing in a part "done"`);
     }
   });
@@ -1465,19 +1496,26 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (!isObj(ev.endSha) || Object.keys(ev.endSha).length === 0) throw new StateError('"done" needs "endSha": each repo\'s top commit');
     if (!isCount(ev.rounds) || ev.rounds === 0) throw new StateError('"done" needs "rounds": the number of review rounds');
     if (ev.criticRounds !== undefined && !isCount(ev.criticRounds)) throw new StateError('"criticRounds" is the number of Critic rounds, a count');
+    // A Critic whose condition did not hold (12, D-110): the reason stands for its rounds, both counts at 0.
+    const skipped = ev.criticSkipped !== undefined && ev.criticSkipped !== null;
+    if (skipped) {
+      if (!isText(ev.criticSkipped)) throw new StateError('"criticSkipped" is the reason the part\'s Critic did not run, in a few words: the "critic skipped:" of the result\'s reviews: line (check 4 of done.md)');
+      if (!isObj(part.critic) || !part.critic.when) throw new StateError(`part ${part.id} ${isObj(part.critic) ? 'has a Critic row with no "when", so its Critic always runs' : 'has no Critic'}: "criticSkipped" is only for a Critic row with a condition. A condition approved in the table's words and missing from the row is written first, "parts": { "${part.id}": { "critic.when": "<the condition>" } } (check 4 of done.md)`);
+      if (ev.criticRounds > 0 || ev.criticReviewRounds > 0) throw new StateError(`part ${part.id}: "criticSkipped" and Critic rounds exclude each other: a Critic that ran a round was not skipped`);
+    }
     // A part with a Critic row counts its Critic rounds apart from its review rounds (43), in a state of 0.3.1.
-    if (Array.isArray(s.coordinators) && isObj(part.critic) && (!isCount(ev.criticRounds) || ev.criticRounds === 0)) {
-      throw new StateError(`part ${part.id} has a Critic: "done" needs "criticRounds", the number of Critic rounds`);
+    if (Array.isArray(s.coordinators) && isObj(part.critic) && !skipped && (!isCount(ev.criticRounds) || ev.criticRounds === 0)) {
+      throw new StateError(`part ${part.id} has a Critic: "done" needs "criticRounds", the number of Critic rounds${part.critic.when ? `, or "criticSkipped": "<why>" when the row's condition did not hold («${part.critic.when}»; check 4 of done.md)` : ''}`);
     }
     // The review rounds a Critic round opened, apart from reviewRounds and up to criticRoundLimit (L13, D-88).
     if (ev.criticReviewRounds !== undefined && !isCount(ev.criticReviewRounds)) throw new StateError('"criticReviewRounds" is the number of review rounds a Critic round opened, a count');
     if (isV05(s)) {
-      if (isObj(part.critic) && ev.criticReviewRounds === undefined) throw new StateError(`part ${part.id} has a Critic: "done" needs "criticReviewRounds", the review rounds its Critic rounds opened (0 when none did; D-88)`);
+      if (isObj(part.critic) && !skipped && ev.criticReviewRounds === undefined) throw new StateError(`part ${part.id} has a Critic: "done" needs "criticReviewRounds", the review rounds its Critic rounds opened (0 when none did; D-88)`);
       const opened = ev.criticReviewRounds ?? 0;
       if (!isObj(part.critic) && opened > 0) throw new StateError(`part ${part.id} has no Critic: no review round was opened by one`);
       if (opened > ev.rounds) throw new StateError(`"criticReviewRounds" ${opened} is more than the part's ${ev.rounds} review rounds`);
-      const limit = isCount(s.criticRoundLimit) ? s.criticRoundLimit * criticSets(part) : null;
-      if (limit !== null && opened > limit) throw new StateError(`part ${part.id}: ${opened} review rounds opened by the Critic, past criticRoundLimit ${s.criticRoundLimit}${part.replanned === true ? ' twice (replanned)' : ''}: critic rounds exhausted, not done (D-88)`);
+      const past = pastCriticLimit(s, part, opened);
+      if (past) throw new StateError(`part ${part.id}: ${past}, not done (D-88). A round granted without a replan is written before it runs, "parts": { "${part.id}": { "extraCriticRounds": <how many in all> } }, with the decisions.md row that grants it ("blocked on exhausted review rounds after a Critic FAIL" in ${PLUGIN}/skills/event/stops.md)`);
     }
     // The result's reviewer_usage, in its fixed shape, one entry per round (D-86); required in a 0.5 state.
     let usage = null;
@@ -1499,6 +1537,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (ev.criticRounds !== undefined) part.criticRounds = ev.criticRounds;
     if (ev.criticReviewRounds !== undefined) part.criticReviewRounds = ev.criticReviewRounds;
     else if (isV05(s)) part.criticReviewRounds = 0;
+    if (skipped) part.criticSkipped = ev.criticSkipped;
+    else delete part.criticSkipped;
     part.doneAt = now;
     // The branch's head in each repo the part touched is its endSha.
     for (const [repo, sha] of Object.entries(ev.endSha)) {
@@ -2389,6 +2429,22 @@ function chatBelowOf(before, state, ev) {
   return rows.length ? [{ from: EFFORTS[was], to: EFFORTS[now], rows }] : [];
 }
 
+/**
+ * `criticLimit` (9, D-110): for each part with a Critic row that these events touch, the review rounds its Critic has
+ * opened and the limit in force with its sum, so that nobody works it out. `opened` is the count an event brings
+ * (`criticReviewRounds`; an `update` with "part" brings it only to be compared) or the done part's, else null.
+ */
+function criticLimitsOf(state, events) {
+  if (!isV05(state)) return [];
+  const touched = new Set(events.flatMap((ev) => [ev.part, ...Object.keys(isObj(ev.parts) ? ev.parts : {})]));
+  return state.parts.filter((p) => isObj(p) && touched.has(p.id) && isObj(p.critic) && criticLimitOf(state, p)).map((p) => {
+    const { limit, how } = criticLimitOf(state, p);
+    const said = events.findLast((ev) => ev.part === p.id && isCount(ev.criticReviewRounds))?.criticReviewRounds;
+    const opened = said ?? (p.status === 'done' ? p.criticReviewRounds ?? 0 : null);
+    return { part: p.id, opened, limit, how: `${opened === null ? '' : `${opened} of `}${limit}${how === String(limit) ? '' : `: ${how}`}` };
+  });
+}
+
 const RAISE_DUE = `This part works below its approved row, and this turn is the person's, the one in which the app's approval of a raise has someone to give it. Unless this same message raises it: get_session for its session, and, still below, set_session_effort to the row's effort, with ${LABEL}; it counts from the session's next turn. Then "parts": { "<part>": { "implementer.raised": { "effort": "<the effort it has now>", "at": "$now" } } } in the next STATE, with "refused": true when they or the app said no, and it is not asked again ("The pending raise" in ${PLUGIN}/skills/event/answer.md).`;
 
 /**
@@ -2535,6 +2591,8 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   if (dropped.length) out.chatBelow = { why: CHAT_BELOW, ...dropped.at(-1) };
   const raise = raiseDueOf(next, events);
   if (raise) out.raiseDue = raise;
+  const critics = criticLimitsOf(next, events);
+  if (critics.length) out.criticLimit = critics;
   const said = [...repaired.map((k) => `duplicate key kept once: ${k}`), ...[...kept].map((id) => `part ${id} stays "done": it ended at ${next.parts.find((p) => p.id === id).doneAt}, and a phase's work or a pause does not reopen it (D-107)`)];
   if (said.length) out.repaired = said;
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
