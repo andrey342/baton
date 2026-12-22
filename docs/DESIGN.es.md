@@ -130,6 +130,11 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
   - **Un chat que baja de esfuerzo** a mitad del run se dice en el siguiente arranque (`chatBelow`).
   - **Un arranque rechazado se escribe con lo que vino después.** Solo, un estado de la 0.7.0 lo rechaza: dejaba una parte trabajando sin sesión.
   - **Un final de turno con un `Monitor` propio** no se contesta, hasta tres seguidos o 30 minutos (`monitorWait`). Entonces la sesión recibe un mensaje: sigue, en primer plano.
+- **La entrega, el informe y las respuestas** (D-111):
+  - **La CI de cada PR se mira tras toda entrega `pr`**, con `localCi` o sin él. Con una en rojo la línea no dice «entregado»: propone el `FIX-<n>`. Una que sigue corriendo se vuelve a mirar en el siguiente evento o con la siguiente palabra de la persona (`ciPending`). Y `detect.md` lee en qué sistema corre cada job: si no es el de esta máquina, propone un gate `ci` en ese sistema, o `localCi`.
+  - **`reviewSkillsByPath`**, por repo: una skill de review que solo cargan las partes cuyos archivos, según el plan o la propuesta, casan con un glob.
+  - **`scripts/report.mjs`** rehace la cabecera, «Cost», «Observations» y «What needed you» del informe desde los archivos del run y los transcripts, y deja el resto igual, byte a byte. Lo que no puede saber lo dice. Una sesión que hizo varias partes se cobra a cada una desde su mensaje de arranque.
+  - **Toda respuesta de la persona tiene regla**: la que no tiene una propia sigue la general de `answer.md` («any other wait»). Su palabra se atiende en ese turno, nada hecho se repite, y el run sigue o dice qué espera.
 
 ## El estado de una pausa
 
