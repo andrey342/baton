@@ -2053,8 +2053,18 @@ function remindsEventSkill(before, after, ev) {
   return startedAt(before) === null && startedAt(after) !== null;
 }
 
-/** The `set` of an event that writes `waiting`, whole or its `kind`: the wait's own writes (`waiting.step`, `waiting.push`) are not. */
-const writesWaiting = (ev) => isObj(ev) && isObj(ev.set) && ('waiting' in ev.set || 'waiting.kind' in ev.set);
+/** The `set` of an event that writes `waiting`, whole, its `kind` or its card: the wait's own writes (`waiting.step`, `waiting.push`) are not. */
+const writesWaiting = (ev) => isObj(ev) && isObj(ev.set) && ['waiting', 'waiting.kind', 'waiting.taskId'].some((k) => k in ev.set);
+
+/**
+ * The last event that writes a wait for a start, or -1. Any path of it counts, its `waiting.push` too: a silent
+ * wait of 0.6.0 is told `pushDue`, and must not end as pushed with the run still going. Not in a run left
+ * `paused`, whose wait is held until it resumes: there only a wait written anew counts.
+ */
+function lastStartWait(state, events) {
+  if (!isObj(state.waiting) || state.waiting.kind !== 'start') return -1;
+  return events.findLastIndex((ev) => writesWaiting(ev) || (state.status !== 'paused' && isObj(ev) && isObj(ev.set) && Object.keys(ev.set).some((k) => k.startsWith('waiting.'))));
+}
 
 /** Whether an event sends the start of that part: its `session` event, a `next` whose message is counted, or the subagent's. */
 function startsPartOf(ev, partId) {
@@ -2103,8 +2113,7 @@ function liveCandidates(state) {
 function startChainOf(state, events) {
   if (state.version !== 2) return null;
   const waiting = isObj(state.waiting) ? state.waiting : null;
-  const wrote = events.findLastIndex(writesWaiting);
-  if (wrote !== -1 && waiting && (waiting.kind !== 'start' || waiting.taskId)) return null;
+  if (events.some(writesWaiting) && waiting && (waiting.kind !== 'start' || waiting.taskId)) return null;
   const stopped = [];
   events.forEach((ev, n) => {
     if (!isObj(ev) || !isObj(ev.trace) || ev.trace.start !== 'refused') return;
@@ -2112,7 +2121,8 @@ function startChainOf(state, events) {
     // A session opened ahead that was refused holds nothing: its part starts at its turn (D-92).
     if ((state.parts || []).find((p) => p.id === part)?.status !== 'pending') stopped.push({ part, n });
   });
-  if (wrote !== -1 && waiting) stopped.push({ part: waiting.part ?? state.current, n: wrote });
+  const wrote = lastStartWait(state, events);
+  if (wrote !== -1 && !waiting.taskId) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   if (!stopped.some(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)))) return null;
   return { steps: startChainSteps(state), sessions: liveCandidates(state) };
 }
@@ -2185,8 +2195,7 @@ function startBelowOf(state, ev) {
  * already answered may stay in it.
  */
 function refuseSilentStartWait(state, events) {
-  if (!events.some(writesWaiting) || !isObj(state.waiting) || state.waiting.kind !== 'start') return;
-  if (state.status === 'waiting') return;
+  if (state.status === 'waiting' || lastStartWait(state, events) === -1) return;
   const chain = state.waiting.taskId ? null : { steps: startChainSteps(state), sessions: liveCandidates(state) };
   const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
   throw new StateError(

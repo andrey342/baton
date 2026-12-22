@@ -2510,3 +2510,30 @@ test('pushDue: a machine stop that a delegation decides sends no push, and its s
   assert.equal(asked.pushDue, undefined);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).waiting.push, NOW);
 });
+
+test('a silent wait of 0.6.0 does not end as pushed with the run still going (1b, 15a, D-103)', () => {
+  const r1 = r1State();
+  const push = { event: 'update', set: { 'waiting.push': '$now' } };
+  // r1's wait as 0.6.0 left it: the run going, the wait for the start in it, no push.
+  const crossed = { ...r1, waiting: { kind: 'start', question: 'on your next message', since: R1_AT } };
+  assert.ok(applyTo(crossed, { event: 'update', wake: true }, R1_AT).pushDue);
+  assert.throws(() => applyTo(crossed, push, R1_AT), (e) => /leaves the run "reopened": write "status": "waiting"/.test(e.message) && /When the app will not start it/.test(e.errors.join('\n')));
+  // With the status it lacked, it is a wait like any other, with the chain.
+  const said = applyTo(crossed, { event: 'update', set: { status: 'waiting', 'waiting.push': '$now' } }, R1_AT);
+  assert.deepEqual([said.status, said.pushDue, Boolean(said.startChain)], ['waiting', undefined, true]);
+  // The part started, or the person's answer, clears it.
+  applyTo(crossed, { event: 'session', part: 'FIX-2', session: { id: 'local_f1', name: 'baton-demo-f1' }, sent: 1, trace: { start: 'message' }, set: { waiting: null } }, R1_AT);
+  applyTo(crossed, { event: 'update', person: 'sigue', set: { status: 'running', waiting: null } }, R1_AT);
+  // A pause holds the wait, by the person (moved to `paused.waiting`) or by the usage limit (left where it is), and resumes it.
+  const pause = (waiting, extra) => ({ event: 'update', set: { status: 'paused', paused: { at: '$now', from: 'reopened', parts: ['FIX-2'], next: null, held: [], waiting: crossed.waiting, reason: 'person' }, ...waiting }, parts: { 'FIX-2': { status: 'paused' } }, ...extra });
+  applyTo(crossed, pause({ waiting: null }, { person: 'para' }), R1_AT);
+  const held = applyEvent(crossed, pause({}), { now: R1_AT });
+  const out = applyTo(held, push, R1_AT);
+  assert.deepEqual([out.status, out.startChain, out.pushDue], ['paused', undefined, undefined]);
+  applyTo(held, { event: 'update', person: 'continúa', set: { status: 'waiting', waiting: { ...crossed.waiting, push: '$now' }, paused: null }, parts: { 'FIX-2': { status: 'working' } } }, R1_AT);
+  applyTo(held, { event: 'update', person: 'continúa', set: { status: 'running', waiting: null, paused: null }, parts: { 'FIX-2': { status: 'working' } } }, R1_AT);
+  // Another wait's paths are left alone, and do not hide the chain of a refused start in the same list.
+  const asks = applyEvent(r1, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'FIX-2' } } }, { now: R1_AT });
+  assert.equal(applyTo(asks, push, R1_AT).startChain, undefined);
+  assert.ok(applyTo(asks, [{ event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, push], R1_AT).startChain);
+});
