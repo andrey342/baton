@@ -7,7 +7,7 @@
 // session spent, so the report's cost per role is computed here, the way docs/analysis/scripts/
 // fase4a-cost.py computed fase4a's: every assistant message of the run's transcripts and of their
 // subagents, counted once (by message.id) and priced by its model at the official per-token price
-// (prompts/models.md). The result is an equivalent API price in USD, not what a subscription paid.
+// (prompts/model-data.md). The result is an equivalent API price in USD, not what a subscription paid.
 //
 // Which transcripts: under --projects (the app's projects folder, ~/.claude/projects), each top-level
 // <id>.jsonl changed since the run started whose title (its custom-title or agent-name record) is
@@ -34,10 +34,10 @@ import { runId } from './state.mjs';
 export class UsageError extends Error {}
 
 // USD per million tokens: input, output and cache read (Anthropic's Pricing page, read 2026-12-22;
-// prompts/models.md). Matched on the model id, most specific first; `opus` and `sonnet` hold for 5.5
-// and 5.6, `fable` and `mythos` for version 5. A cache write costs 1.25 times the input (two times
-// for a one-hour write, which the usage splits out). Haiku 5.5 costs five times more when the
-// request's prompt passes 100K tokens.
+// the table of prompts/model-data.md, which model-data.test.mjs compares with this one). Matched on
+// the model id, most specific first; `opus` and `sonnet` hold for 5.5 and 5.6, `fable` and `mythos`
+// for version 5. A cache write costs 1.25 times the input (two times for a one-hour write, which the
+// usage splits out). Haiku 5.5 costs five times more when the request's prompt passes 100K tokens.
 export const PRICES = [
   ['fable-5-2', { in: 8, out: 40, read: 0.2 }],
   ['mythos-5-2', { in: 8, out: 40, read: 0.2 }],
@@ -261,7 +261,7 @@ export function usage(state, opts = {}) {
     .map((p) => p.id);
   const total = Object.values(roles).reduce((s, b) => s + b.usd, 0);
   return {
-    prices: 'prompts/models.md, official prices read 2026-12-22; equivalent API price, not what a subscription paid',
+    prices: 'prompts/model-data.md, official prices read 2026-12-22; equivalent API price, not what a subscription paid',
     total: Math.round(total * 100) / 100,
     roles: Object.fromEntries(Object.entries(roles).map(([k, b]) => [k, round(b)])),
     parts: Object.fromEntries(Object.entries(parts).map(([id, p]) => [id, { transcripts: p.transcripts, ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'transcripts').map(([k, b]) => [k, round(b)])) }])),

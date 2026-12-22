@@ -212,6 +212,7 @@ test('answer.md names the rule of each kind of waiting the script takes, in file
 // Each row of the table, by words of what waits that only it has, and the first file it names, the one that asks.
 const ROWS = [
   ['`question` of a part', 'below'], ['`question` of the session of the delivery or the close', 'below'], ['`question` with `finalReview`', 'deliver.md'],
+  ['a row of it on Fable', 'start.md'],
   ['`pause` before a part', 'below'], ['`pause` with `inside`', 'below'],
   ['stopped twice or gone', 'stops.md'], ['the run folder not writable', 'stops.md'], ['a part whose own result is', 'stops.md'],
   ['a start the app refused', 'start.md'], ["a check of a part's `done`", 'done.md'], ['a message the app refused', '/baton:event'],
