@@ -2218,10 +2218,26 @@ test('a wait for a start that leaves the run going is refused, with the chain in
   assert.throws(() => applyTo(r1, { event: 'update', set: { 'waiting.kind': 'start' } }, R1_AT), /leaves the run "reopened"/);
   // The status may come in another event of the list, or be there already.
   applyTo(r1, [R1_WRITE, { event: 'update', set: { status: 'waiting' } }], R1_AT);
-  // A list that waits and then goes on in a later event was not silent.
-  applyTo(r1, [{ event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'FIX-2', taskId: null } } }, { event: 'update', set: { status: 'running' } }], R1_AT);
+  // What counts is how the list leaves the run: a wait that a later event undoes by its status alone is refused, and one it clears is not.
+  const wait = { event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'FIX-2', taskId: null } } };
+  assert.throws(() => applyTo(r1, [wait, { event: 'update', set: { status: 'running' } }], R1_AT), /leaves the run "reopened"/);
+  applyTo(r1, [wait, { event: 'update', set: { status: 'running', waiting: null } }], R1_AT);
   // A waiting already answered that stayed in the state does not block what comes after it.
   applyTo({ ...r1, waiting: { kind: 'start', part: 'FIX-2', taskId: 'task_1' } }, { event: 'update', wake: true }, R1_AT);
+});
+
+test('a wait for a start is refused in a run still paused: the usage limit\'s scheduled wake (1b, D-103)', () => {
+  const LIMIT = '2026-12-04T09:20:00Z';
+  let s = delegate(r1State(), 'usage-limit-wake');
+  s = applyEvent(s, { event: 'update', set: { status: 'paused', paused: { at: '$now', from: 'reopened', parts: ['FIX-2'], next: null, held: [], waiting: null, reason: 'usage-limit', resumeAt: '2026-12-04T10:00:00Z' } }, parts: { 'FIX-2': { status: 'paused' } } }, { now: LIMIT });
+  s = applyEvent(s, { event: 'update', set: { scheduledWake: { id: 'cron_1', resumeAt: '2026-12-04T10:00:00Z', wakeAt: '2026-12-04T10:05:00Z', scheduledAt: '$now', status: 'scheduled', endedAt: null, why: null } } }, { now: LIMIT });
+  // The wake's first write leaves the run paused; then the app refuses the part's start in that automatic turn.
+  const file = fileOf(s);
+  const at = { now: new Date('2026-12-04T10:05:10Z') };
+  assert.equal(applyFile(file, { event: 'update', wake: true, set: { 'scheduledWake.status': 'fired', 'scheduledWake.endedAt': '$now' }, trace: { origin: 'scheduled' } }, at).status, 'paused');
+  const silent = { event: 'update', part: 'FIX-2', set: { waiting: { kind: 'start', part: 'FIX-2', taskId: null } }, trace: { origin: 'scheduled', start: 'refused' } };
+  assert.throws(() => applyFile(file, silent, at), /leaves the run "paused": write "status": "waiting"/);
+  assert.equal(applyFile(file, { ...silent, set: { ...silent.set, status: 'waiting', paused: null }, parts: { 'FIX-2': { status: 'working' } } }, at).status, 'waiting');
 });
 
 test('the writes the skills order around a wait pass as they are written there (1, D-103)', () => {

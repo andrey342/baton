@@ -2171,20 +2171,21 @@ function startBelowOf(state, ev) {
 }
 
 /**
- * A wait for a part's start is an escalation (1b, D-103): the list that writes it writes
- * `status: "waiting"` too, or the run is waiting already (a card proposed again), or paused. Without it
- * the run goes on as "running" and nobody is told. The other kinds are left alone: three routes
+ * A wait for a part's start is an escalation (1b, D-103): a list that writes it leaves the run "waiting",
+ * by its own `status` or because the run was waiting already (a card proposed again). In any other status,
+ * "paused" included (the scheduled wake's turn, whose first write leaves it so), nobody is told: a pause
+ * keeps the wait it found in `paused.waiting`, and never writes `waiting`. The other kinds are left alone: three routes
  * write one with another status on purpose (a pause for the usage limit, a `pull` that failed on a
  * delivered run, the local CI's comment). Read on the events, not on the state alone, since a `waiting`
  * already answered may stay in it.
  */
 function refuseSilentStartWait(state, events) {
   if (!events.some(writesWaiting) || !isObj(state.waiting) || state.waiting.kind !== 'start') return;
-  if (['waiting', 'paused'].includes(state.status) || events.some((ev) => isObj(ev.set) && ev.set.status === 'waiting')) return;
+  if (state.status === 'waiting') return;
   const chain = state.waiting.taskId ? null : { steps: START_CHAIN, sessions: liveCandidates(state) };
   const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
   throw new StateError(
-    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told; nothing was written`,
+    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, when the part has started); nothing was written`,
     chain ? [...chain.steps, sessions] : [],
   );
 }
