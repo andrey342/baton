@@ -2371,6 +2371,9 @@ test('archiveDue: the sessions due and not archived, by session, after every app
   assert.equal(summary({ status: 'running', worker: { sessionId: 'local_w' }, archiveSessions: true }).archiveDue, undefined);
   // A run stopped and closed: the part left unfinished is not said, since the state cannot tell its session is idle.
   assert.deepEqual(applyTo({ ...base(), status: 'stopped' }, { event: 'update', set: { closedAt: '$now' } }, AT).archiveDue.sessions.map((x) => x.part), ['A', 'B', 'C']);
+  assert.equal(applyTo({ ...base({ archiveSessions: false }), status: 'stopped' }, { event: 'update', set: { closedAt: '$now' } }, AT).archiveDue, undefined);
+  // The person's yes to archive at the close, in the same `set`.
+  assert.deepEqual(applyTo({ ...base({ archiveSessions: false }), status: 'stopped' }, { event: 'update', set: { archiveSessions: true, closedAt: '$now' } }, AT).archiveDue.sessions.map((x) => x.part), ['A', 'B', 'C']);
   // The close: the last one too, and the plan's one session.
   const closed = (extra, f = () => {}) => { const s = base(extra); ended(s); f(s); return applyTo({ ...s, status: 'delivered', current: null, delivery: { mode: 'branch' } }, { event: 'update', set: { closedAt: '$now' } }, AT).archiveDue?.sessions.map((x) => x.part); };
   assert.deepEqual(closed(), ['A', 'B', 'C', 'D']);

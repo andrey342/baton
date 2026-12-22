@@ -1269,7 +1269,7 @@ D-59, D-60 and D-62 stay open.
 | the refusal of 1b | a list that writes `waiting` with `kind: "start"` (whole or by its path) and leaves the run in any status but `waiting`, `paused` included (the usage limit's scheduled wake starts from there). It is in `applyFile`, over the whole list | a refused start with no `waiting` written (0.7's item 1 (e)) |
 | `coordinator` (2c) | a `session` with an id and `trace.start` `start_session` or `create_session`, without `coordinator` or without its `effort`. A chat whose `get_session` fails or gives no effort writes `"unknown"`, which passes and compares with nothing | the start itself, already made: it corrects the ceiling of the next one |
 | `startBelow` (2c) | `startEffort` below both the row's effort and `coordinator.effort` | a start that leaves `startEffort` out, or an effort whose name it does not know |
-| `archiveDue` (5) | by session, not by part, what "Archiving sessions" says is due | the app: it trusts `session.archived`. A run of 0.2, and a part a stopped run left unfinished |
+| `archiveDue` (5) | by session, not by part, what "Archiving sessions" says is due | the app: it trusts `session.archived`. A run of 0.2, and in a stopped run the session of the part left unfinished and any opened ahead for a part still `pending`: `/baton:status` close names them |
 | `inventory`, `batches` (11) | that the answer is given, and holds | whether the call ran: only the transcript shows it |
 | `pushDue` (15a) | a `waiting`, whatever the run's status, with no `push` | a question that leaves no `waiting` (`userReview`, D-94), and whether the push reached anyone |
 
