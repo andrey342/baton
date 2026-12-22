@@ -237,6 +237,7 @@ export function addressesIn(line, testDomains) {
     if (line[end] === ':' && end + 1 < line.length && !/\s/.test(line[end + 1])) continue;
     if (line.slice(0, m.index).endsWith('://')) continue;
     const addr = m[0].replace(/^[._%+-]+/, '').replace(/[.-]+$/, '');
+    if (addr.startsWith('@')) continue; // nothing before the @: a diff's `+@AGENTS.md` (D-105)
     const domain = addr.slice(addr.indexOf('@') + 1);
     const last = domain.split('.').pop().toLowerCase();
     if (FILE_SUFFIXES.has(last)) continue;

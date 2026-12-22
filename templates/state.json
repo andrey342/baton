@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "pluginVersion": "0.6.0",
+  "pluginVersion": "0.6.1",
   "upgrades": [
-    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.6.0", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
+    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.6.1", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
   ],
   "run": "example",
   "plan": "docs/plans/example.md",
@@ -50,19 +50,19 @@
   "parts": [
     {
       "id": "P1", "title": "First piece", "repos": ["root"], "status": "done",
-      "implementer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Steps prescribed by the plan; a mistake is cheap", "actual": { "model": "claude-sonnet-5-5", "effort": "medium", "at": "2026-11-01T10:06:00Z" } },
+      "implementer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Steps prescribed by the plan; a mistake is cheap", "actual": { "model": "claude-sonnet-5-6", "effort": "medium", "at": "2026-11-01T10:06:00Z" } },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Mechanical part" },
       "critic": null, "weight": "S", "uses": [], "pauses": [],
       "session": { "id": "local_…", "name": "baton-example-p1", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "root": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36" }, "endSha": { "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
       "startedAt": "2026-11-01T10:06:00Z", "doneAt": "2026-11-01T11:00:00Z",
-      "rounds": 2, "criticRounds": 0, "criticReviewRounds": 0, "verdict": "OK", "logged": 1, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
-      "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-5", "deviations": [] },
+      "rounds": 2, "criticRounds": 0, "criticReviewRounds": 0, "verdict": "OK", "inventory": { "exit": 0, "applies": true }, "supervisorDecisions": 0, "rows": 1, "retries": 0, "replanned": false, "resultAt": "2026-11-01T10:59:40Z",
+      "verified": { "at": "2026-11-01T11:00:00Z", "clean": true, "reviewerModel": "claude-sonnet-5-6", "deviations": [] },
       "reviewerUsage": [{ "round": "r1", "usd": 0.84, "tokens": null, "cli": false }, { "round": "r2", "usd": null, "tokens": null, "cli": false }]
     },
     {
       "id": "P2", "title": "Next piece", "repos": ["backend", "root"], "status": "working",
-      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: security and a public contract (§3)", "actual": { "model": "claude-opus-5-5", "effort": "medium", "at": "2026-11-01T11:01:00Z" } },
+      "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: security and a public contract (§3)", "actual": { "model": "claude-opus-5-6", "effort": "medium", "at": "2026-11-01T11:01:00Z" } },
       "reviewer": { "model": "opus", "effort": "high", "skills": [], "reason": "One step above the implementer on a risky part" },
       "critic": { "model": "opus", "effort": "high", "skills": [], "reason": "Independent acceptance of the contract" },
       "weight": "L", "uses": ["docker-stack"],
@@ -70,7 +70,7 @@
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "…/<session>.jsonl", "archived": false, "archiveTries": 0 },
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
-      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []
+      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []
     },
     {
       "id": "P3", "title": "Last piece", "repos": ["root"], "status": "pending", "pauseBefore": true, "pauseStep": "check the staging login page by hand", "pauseDeliver": ["backend"],
@@ -82,7 +82,7 @@
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Documentation" },
       "critic": null, "weight": "M", "uses": [], "pauses": [],
       "session": null, "startSha": null, "endSha": null, "startedAt": null, "doneAt": null,
-      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "logged": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null
+      "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null
     }
   ],
   "current": "P2",

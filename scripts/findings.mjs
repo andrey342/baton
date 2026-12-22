@@ -2,7 +2,7 @@
 // baton's register of review findings across plans (proposal 53, D-74).
 //
 //   node findings.mjs log <run folder> <part> <findings.jsonl> --plan <run id>
-//        [--final <repo>[,<repo>…]] [--question <result file>]
+//        --state <runDir>/state.json [--final <repo>[,<repo>…]] [--question <result file>]
 //   node findings.mjs repeated <findings.jsonl> [<findings.jsonl> ...] [--min <n>]
 //
 // `log` reads every `review-<part>-r<n>.md`, `critic-<part>-r<n>.md` and
@@ -15,6 +15,9 @@
 // result file (`status: question`), escalated to the person, as a line of category `question`.
 // A line already in the file is not written again, so `log` can run at every event; a final,
 // audit or question line is known by its file, so a part-less final round is logged once.
+// The register is the one of the run's state, the `findings.jsonl` of the folder that holds the
+// run's folder: with another path, or without a `--state` that exists, `log` writes nothing, says
+// the good path and exits 2 (D-105), so the caller repeats the call with it.
 // A register with a line that is not JSON stops `log` with exit 1 before anything is written.
 // `repeated` counts each category once per plan over every file given and prints the
 // categories found in `--min` plans or more (2 by default). A file that does not exist
@@ -25,6 +28,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export class FindingsError extends Error {}
+/** A call to repeat with other arguments, not a broken register: exit 2. */
+export class CallError extends FindingsError {}
 
 /** A time as baton writes it: UTC, to the second. */
 const iso = (date) => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -184,6 +189,22 @@ export function readRegister(file) {
   return lines;
 }
 
+/** A file's path with its folder's links resolved: the file itself may not exist yet. */
+const inRealFolder = (file) => path.join(realPath(path.dirname(path.resolve(file))), path.basename(file));
+
+/** The register of a run, from its state file: `<runsDir>/<run>/state.json` gives `<runsDir>/findings.jsonl`. */
+export function registerOf(stateFile) {
+  return path.join(path.dirname(path.dirname(path.resolve(stateFile))), 'findings.jsonl');
+}
+
+/** Stops a `log` whose register is not the one of the run's state (r1-kit-ia logged 66 findings in another, D-105). */
+function checkRegister(registerFile, stateFile) {
+  if (!stateFile) throw new CallError('log needs --state <runDir>/state.json, the state file of the run: nothing was written ("Logging findings" in /baton:event)');
+  if (path.basename(stateFile) !== 'state.json' || !fs.existsSync(stateFile)) throw new CallError(`--state ${stateFile} is not a run's state.json: nothing was written; give <runDir>/state.json ("Logging findings" in /baton:event)`);
+  const good = registerOf(stateFile);
+  if (!samePath(inRealFolder(registerFile), inRealFolder(good))) throw new CallError(`${registerFile} is not the findings register of this run: nothing was written. Repeat the call with ${good} ("Logging findings" in /baton:event)`);
+}
+
 // A line written by 0.3 has no `kind`: it was a review's. A line with a `source` (an audit's or a
 // final review's batch, a question) is known by its file, whatever part logged it (D-86).
 const keyOf = (l) => (l.source
@@ -261,7 +282,7 @@ export function repeated(files, { min = 2 } = {}) {
 // ---------------------------------------------------------------- the command line
 
 const USAGE = `usage:
-  node findings.mjs log <run folder> <part> <findings.jsonl> --plan <run id> [--final <repo>[,<repo>…]] [--question <result file>]
+  node findings.mjs log <run folder> <part> <findings.jsonl> --plan <run id> --state <runDir>/state.json [--final <repo>[,<repo>…]] [--question <result file>]
   node findings.mjs repeated <findings.jsonl> [<findings.jsonl> ...] [--min <n>]`;
 
 export function main(argv) {
@@ -270,8 +291,8 @@ export function main(argv) {
     const opts = {};
     const args = [];
     for (let n = 0; n < rest.length; n += 1) {
-      if (['--plan', '--min', '--final', '--question'].includes(rest[n])) {
-        if (rest[n + 1] === undefined) throw new FindingsError(`${rest[n]} needs a value\n${USAGE}`);
+      if (['--plan', '--state', '--min', '--final', '--question'].includes(rest[n])) {
+        if (rest[n + 1] === undefined) throw new (rest[n] === '--state' ? CallError : FindingsError)(`${rest[n]} needs a value\n${USAGE}`);
         opts[rest[n].slice(2)] = rest[n + 1];
         n += 1;
       } else if (rest[n].startsWith('--')) {
@@ -281,6 +302,7 @@ export function main(argv) {
       }
     }
     if (cmd === 'log' && args.length === 3) {
+      checkRegister(args[2], opts.state);
       const final = opts.final ? opts.final.split(',').map((r) => r.trim()).filter(Boolean) : [];
       process.stdout.write(`${JSON.stringify(logPart(args[0], args[1], args[2], opts.plan, { final, question: opts.question ?? null }))}\n`);
       return 0;
@@ -295,7 +317,7 @@ export function main(argv) {
     return 2;
   } catch (e) {
     process.stderr.write(e instanceof FindingsError ? `${e.message}\n` : `${e.stack || e}\n`);
-    return 1;
+    return e instanceof CallError ? 2 : 1;
   }
 }
 

@@ -85,6 +85,8 @@ export const WAKE_AFTER_RESET_MS = 5 * 60 * 1000;
 // The rows of 0.6 that are off until the person delegates them by name (D-99): a bet until their probe is measured.
 export const USAGE_LIMIT_WAKE = 'usage-limit-wake';
 export const WAKE_CAP = 'wake-cap';
+// Emptying a live session before it takes a part (L10, D-100): off in the same way.
+export const LIVE_SESSION_CLEAR = 'live-session-clear';
 // start_session, the card, a message to a live session of the run, create_session, the implementer
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
@@ -109,7 +111,7 @@ const SESSION_NAME_MAX = 24;
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'inventory', 'batches']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -121,6 +123,18 @@ export class StateError extends Error {
 /** The current time, UTC, to the second: 2026-12-03T14:00:00Z. */
 export function nowIso(date = new Date()) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+/**
+ * Whether a version is `min` or later, compared number by number. A state that names no version (written
+ * before 0.6) is older than any: what a new version demands holds from its `upgrade` event on (D-103).
+ */
+export function atLeast(version, min) {
+  const of = (v) => (typeof v === 'string' ? /^(\d+)\.(\d+)\.(\d+)/.exec(v) : null)?.slice(1).map(Number) ?? null;
+  const [a, b] = [of(version), of(min)];
+  if (!a || !b) return false;
+  const n = a.findIndex((x, k) => x !== b[k]);
+  return n === -1 || a[n] > b[n];
 }
 
 /** A state that 0.5 started: it has `coordinatorEvents` (D-86), as one of 0.3.1 has `coordinators`. */
@@ -1116,6 +1130,33 @@ function switchCoordinator(state, coordinator, now) {
   state.coordinator = { sessionId: coordinator.sessionId, model: coordinator.model ?? null, effort: coordinator.effort ?? null };
 }
 
+const INVENTORY_SHAPE = '{ "exit": 0 | 1 | 2, "applies": true | false }, with "counted": <the rows you counted> for exit 2, and "accepted": "<the person\'s words>" for exit 1';
+
+/**
+ * `inventory` and `batches` of a `done` (11, D-103): the exit code and `applies` of the two calls the
+ * coordinator makes itself, `batches.mjs inventory` (check 3b, or 3d's with --after) and `batches.mjs
+ * check` (3c). `applies: false` and exit 0 hold. Exit 1 sends the part back, so it is done only on the
+ * person's words (`accepted`). Exit 2 is the script unable to read: the inventory needs the count made by
+ * hand (`counted`), the audit batches do not. It checks that the answer is said, not that the call ran.
+ * Returns the fields to keep on the part. An older state is asked for nothing.
+ */
+function checkDoneChecks(ev, id, required) {
+  const out = {};
+  for (const [key, title] of [['inventory', '"The inventory" (check 3b)'], ['batches', '"The audit batches" (check 3c)']]) {
+    const v = ev[key];
+    if (isObj(v)) out[key] = structuredClone(v);
+    if (!required || (key === 'batches' && (v === undefined || v === null))) continue;
+    const where = `${title}, in the checks of a "done" in /baton:event`;
+    const refuse = (why) => { throw new StateError(`part ${id}: ${why}. "${key}" is what \`batches.mjs ${key === 'batches' ? 'check' : 'inventory'}\` answered: ${key === 'batches' ? INVENTORY_SHAPE.replace(' "counted": <the rows you counted> for exit 2, and', '') : INVENTORY_SHAPE} (${where})`); };
+    if (!isObj(v)) refuse(`"done" needs "${key}"`);
+    if (v.applies === false) continue;
+    if (![0, 1, 2].includes(v.exit)) refuse(`"${key}.exit" is the call's exit code, 0, 1 or 2; got ${JSON.stringify(v.exit)}`);
+    if (v.exit === 1 && (typeof v.accepted !== 'string' || !v.accepted.trim())) refuse(`"${key}" with exit 1 does not hold, so the part goes back to its session, or to the person the second time; it is done only with "accepted", their words`);
+    if (key === 'inventory' && v.exit === 2 && !isCount(v.counted)) refuse('"inventory" with exit 2 could not be checked: count the rows by hand and give "counted"');
+  }
+  return out;
+}
+
 // `trace` goes to events.jsonl, and since 0.5 also decides (D-86): `origin` and `turn` whether an
 // event of the person's turn is taken (its `turn` goes into the presses entry), `start` the part's
 // `startedAt` at a `next`. It never enters the state otherwise.
@@ -1216,7 +1257,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       }
     }
     s.parts = (s.parts || []).map((p) => {
-      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, ...p };
+      const part = { status: 'pending', session: null, startSha: null, endSha: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, verified: null, ...p };
       newPartFields(part);
       return part;
     });
@@ -1334,6 +1375,12 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const part = findPart(s, ev.part, 'session');
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
+    // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
+    // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
+    const how = isObj(ev.trace) ? ev.trace.start : null;
+    if ((how === 'start_session' || how === 'create_session') && given.id && atLeast(s.pluginVersion, '0.6.1') && !(isObj(ev.coordinator) && typeof ev.coordinator.effort === 'string' && ev.coordinator.effort.trim())) {
+      throw new StateError(`a "session" event with "start": "${how}" needs "coordinator": { "sessionId", "model", "effort" }, this chat's as get_session gives them now, and, beside it, "startEffort": the effort the start asked for ("Started" in "The next part's session" of /baton:event); this chat's effort is the ceiling of a start. When get_session fails, or gives no effort, write "effort": "unknown", never an earlier reading`);
+    }
     // A card's session is adopted at its first event, after it started: `createdAt` is its creation
     // time as get_session gives it, the moment the part's start went out (D-86).
     if (ev.createdAt !== undefined) {
@@ -1359,6 +1406,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       if (already + 1 > s.openAhead) throw new StateError(`openAhead is ${s.openAhead}: ${already} part(s) already hold a session opened ahead (D-92)`);
       opened = { openedBy: by, openedAt: now };
     }
+    // A part already done takes the session that does the delivery's or the close's work (D-104), and stays as it
+    // ended: its `startedAt`, and the model it ran on. That session's own model is written beside its id.
+    const ofPart = part.status !== 'done' || (sessionIdOf(part) === given.id && !part.implementer?.actual && !(s.closing?.sessions ?? []).includes(given.id));
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
       const before = sessionIdOf(p);
@@ -1368,7 +1418,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     }
     if (ev.actual !== undefined) {
       if (!isObj(ev.actual) || typeof ev.actual.model !== 'string') throw new StateError('"actual" needs { model, effort } as get_session gives them');
-      part.implementer = { ...(part.implementer || {}), actual: { model: ev.actual.model, effort: ev.actual.effort ?? null, at: now } };
+      const actual = { model: ev.actual.model, effort: ev.actual.effort ?? null, at: now };
+      if (ofPart) part.implementer = { ...(part.implementer || {}), actual };
+      else part.session.actual = actual;
     }
   }
 
@@ -1396,10 +1448,13 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     let usage = null;
     if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
     else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
+    // What the coordinator's own two calls of batches.mjs answered (11, D-103), required from 0.6.1 on.
+    const checks = checkDoneChecks(ev, part.id, atLeast(s.pluginVersion, '0.6.1'));
     newPartFields(part);
     // The part's done releases what it holds (D-95).
     releaseHolder(s, part.id, '"done"');
     if (usage !== null) part.reviewerUsage = usage;
+    Object.assign(part, checks);
     part.status = 'done';
     part.endSha = ev.endSha;
     part.rounds = ev.rounds;
@@ -1457,6 +1512,11 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       guard(k, PROTECTED, '"set"');
       setPath(s, k, v);
     }
+    // Only what this event writes: a value already stored never stops a run.
+    if (Object.keys(ev.set).some((k) => k === 'waiting' || k.startsWith('waiting.push')) && isObj(s.waiting) && !['string', 'undefined'].includes(typeof (s.waiting.push ?? undefined))) throw new StateError(PUSH_IS_STRING);
+    // A new question in the same `waiting` by its path (a `prep` pause's next step, a machine check's second file) needs its own push (15a, D-103).
+    const asked = isObj(state?.waiting) ? state.waiting : null;
+    if (asked && isObj(s.waiting) && 'push' in s.waiting && !('waiting' in ev.set) && !('waiting.push' in ev.set) && ['kind', 'part', 'step', 'file'].some((k) => asked[k] !== s.waiting[k])) delete s.waiting.push;
   }
   // The person's word cancels the usage limit's scheduled wake (L2, D-99): CronDelete first, then the
   // same STATE says so. A word that leaves it scheduled is refused, so the wake never resumes a run the person spoke in.
@@ -1480,6 +1540,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (!isObj(ev.push)) throw new StateError('"push" is an object of "dotted.path": value to append');
     for (const [k, v] of Object.entries(ev.push)) {
       guard(k, PROTECTED, '"push"');
+      if (k.startsWith('waiting.push')) throw new StateError(PUSH_IS_STRING);
       const list = getPath(s, k);
       if (list === undefined || list === null) setPath(s, k, [v]);
       else if (Array.isArray(list)) list.push(v);
@@ -1775,7 +1836,7 @@ function planSessionOf(s) {
 function addedPart(s, p, kind, now) {
   if (!isObj(p) || typeof p.id !== 'string' || !p.id) throw new StateError('each part added needs its "id"');
   if (!Array.isArray(p.repos) || p.repos.length === 0) throw new StateError(`part ${p.id} needs "repos": the repos it works in`);
-  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, logged: 0, verified: null, pauses: [], ...structuredClone(p) };
+  const part = { id: p.id, title: p.title ?? null, repos: p.repos, status: 'pending', session: null, startSha: null, endSha: null, startedAt: null, doneAt: null, rounds: 0, criticRounds: 0, criticReviewRounds: 0, verified: null, pauses: [], ...structuredClone(p) };
   part.status = 'pending';
   part.added = { kind, at: now };
   const shared = planSessionOf(s);
@@ -1963,6 +2024,10 @@ export function summary(state, { pluginVersion = loadedPluginVersion() } = {}) {
     ...(openReopening(state) ? { reopened: openReopening(state).at } : {}),
     // Who holds each resource (D-95), so a part's pool item is read here for its start message.
     ...(heldLocks(state) ? { locks: heldLocks(state) } : {}),
+    // The sessions to archive, not archived yet (5, D-103).
+    ...(archiveDueOf(state).length ? { archiveDue: { why: ARCHIVE_DUE, sessions: archiveDueOf(state) } } : {}),
+    // A wait with no push said (15a, D-103).
+    ...(isObj(state.waiting) && !(typeof state.waiting.push === 'string' && state.waiting.push) ? { pushDue: `"waiting" (kind "${state.waiting.kind ?? '?'}") has no "push": ${PUSH_DUE}` } : {}),
   };
 }
 
@@ -1975,6 +2040,208 @@ function heldLocks(state) {
     out[name] = held.filter(isObj).map((h) => `${h.holder}${h.item ? `:${h.item}` : ''}${isObj(h.lent) ? ` lent at ${h.lent.pause}` : ''}`);
   }
   return Object.keys(out).length ? out : null;
+}
+
+// ---------------------------------------------------------------- what the script reminds (0.6.1, D-103)
+//
+// A coordinator may have lost the skills' text (a compaction cuts it), and what this script prints or
+// refuses always reaches it. So each reminder names the field, its shape and the section that asks for it.
+
+// The one rule of loading /baton:event, in the words the skills say it.
+const EVENT_SKILL = 'Before the first event\'s reads, load /baton:event with the Skill tool. It counts as loaded only when its text came from that tool and does not end in the notice that it was truncated; a Read of a piece of it does not count. When it is cut, Read the section the event asks for before deciding.';
+// The ways a `session` event starts its part (D-81): `subagent` has no session, and `refused` started nothing.
+const SESSION_STARTS = ['start_session', 'card', 'message', 'create_session'];
+
+/** Whether an event starts the wait for a session's turn end, which /baton:event reads: `launch`, `next`, `reopen`, or a `session` that starts its part. */
+function remindsEventSkill(before, after, ev) {
+  if (['launch', 'next', 'reopen'].includes(ev.event)) return true;
+  if (ev.event !== 'session') return false;
+  if (isObj(ev.trace) && SESSION_STARTS.includes(ev.trace.start)) return true;
+  const startedAt = (s) => (s?.parts || []).find((p) => p.id === ev.part)?.startedAt ?? null;
+  return startedAt(before) === null && startedAt(after) !== null;
+}
+
+/** The `set` of an event that writes `waiting`, whole, its `kind` or its card: the wait's own writes (`waiting.step`, `waiting.push`) are not. */
+const writesWaiting = (ev) => isObj(ev) && isObj(ev.set) && ['waiting', 'waiting.kind', 'waiting.taskId'].some((k) => k in ev.set);
+
+/**
+ * The last event that writes a wait for a start, or -1. Any path of it counts, its `waiting.push` too: a silent
+ * wait of 0.6.0 is told `pushDue`, and must not end as pushed with the run still going. Not in a run left
+ * `paused`, whose wait is held until it resumes: there only a wait written anew counts.
+ */
+function lastStartWait(state, events) {
+  if (!isObj(state.waiting) || state.waiting.kind !== 'start') return -1;
+  return events.findLastIndex((ev) => writesWaiting(ev) || (state.status !== 'paused' && isObj(ev) && isObj(ev.set) && Object.keys(ev.set).some((k) => k.startsWith('waiting.'))));
+}
+
+/** Whether an event sends the start of that part: its `session` event, a `next` whose message is counted, or the subagent's. */
+function startsPartOf(ev, partId) {
+  if (!isObj(ev) || ev.part !== partId) return false;
+  const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
+  if (start === 'refused') return false;
+  if (start === 'subagent') return true;
+  if (ev.event === 'session') return isObj(ev.session) && Boolean(ev.session.id);
+  return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
+}
+
+// What an archive_session, a clear_session or a set_session_* call carries in `session`, from the first one (D-104).
+const LABEL = '"session": the "label" that session\'s get_session gave in this turn';
+
+// The live session emptied before it takes a part (L10, D-100), said only with its row delegated by name.
+const clearFirst = (what, prompt) => ` The row "live-session-clear" is delegated: with the session taking the ${what}, clear_session on it, alone in its message, with the same "session", before the start message, which is then ${prompt}. A decisions.md row either way; refused, or in a chat without that tool, the ${what} goes without emptying`;
+const CLEAR_FOR_PART = `${clearFirst('part', 'the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md, and, when that session\'s folder is not the part\'s, the folder\'s sentences of "The cwd")')}, by a message that names its brief.`;
+const CLEAR_FOR_CLOSING = `${clearFirst('work', 'the whole prompt the refused session would have had')}.`;
+
+/**
+ * The start of a session for the close's work (D-104): a `-final`, `-ci`, `-steps` or `-close` session becomes the
+ * session of the last part, already done, with `closing.phase` set. A part's own start never has both. Null for a part's.
+ */
+function closingStart(state, partId) {
+  const phase = isObj(state.closing) ? state.closing.phase : null;
+  return phase && (state.parts || []).find((p) => p.id === partId)?.status === 'done' ? { part: partId, phase } : null;
+}
+
+// The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the
+// start itself. With `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing.
+function startChainSteps(state, part) {
+  const closing = closingStart(state, part);
+  const what = closing ? 'work' : 'part';
+  return [
+    (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in /baton:event). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : `Part ${part} has not started.`)
+      + ` What is left of "When the app will not start it" in /baton:event, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
+    `(2) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
+    `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
+      + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
+      + (closing
+        ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" };`
+        : ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };'),
+    `(4) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": null, "push": "$now" } }, with a push notification.`,
+  ];
+}
+
+/**
+ * The live sessions that may take a part (step 3 of the chain): the session of each part done, the
+ * last done first, that the state does not know as archived or replaced, and never a `-final` or
+ * `-close` one (0.6.0's words). A `-ci` or `-steps` one may take a part, a close step's FIX above all (D-104). Its
+ * get_session decides.
+ */
+function liveCandidates(state) {
+  const parts = (state.parts || []).filter(isObj);
+  const gone = new Set(parts.flatMap((p) => [...(Array.isArray(p.replacedSessions) ? p.replacedSessions : []), ...(p.session?.archived === true ? [sessionIdOf(p)] : [])]));
+  // By its name: 0.6.0 kept only a `-steps` session's id in `closing.sessions`.
+  const { run12 } = runId(String(state.run));
+  const neverAPart = (p) => [`baton-${run12}-final`, `baton-${run12}-close`].includes(p.session.name);
+  const seen = new Set();
+  return parts
+    .map((p, n) => ({ p, n }))
+    .filter(({ p }) => p.status === 'done' && sessionIdOf(p) !== null && !gone.has(sessionIdOf(p)) && !neverAPart(p))
+    .sort((a, b) => (Date.parse(b.p.doneAt) || 0) - (Date.parse(a.p.doneAt) || 0) || b.n - a.n)
+    .filter(({ p }) => !seen.has(sessionIdOf(p)) && seen.add(sessionIdOf(p)))
+    .map(({ p }) => ({ part: p.id, id: sessionIdOf(p), name: p.session.name ?? null }));
+}
+
+/**
+ * `startChain` (1a, D-103): what is left of the chain after a write that says the app refused a part's
+ * start (`trace.start: "refused"`), or that waits for a start with no card (`waiting.kind: "start"`
+ * without `taskId`). Null when a later event of the list starts the part, when the list took a card, or
+ * when it escalated something else (a message the app refused, held as `quota` or `blocked`). It also
+ * comes out after a wait well written, whose first two steps the state cannot show.
+ */
+function startChainOf(state, events) {
+  if (state.version !== 2) return null;
+  const waiting = isObj(state.waiting) ? state.waiting : null;
+  if (events.some(writesWaiting) && waiting && (waiting.kind !== 'start' || waiting.taskId)) return null;
+  const stopped = [];
+  events.forEach((ev, n) => {
+    if (!isObj(ev) || !isObj(ev.trace) || ev.trace.start !== 'refused') return;
+    const part = ev.part ?? state.current;
+    // A session opened ahead that was refused holds nothing: its part starts at its turn (D-92).
+    if ((state.parts || []).find((p) => p.id === part)?.status !== 'pending') stopped.push({ part, n });
+  });
+  const wrote = lastStartWait(state, events);
+  if (wrote !== -1 && !waiting.taskId) stopped.push({ part: waiting.part ?? state.current, n: wrote });
+  const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)));
+  if (!left) return null;
+  return { steps: startChainSteps(state, left.part), sessions: liveCandidates(state) };
+}
+
+// `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
+// `delivered` or as it was. A question that leaves no `waiting` is not seen here.
+const PUSH_DUE = 'when it asks the person, send the push notification and write "set": { "waiting.push": "$now" }, or "no tool" as its value in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set"); when a delegation decides this stop in this turn (the machine check), send none and write "set": { "waiting.push": "delegated" }';
+// `push` is also the event's field that appends to a list, so `"push": { "waiting.push": … }` would store one.
+const PUSH_IS_STRING = '"waiting.push" is a string, written with "set": { "waiting.push": "$now" } once the push notification is sent (or "no tool", or "delegated"), never with the event\'s "push", which appends to a list ("Escalating" in /baton:event)';
+const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each, with ' + LABEL + ', in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person\'s words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
+
+/**
+ * `archiveDue` (5, D-103): the sessions "Archiving sessions" says are due and the state does not know as
+ * archived. By session, not by part: a session several parts held is due with the last of them. It trusts
+ * what the coordinator wrote down, and never looks at the app.
+ *
+ * Before the close, a session is due once a part after its last one has started. Not yet: the last part's;
+ * the approved plan's last part's, though FIX parts or an addendum's (`added`) come after it; the one of the
+ * current part while the run is `closing`, a partial delivery included; and every one of a `per-plan` run. At
+ * the close (`closedAt`) all of them are. Never: a session at work, one opened ahead whose part has not
+ * started, one refused three times (`archiveTries`) or in use (`archiveInUse`), whose own rules say when they
+ * are tried, and none with `archiveSessions` false or in a run of 0.2, which has one session outside its parts.
+ */
+function archiveDueOf(state) {
+  if (state.version !== 2 || state.archiveSessions !== true || !Array.isArray(state.parts)) return [];
+  const closed = typeof state.closedAt === 'string';
+  if (!closed && state.sessions === 'per-plan') return [];
+  const parts = state.parts.filter(isObj);
+  const planLast = parts.findLastIndex((p) => !p.added);
+  const bySession = new Map();
+  parts.forEach((p, n) => {
+    if (sessionIdOf(p) !== null) bySession.set(sessionIdOf(p), [...(bySession.get(sessionIdOf(p)) || []), n]);
+  });
+  const due = [];
+  for (const [id, held] of [...bySession].sort((a, b) => a[1].at(-1) - b[1].at(-1))) {
+    const last = held.at(-1);
+    if (held.some((n) => parts[n].session.archived === true || parts[n].session.archiveInUse === true || (parts[n].session.archiveTries ?? 0) >= 3)) continue;
+    // Its last part done, and none of its parts at work or waiting for its start.
+    if (held.some((n) => parts[n].status !== 'done')) continue;
+    if (!closed) {
+      if (last === planLast || !parts.slice(last + 1).some((p) => p.startedAt)) continue;
+      if (state.status === 'closing' && held.some((n) => parts[n].id === state.current)) continue;
+    }
+    due.push({ part: parts[last].id, id, name: parts[last].session.name ?? null });
+  }
+  return due;
+}
+
+const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it as "Started" in "The next part\'s session" of /baton:event says, and ask the next start for the lower of its row\'s effort and this chat\'s.';
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * `startBelow` (2c, D-103): the effort the start asked for (`startEffort`) is below both the part's row and
+ * this chat's effort (`coordinator`, read in that turn). A row above the chat starts at the chat's, and is
+ * no lapse. An effort this list does not know compares with nothing.
+ */
+function startBelowOf(state, ev) {
+  if (ev.event !== 'session' || !isObj(ev.coordinator)) return [];
+  const row = state.parts.find((p) => p.id === ev.part)?.implementer?.effort;
+  const [asked, rowRank, chat] = [ev.startEffort, row, ev.coordinator.effort].map((e) => EFFORTS.indexOf(e));
+  if (asked === -1 || rowRank === -1 || chat === -1 || asked >= Math.min(rowRank, chat)) return [];
+  return [{ part: ev.part, startEffort: ev.startEffort, row, coordinator: ev.coordinator.effort }];
+}
+
+/**
+ * A wait for a part's start is an escalation (1b, D-103): a list that writes it leaves the run "waiting",
+ * by its own `status` or because the run was waiting already (a card proposed again). In any other status,
+ * "paused" included (the scheduled wake's turn, whose first write leaves it so), nobody is told: a pause
+ * keeps the wait it found in `paused.waiting`, and never writes `waiting`. The other kinds are left alone: three routes
+ * write one with another status on purpose (a pause for the usage limit, a `pull` that failed on a
+ * delivered run, the local CI's comment). Read on the events, not on the state alone, since a `waiting`
+ * already answered may stay in it.
+ */
+function refuseSilentStartWait(state, events) {
+  if (state.status === 'waiting' || lastStartWait(state, events) === -1) return;
+  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state, state.waiting.part ?? state.current), sessions: liveCandidates(state) };
+  const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
+  throw new StateError(
+    `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, once it has started); nothing was written`,
+    chain ? [...chain.steps, sessions] : [],
+  );
 }
 
 // ---------------------------------------------------------------- run id
@@ -2032,9 +2299,14 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   const stamp = nowIso(now);
   let next = state;
   const trace = [];
+  let startsPart = false;
+  const below = [];
   events.forEach((ev, n) => {
     try {
+      const before = next;
       next = applyEvent(next, ev, { now: stamp });
+      startsPart = startsPart || remindsEventSkill(before, next, ev);
+      below.push(...startBelowOf(next, ev));
       trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;
@@ -2043,8 +2315,13 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   });
   const errors = validateState(next, { now });
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
+  refuseSilentStartWait(next, events);
   writeAtomic(stateFile, next);
   const out = summary(next);
+  if (startsPart) out.eventSkill = EVENT_SKILL;
+  const chain = startChainOf(next, events);
+  if (chain) out.startChain = chain;
+  if (below.length) out.startBelow = { why: START_BELOW, starts: below };
   if (repaired.length) out.repaired = repaired.map((k) => `duplicate key kept once: ${k}`);
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
   const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');

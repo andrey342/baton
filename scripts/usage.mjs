@@ -12,10 +12,14 @@
 // Which transcripts: under --projects (the app's projects folder, ~/.claude/projects), each top-level
 // <id>.jsonl changed since the run started whose title (its custom-title or agent-name record) is
 // a part's session name or ends with " · <part>", and whose first lines name the run (its id, as the
-// start prompt's brief path holds it): every one found is that part's, a session the coordinator
-// replaced included. A part's `session.transcript`, when the state has it, is taken as is. The
-// coordinator's chats are found by their title (--coordinator-title, one per chat that led the run,
-// as get_session "self" gives it). --transcript adds any other file by hand. A subagent is in
+// start prompt's brief path holds it). One whose start names another run's folder first is that run's,
+// though it mentions this one: a later run reads the results of an earlier one. Every one found is that
+// part's, a session the coordinator replaced included. One for the close's work (`baton-<run12>-final`,
+// `-ci`, `-steps` or `-close`, or titled so, D-104) is the current part's, whose session it became, and a
+// `per-plan` run's one session is the first part's. A part's `session.transcript`, when the state has it,
+// is taken as is: it is one file, written down for that part. The coordinator's chats are found by their
+// title (--coordinator-title, one per chat that led the run, as get_session "self" gives it).
+// --transcript adds any other file by hand. A subagent is in
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
 // A review or Critic round run by `claude -p` on an exact model (D-91) is a process of its own, in none of
 // those transcripts: its USD, from the run's JSON, come from the part's `reviewerUsage` in the state, the
@@ -25,25 +29,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runId } from './state.mjs';
 
 export class UsageError extends Error {}
 
-// USD per million tokens: input, output and cache read (official, cached 2026-11-03; prompts/models.md).
-// Matched on the model id, most specific first. A cache write costs 1.25 times the input (two times
-// for a one-hour write, which the usage splits out). The cache
-// read of a model without an official one is 0.05 times its input, what the app's cost-state showed
-// in fase4a-fix. Haiku 5.5 costs five times more when the request's prompt passes 100K tokens.
+// USD per million tokens: input, output and cache read (Anthropic's Pricing page, read 2026-12-22;
+// prompts/models.md). Matched on the model id, most specific first; `opus` and `sonnet` hold for 5.5
+// and 5.6, `fable` and `mythos` for version 5. A cache write costs 1.25 times the input (two times
+// for a one-hour write, which the usage splits out). Haiku 5.5 costs five times more when the
+// request's prompt passes 100K tokens.
 export const PRICES = [
   ['fable-5-2', { in: 8, out: 40, read: 0.2 }],
   ['mythos-5-2', { in: 8, out: 40, read: 0.2 }],
-  ['fable', { in: 10, out: 50, read: 0.5 }],
-  ['mythos', { in: 10, out: 50, read: 0.5 }],
+  ['fable-5-1', { in: 10, out: 50, read: 0.25 }],
+  ['mythos-5-1', { in: 10, out: 50, read: 0.25 }],
+  ['fable', { in: 10, out: 50, read: 1 }],
+  ['mythos', { in: 10, out: 50, read: 1 }],
   ['opus', { in: 4, out: 20, read: 0.2 }],
   ['sonnet', { in: 2, out: 10, read: 0.1 }],
   ['haiku-4-5', { in: 1, out: 5, read: 0.1 }],
-  ['haiku', { in: 0.1, out: 0.5, read: 0.005 }],
+  ['haiku', { in: 0.1, out: 0.5, read: 0.01 }],
 ];
-const HAIKU_LONG = { in: 0.5, out: 2.5, read: 0.025 };
+const HAIKU_LONG = { in: 0.5, out: 2.5, read: 0.05 };
 const HAIKU_TIER = 100_000;
 const CACHE_WRITE = 1.25;
 const CACHE_WRITE_HOUR = 2;
@@ -85,15 +92,24 @@ function* lines(file) {
   }
 }
 
-/** The titles a transcript gave itself (custom-title, agent-name) and whether its first lines hold `needle`. */
-export function transcriptHead(file, needle = null) {
+/**
+ * The titles a transcript gave itself (custom-title, agent-name), whether its first lines hold `needle`, and the
+ * run whose folder its start names first: `<runs>/<run>/implementer.md` or `brief.md`, before the session's first
+ * answer, `runs` being the folder that holds the runs. Null when the start names none.
+ */
+export function transcriptHead(file, needle = null, runs = 'runs') {
   const titles = new Set();
+  const folder = new RegExp(`[\\\\/]${runs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]+([^\\\\/"'\`\\s<>]+)[\\\\/]+(?:implementer|brief)\\.md`);
   let named = needle === null;
+  let run = null;
+  let started = false;
   const text = fs.readFileSync(file, 'utf8');
   let n = 0;
   for (const l of text.split('\n')) {
     if (n++ >= HEAD_LINES) break;
     if (!named && l.includes(needle)) named = true;
+    if (l.includes('"type":"assistant"')) started = true;
+    if (!started && run === null) run = folder.exec(l)?.[1] ?? null;
     if (!l.includes('"custom-title"') && !l.includes('"agent-name"')) continue;
     try {
       const d = JSON.parse(l);
@@ -101,7 +117,7 @@ export function transcriptHead(file, needle = null) {
       if (typeof d.agentName === 'string') titles.add(d.agentName);
     } catch { /* a torn line */ }
   }
-  return { titles: [...titles], named };
+  return { titles: [...titles], named, run };
 }
 
 function candidates(projects, since) {
@@ -118,6 +134,35 @@ function candidates(projects, since) {
     }
   }
   return out;
+}
+
+// A part's session name, as the start gave it: the state's is the close's session once that one took its place (D-104).
+function startName(state, part) {
+  try { return runId(String(state.run), { part: part.id }).session; } catch { return null; }
+}
+
+/**
+ * The part a session with no part of its own counts in: one for the close's work (D-104), the current part; a
+ * `per-plan` run's one session, the first part. Null for any other, and for another run's: its name holds this
+ * run's id, and the plan's title is this run's. The title is compared only when the start names no run folder,
+ * since the coordinator shortens it («R1 kit IA» for «R1 — La capa mínima…»).
+ */
+function runSession(state, head, parts) {
+  const run = String(state.run);
+  let run12;
+  try { ({ run12 } = runId(run)); } catch { return null; }
+  const ours = (name, names, title) => (name === undefined || names.includes(name))
+    && (head.run !== null || title === undefined || typeof state.title !== 'string' || title === state.title);
+  for (const t of head.titles) {
+    const close = /^(?:baton-(.+)-|baton · (.+) · )(?:final|ci|steps|close)$/.exec(t);
+    if (close) {
+      if (ours(close[1], [run12], close[2])) return state.current ?? parts.at(-1)?.id ?? null;
+      continue;
+    }
+    const plan = state.sessions === 'per-plan' ? /^(?:baton-(.+)|baton · (.+))$/.exec(t) : null;
+    if (plan && ours(plan[1], [run, run12], plan[2])) return parts[0]?.id ?? null;
+  }
+  return null;
 }
 
 /** Which transcripts belong to whom: [{ file, role: 'coordinator'|'implementer', part }]. */
@@ -137,13 +182,18 @@ export function findTranscripts(state, { projects = null, coordinatorTitles = []
     if (typeof t === 'string' && fs.existsSync(t)) add(t, 'implementer', p.id);
   }
   const files = candidates(projects, state.startedAt);
+  const run = state.run ? String(state.run) : null;
+  const runs = typeof state.runDir === 'string' ? path.basename(path.dirname(state.runDir)) : '';
   for (const file of files) {
-    const head = transcriptHead(file, state.run ? String(state.run) : null);
+    const head = transcriptHead(file, run, runs || 'runs');
     if (!head.titles.length) continue;
     if (head.titles.some((t) => coordinatorTitles.includes(t))) { add(file, 'coordinator'); continue; }
     if (!head.named) continue;
-    const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t.endsWith(` · ${p.id}`)));
-    if (part) add(file, 'implementer', part.id);
+    // Another run's session that mentions this one: a part's id, and a name cut to 12 characters, repeat between runs.
+    if (run !== null && head.run !== null && head.run !== run) continue;
+    const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t === startName(state, p) || t.endsWith(` · ${p.id}`)));
+    const id = part ? part.id : runSession(state, head, parts);
+    if (id) add(file, 'implementer', id);
   }
   return found;
 }
@@ -211,7 +261,7 @@ export function usage(state, opts = {}) {
     .map((p) => p.id);
   const total = Object.values(roles).reduce((s, b) => s + b.usd, 0);
   return {
-    prices: 'prompts/models.md, official prices cached 2026-11-03; equivalent API price, not what a subscription paid',
+    prices: 'prompts/models.md, official prices read 2026-12-22; equivalent API price, not what a subscription paid',
     total: Math.round(total * 100) / 100,
     roles: Object.fromEntries(Object.entries(roles).map(([k, b]) => [k, round(b)])),
     parts: Object.fromEntries(Object.entries(parts).map(([id, p]) => [id, { transcripts: p.transcripts, ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'transcripts').map(([k, b]) => [k, round(b)])) }])),
