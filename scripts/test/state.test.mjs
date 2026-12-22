@@ -2175,7 +2175,7 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.deepEqual(out.startChain.sessions, [{ part: 'FIX-1', id: 'local_f1', name: 'baton-demo-f1' }]);
   const steps = out.startChain.steps.join('\n');
   assert.match(steps, /"When the app will not start it" in skills\/event\/start\.md[\s\S]*the card[\s\S]*own_initiative[\s\S]*a live session of the run takes the part[\s\S]*only with the card refused and no session left to take it, wait/);
-  assert.match(steps, /"status": "waiting", "waiting": \{ "kind": "start", "part": "<part>", "taskId": null/);
+  assert.match(steps, /"status": "waiting", "waiting": \{ "kind": "start", "part": "FIX-2", "taskId": null/);
   // Read without the skill in front: the row comes before the message, and each dictated wait carries its push.
   const [head, card, live, alone] = out.startChain.steps;
   // The section's own numbers, 2 to 4; what is left after a wait well written; and the order with the other reminders.
