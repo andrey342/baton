@@ -105,6 +105,8 @@ const waitingLine = (id) => `baton-result: waiting-monitor · part ${id}`;
 // message: r0's P2 ended three turns in 26 seconds, so the second in a row says nothing yet about the message (D-109).
 export const NO_BLOCK_MAX = 4;
 export const NO_BLOCK_MS = 5 * 60 * 1000;
+// And no second message under a minute after the last one, while the session runs (D-109).
+export const NO_BLOCK_GAP_MS = 60 * 1000;
 // start_session, the card, a message to a live session of the run, create_session, the implementer
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
@@ -1581,9 +1583,10 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   }
   if (ev.wake === true) s.wakesSinceUser = (s.wakesSinceUser ?? 0) + 1;
   if (ev.monitor !== undefined) countMonitorWait(s, ev, now);
-  if (ev.noBlock !== undefined) countNoBlock(s, ev);
+  if (ev.noBlock !== undefined) countNoBlock(s, ev, now);
   // Any other turn end that wakes this chat breaks the row: a `reviewing` says that the session goes on.
-  else if (ev.wake === true && ev.monitor === undefined) delete s.parts?.find((p) => isObj(p) && p.id === s.current)?.noBlock;
+  // It may be another session's, since it names no part: the five minutes still count from the first message.
+  else if (ev.wake === true && ev.monitor === undefined) breakRow(s.parts?.find((p) => isObj(p) && p.id === s.current));
   if (ev.sent !== undefined) {
     if (!Number.isInteger(ev.sent)) throw new StateError('"sent" is a whole number of messages or starts');
     // A part's start by message that the app refused (`sent` < 0 with `trace.start: "refused"`) never
@@ -1711,15 +1714,26 @@ function countMonitorWait(s, ev, now) {
 }
 
 /**
- * `noBlock` (D-109): the turn ends in a row with no new result and no line. `{ n, asked, askedAt }`: how many, the
- * messages that asked for the block, and when the first went out. None of them is silent: each message opens a turn
- * whose end wakes this chat, so a session that really stopped is always asked again or escalated.
+ * `noBlock` (D-109): the turn ends in a row with no new result and no line. `{ n, asked, askedAt, sentAt }`: how many, how
+ * many of them were asked about, and when the first message and the last went out; `skipped`, the `n` that came under a
+ * minute after a message. None is silent for a session that really stopped: each message opens a turn whose end wakes
+ * this chat, and a skipped one is asked about when `get_session` shows the session idle.
  */
-function countNoBlock(s, ev) {
+function countNoBlock(s, ev, now) {
   if (ev.noBlock !== true) throw new StateError('"noBlock" is true for a turn end with no new result, with its "part" (step 2 of /baton:event)');
   const part = atWorkPart(s, ev, 'noBlock');
   const old = isObj(part.noBlock) ? part.noBlock : { n: 0, asked: 0, askedAt: null };
   part.noBlock = { ...old, n: old.n + 1 };
+  const last = Math.max(...[old.sentAt, part.monitorWait?.askedAt].map((t) => (typeof t === 'string' ? Date.parse(t) : 0)));
+  if (Date.parse(now) - last < NO_BLOCK_GAP_MS) part.noBlock.skipped = part.noBlock.n;
+}
+
+/** The row of turn ends with no result is broken, and the times of its messages are kept. */
+function breakRow(part) {
+  if (!isObj(part?.noBlock)) return;
+  const { askedAt, sentAt } = part.noBlock;
+  if (askedAt) part.noBlock = { n: 0, asked: 0, askedAt, sentAt };
+  else delete part.noBlock;
 }
 
 /** The part of a turn end with no result: at work, `current` while a phase of the delivery or the close is on (D-107), or one whose session was opened ahead, for `noBlock`. */
@@ -1744,14 +1758,23 @@ const otherWait = (state) => state.status === 'waiting' && isObj(state.waiting) 
 /** The part whose silence a pause keeps (`paused.waiting`) when this event decides that part's result, or null: the wait ended. */
 function keptSilenceEnded(before, ev) {
   const part = silentPart(isObj(ev.set?.paused) ? ev.set.paused : before?.paused);
-  return part !== null && decidedParts(ev).has(part) ? part : null;
+  return part !== null && decidedParts(before, ev).has(part) ? part : null;
 }
 
-/** The parts whose result this event decides: its `done`, or `resultAt` in its `parts`. */
-const decidedParts = (ev) => new Set([...(ev.event === 'done' ? [ev.part] : []), ...Object.entries(isObj(ev.parts) ? ev.parts : {}).filter(([, f]) => isObj(f) && f.resultAt).map(([id]) => id)]);
+/** Whether this event moves a phase on, and so decides its result: a step of the close ended, or `closing.phase` changed, or written in the turn that session's end opened. */
+function phaseDecided(before, ev) {
+  if (!isObj(before) || !phaseOn(before)) return false;
+  if (isObj(ev.closeStep) && ['done', 'skipped'].includes(ev.closeStep.status)) return true;
+  if (!isObj(ev.set)) return false;
+  const to = 'closing.phase' in ev.set ? ev.set['closing.phase'] : isObj(ev.set.closing) ? ev.set.closing.phase ?? null : undefined;
+  return to !== undefined && (to !== before.closing.phase || ev.wake === true);
+}
+
+/** The parts whose result this event decides: its `done`, `resultAt` in its `parts`, or `current`, whose phase it moves on. */
+const decidedParts = (before, ev) => new Set([...(ev.event === 'done' ? [ev.part] : []), ...(phaseDecided(before, ev) ? [before.current] : []), ...Object.entries(isObj(ev.parts) ? ev.parts : {}).filter(([, f]) => isObj(f) && f.resultAt).map(([id]) => id)]);
 
 /** Whether this event ends a wait on a session's silence by the result it decides, and not by a `waiting` of its own. */
-const endsSilence = (before, ev) => silentPart(before) !== null && decidedParts(ev).has(silentPart(before)) && !writesWaiting(ev);
+const endsSilence = (before, ev) => silentPart(before) !== null && decidedParts(before, ev).has(silentPart(before)) && !writesWaiting(ev);
 
 /**
  * The wait a session's silence raises (D-109): the escalation of `noBlock`, of `monitorWait`, and the watchdog's. It is
@@ -1760,9 +1783,10 @@ const endsSilence = (before, ev) => silentPart(before) !== null && decidedParts(
  * The person's answer ends it too, and then the counts start again: a later silence is asked and escalated anew.
  */
 function settleSilence(before, s, ev, now) {
-  const decided = decidedParts(ev);
+  const decided = decidedParts(before, ev);
   for (const id of decided) {
     const part = s.parts?.find((p) => isObj(p) && p.id === id);
+    if (part) for (const k of ['monitorWait', 'noBlock']) delete part[k];
     if (part?.stalled && !(isObj(ev.parts?.[id]) && 'stalled' in ev.parts[id])) part.stalled = null;
   }
   const was = silentPart(before);
@@ -1773,7 +1797,7 @@ function settleSilence(before, s, ev, now) {
       throw new StateError(`waiting.noResult: part ${w.part}'s result is decided, so its session is not silent: write "waiting": null, or the wait that result raises, with no "noResult" (D-109)`);
     }
     // Written again for the same silence only with the same question: with another, it asks something else.
-    const same = was === w.part ? w.question === before.waiting.question : part && silenceDue(part, Date.parse(now));
+    const same = was === w.part ? w.question === before.waiting.question : part && silenceDue(part, w.question, Date.parse(now));
     if (part && same && !decided.has(w.part) && !registerHolds(w) && w.noResult === undefined) w.noResult = true;
   }
   // The same wait, kept by a pause: «continúa» asks it no more.
@@ -1784,7 +1808,7 @@ function settleSilence(before, s, ev, now) {
   if (was === null) return;
   if (endsSilence(before, ev)) {
     if (silentPart(s) === was) s.waiting = null;
-    if (s.status === 'waiting') s.status = phaseOn(before) ? 'closing' : 'running';
+    if (s.status === 'waiting') s.status = phaseOn(before) && s.closing?.phase ? 'closing' : 'running';
   } else if (silentPart(s) !== was) {
     const part = s.parts?.find((p) => isObj(p) && p.id === was);
     if (!part) return;
@@ -1793,8 +1817,11 @@ function settleSilence(before, s, ev, now) {
   }
 }
 
-/** Whether a part's own counts say that its session's silence is the person's now. */
-const silenceDue = (part, at) => Boolean(part.stalled) || (noBlockDue(part) && noBlockOver(part.noBlock, at))
+/** The question of a silence, as `next` and the watchdog's rule word it, in English or Spanish: it tells that wait from another `blocked` of a part with `stalled`. */
+const SILENCE_ASKED = /without a result|sin (un |ningún )?resultado/i;
+
+/** Whether a part's own counts, or its `stalled` with that question, say that its session's silence is the person's now. */
+const silenceDue = (part, question, at) => (Boolean(part.stalled) && SILENCE_ASKED.test(question ?? '')) || (noBlockDue(part) && noBlockOver(part.noBlock, at))
   || (isObj(part.monitorWait) && Boolean(part.monitorWait.askedAt) && monitorWaitOver(part.monitorWait, at));
 
 /**
@@ -1807,7 +1834,7 @@ function messageEndsWaits(s, ev, now) {
   if (!part) return;
   const theirs = ev.person !== undefined || ev.trace?.origin === 'person';
   if (noBlockDue(part) && !theirs && ev.event === 'update') {
-    part.noBlock = { n: part.noBlock.n, asked: part.noBlock.n, askedAt: part.noBlock.askedAt ?? now };
+    part.noBlock = { n: part.noBlock.n, asked: part.noBlock.n, askedAt: part.noBlock.askedAt ?? now, sentAt: now };
     return;
   }
   delete part.noBlock;
@@ -1816,8 +1843,8 @@ function messageEndsWaits(s, ev, now) {
   else delete part.monitorWait;
 }
 
-/** Whether a turn end with no result is escalated and not asked again: the fourth in a row, or 5 minutes from the first message. */
-const noBlockOver = (w, at) => w.n >= NO_BLOCK_MAX || (typeof w.askedAt === 'string' && at - Date.parse(w.askedAt) >= NO_BLOCK_MS);
+/** Whether a turn end with no result is escalated and not asked again: the fourth in a row, or 5 minutes from the first message and not the first of its row. */
+const noBlockOver = (w, at) => w.n >= NO_BLOCK_MAX || (w.n > 1 && typeof w.askedAt === 'string' && at - Date.parse(w.askedAt) >= NO_BLOCK_MS);
 
 /** Whether the last turn end with no result has not been asked about yet. */
 const noBlockDue = (part) => isObj(part?.noBlock) && part.noBlock.asked < part.noBlock.n;
@@ -2315,7 +2342,7 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
   const current = (state.parts || []).find((p) => p.id === state.current);
   // The part this event counted, then the current one, then one opened ahead; a quiet one only for its own turn end.
   const asking = [(state.parts || []).find((p) => p.id === noBlockOfPart), current, ...(state.parts || []).filter(openedAhead)]
-    .find((p) => noBlockDue(p) && (p.id === noBlockOfPart || !noBlockQuiet(state, p, at)));
+    .find((p) => noBlockDue(p) && (p.id === noBlockOfPart || (!noBlockQuiet(state, p, at) && p.noBlock.skipped !== p.noBlock.n)));
   return {
     ok: true,
     run: state.run,
@@ -2350,10 +2377,15 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
 const ASKED_ALREADY = 'the run already waits on the person for this session\'s silence ("waiting.noResult"): send nothing and push nothing. The quiet row of "Turn ends that need no reads" in /baton:event, and no more: the session\'s next result ends the wait.';
 
 /** What is said when the run waits on the person for something else: one question at a time. */
-const ASKED_ANOTHER = (wait) => `the run already waits on the person for something else ("waiting" of kind "${wait.kind}"), and that question is never replaced: escalate nothing and send nothing. The quiet row of "Turn ends that need no reads" in /baton:event, and no more: once it is answered, a turn end like this one escalates.`;
+const ASKED_ANOTHER = (wait) => `the run already waits on the person for something else ("waiting" of kind "${wait.kind}"), and that question is never replaced: escalate nothing and send nothing. The quiet row of "Turn ends that need no reads" in /baton:event, and no more: once it is answered, a turn end like this one goes on.`;
 
 /** The escalation of a session's silence, with the exact wait (D-109). */
-const escalateSilence = (id) => `send no other. Escalate, with the session's link, its last words and the buttons «Start a new session for ${id}» / «I'll look at it» ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md), in a STATE with no "wake" (this turn end is counted): "set": { "status": "waiting", "waiting": { "kind": "blocked", "part": "${id}", "noResult": true, "question": "<as asked>", "push": "$now" } }.`;
+const escalateSilence = (id, says) => `send no other. Escalate, with the session's link, its last words and the buttons «Start a new session for ${id}» / «I'll look at it» ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md), in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: "set": { "status": "waiting", "waiting": { "kind": "blocked", "part": "${id}", "noResult": true, "question": "Part ${id}'s session ${says} without a result. Start a new session for it, or will you look at it?", "push": "$now" } }, the question in the conversation's language.`;
+
+/** A message to the part's session or, with the quota at its hold, the wait that holds it ("The message quota" in /baton:event). */
+const sendOrHold = (state, id, message, row) => (quotaOf(state) === 'hold'
+  ? `the message to the part's session is held, since the quota is at its hold ("The message quota" in /baton:event): send nothing. Escalate, in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: "set": { "status": "waiting", "waiting": { "kind": "quota", "part": "${id}", "held": "<the message below, whole>", "question": "Nine messages or wakes since your last word: the app needs one from you to let baton go on.", "push": "$now" } }, with the button «Continuar». The message: "${message}"`
+  : `in this turn, SendMessage to the part's session: "${message}" With it, STATE "update" with "part": "${id}", "sent": 1, "rows": 1 and no "wake" (this turn end is counted), and one decisions.md row, in place of the quiet one: "obs: ${row}".`);
 
 /** `delivery.localCi`'s list of repos, `red` or `pending`; a state from before the lists has the pending ones in `checks`. */
 function ciList(state, what) {
@@ -2416,7 +2448,7 @@ function monitorWaitOf(state, part, at) {
   const w = part.monitorWait;
   const asked = silentPart(state) === part.id;
   const due = monitorWaitOver(w, at);
-  const other = due && Boolean(w.askedAt) && otherWait(state);
+  const other = due && (Boolean(w.askedAt) || quotaOf(state) === 'hold') && otherWait(state);
   const over = due && !asked && !other;
   const minutes = MONITOR_WAIT_MS / 60000;
   return {
@@ -2430,24 +2462,28 @@ function monitorWaitOf(state, part, at) {
       : !over
         ? `work of the session's own runs: answer and escalate nothing. The silence ends at ${w.askedAt ? '' : `the turn end ${MONITOR_WAIT_MAX} in a row, or at `}the first ${minutes} minutes after "since".`
       : w.askedAt
-        ? `${minutes} minutes of that line since "since", and the message to go on in the foreground went out already ("askedAt"): ${escalateSilence(part.id)}`
-        : `the silence is over. In this turn, SendMessage to the part's session: "baton · part ${part.id}: go on, in the foreground: wait for that work inside your turn, with a command that blocks until it ends, never with the turn ended (rule 9 of implementer.md), and end with your baton-result block." With it, STATE "update" with "part": "${part.id}", "sent": 1, "rows": 1 and no "wake" (this turn end is counted), and a decisions.md row "obs: ${w.n} turn ends with its own work running; told to go on in the foreground".`,
+        ? `${minutes} minutes of that line since "since", and the message to go on in the foreground went out already ("askedAt"): ${escalateSilence(part.id, `has said for ${minutes} minutes that its own work still runs,`)}`
+        : `the silence is over: ${sendOrHold(state, part.id, `baton · part ${part.id}: go on, in the foreground: wait for that work inside your turn, with a command that blocks until it ends, never with the turn ended (rule 9 of implementer.md), and end with your baton-result block.`, `${w.n} turn ends with its own work running; told to go on in the foreground`)}`,
   };
 }
 
-/** Whether a turn end with no result sends nothing: the person was asked already, or, past the limit, is asked something else, or its part, opened ahead, has its start message still to come. */
-const noBlockQuiet = (state, part, at) => silentPart(state) === part.id || ((openedAhead(part) || otherWait(state)) && noBlockOver(part.noBlock, at));
+/** Whether a turn end with no result sends nothing: the person was asked already, or, past the limit, is asked something else, or its part, opened ahead, has its start message still to come. The quota's hold is a limit too. */
+const noBlockQuiet = (state, part, at) => silentPart(state) === part.id || ((openedAhead(part) || otherWait(state)) && (noBlockOver(part.noBlock, at) || quotaOf(state) === 'hold'));
+
+/** What about half of 159 real turn ends with no block were (D-109). */
+const REVIEWER_OUT = 'If a reviewer or a Critic of yours has not given its verdict yet, that block is the one with `status: reviewing`.';
 
 /** What a turn end with no result asks of this turn: the message once more, the escalation, or nothing (D-109). */
 function noBlockOf(state, part, at) {
   const w = part.noBlock;
   const quiet = noBlockQuiet(state, part, at);
   const over = noBlockOver(w, at) && !quiet;
+  const recent = !quiet && !over && w.skipped === w.n;
   // One told to go on in the foreground is not offered the line again; one opened ahead has no work of its own yet.
   const line = openedAhead(part) ? `Your part has not started: that block is \`status: waiting-start\` (rule 4 of implementer.md).`
-    : part.monitorWait?.askedAt ? 'Work of yours that still runs is waited for inside the turn.' : `If work of yours still runs (a Monitor, a background command), let the turn end with this line instead, first and alone in its paragraph, each time: ${waitingLine(part.id)}`;
+    : part.monitorWait?.askedAt ? `${REVIEWER_OUT} Other work of yours that still runs is waited for inside the turn.` : `${REVIEWER_OUT} If other work of yours still runs (a Monitor, a background command), let the turn end with this line instead, first and alone in its paragraph, each time: ${waitingLine(part.id)}`;
   return {
-    part: part.id, n: w.n, asked: w.asked, askedAt: w.askedAt, silent: quiet, escalate: over,
+    part: part.id, n: w.n, asked: w.asked, askedAt: w.askedAt, silent: quiet, escalate: over, ...(recent ? { recent } : {}),
     next: silentPart(state) === part.id
       ? ASKED_ALREADY
       : quiet && !openedAhead(part)
@@ -2455,8 +2491,8 @@ function noBlockOf(state, part, at) {
       : quiet
         ? `${w.asked} message(s) sent to a session opened ahead, whose part has not started: send nothing and escalate nothing, since nothing waits on it. The quiet row of "Turn ends that need no reads" in /baton:event; its start message opens its next turn, and the count starts again there.`
       : over
-        ? `${w.n} turn ends in a row with no result, ${w.asked} message(s) sent, the first at ${w.askedAt}: ${escalateSilence(part.id)}`
-        : `SendMessage to the part's session: "baton · part ${part.id}: end your turn with the baton-result block and save it as \`<the result file's name>\`. ${line}" With it, STATE "update" with "part": "${part.id}", "sent": 1 and "rows": 1 and no "wake" (this turn end is counted), and a decisions.md row "obs: turn end ${w.n} in a row with no result; asked for the block".`,
+        ? `${w.n} turn ends in a row with no result, and it was asked for one, the first time at ${w.askedAt}: ${escalateSilence(part.id, `has ended ${w.n} turns in a row`)}`
+        : `${recent ? `the last message went out under a minute ago, so this may be the end of a turn that had not read it. Call get_session for that session. With "isRunning": true, send nothing: the quiet row of "Turn ends that need no reads" in /baton:event, and no more. Idle, it stopped after that message: ` : ''}${sendOrHold(state, part.id, `baton · part ${part.id}: end your turn with the baton-result block and save it as \`<the result file's name>\`. ${line}`, `turn end ${w.n} in a row with no result; asked for the block`)}`,
   };
 }
 

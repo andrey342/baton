@@ -87,7 +87,7 @@ Fuente: `scripts/fase4a-cost.py`, ejecutado otra vez el 2026-12-03 con los preci
 |---|---|---|
 | Turnos del coordinador por origen | 76 fines de turno de sesiones, 63 avisos de subagente o tarea, 16 mensajes de otras sesiones y unos 45 mensajes escritos por la persona (19 en A y ~26 en C) | `scripts/fase4a-coordinator.py` |
 | Compactaciones del coordinador | 12 (6 en A, 6 en B y C). Ninguna perdió el estado: cada evento releía `state.json` | idem; [retro §4] |
-| Llamadas a `start_session` | 14: 10 sesiones arrancadas directamente y 1 por tarjeta (P5, 1 h 17 min de espera), con 3 rechazos | idem |
+| Llamadas a `start_session` | 14: 10 sesiones arrancadas directamente y 1 por tarjeta (P5, 1 h 18 min de espera), con 3 rechazos | idem |
 | Rechazos de arranque | P1, por `cwd` en un turno automático; P5, porque el turno lo abrió el mensaje de otra sesión; y una tarjeta el 05-11, con Remote Control | idem; [dec:78, 113, 118, 134] |
 | Mensajes a otras sesiones | 77, de ellos 7 respondidos «queued» | idem |
 | Despertares perdidos | 2 en A (P6, 59 min; P7, 48 min) [retro §4]. En C, el implementador se paró sin avisar el 03-11 y el 04-11, ~4 h 30 min sin resultado [dec:124]; y un «Q2 r3 listo» no llegó como mensaje [dec:104] | |
@@ -348,7 +348,7 @@ Fuente: el mensaje de su coordinador del 2026-11-11 y la fila de las 22:11:41Z d
 
 | # | Propuesta | Cambia | Evidencia |
 |---|---|---|---|
-| 40 | **Sesiones abiertas por adelantado:** en el turno de la persona que aprueba la tabla, el lanzamiento abre la sesión de cada parte (o de las siguientes N) con su modelo y esfuerzo, y les da un brief que dice «espera tu mensaje». Después, cada parte arranca con un `SendMessage`, que funciona en un turno automático. Esto resuelve el D-62 sin tarjetas ni Remote Control. De paso, el esfuerzo se aplica desde el primer turno de trabajo (la 18), porque el turno de espera es el primero. Hay que medir tres cosas: el coste de una sesión en espera, si caduca, y si un mensaje a una sesión en espera cuenta para la cuota de la 59 | `skills/run` (lanzamiento), `skills/event` («The next part's session»), con la 6 y la 18 | Funcionó en L10–L12. En los cuatro runs anteriores, los arranques rechazados costaron horas: P5 1 h 17 min, F2 17 min, 13 h 30 min en limites |
+| 40 | **Sesiones abiertas por adelantado:** en el turno de la persona que aprueba la tabla, el lanzamiento abre la sesión de cada parte (o de las siguientes N) con su modelo y esfuerzo, y les da un brief que dice «espera tu mensaje». Después, cada parte arranca con un `SendMessage`, que funciona en un turno automático. Esto resuelve el D-62 sin tarjetas ni Remote Control. De paso, el esfuerzo se aplica desde el primer turno de trabajo (la 18), porque el turno de espera es el primero. Hay que medir tres cosas: el coste de una sesión en espera, si caduca, y si un mensaje a una sesión en espera cuenta para la cuota de la 59 | `skills/run` (lanzamiento), `skills/event` («The next part's session»), con la 6 y la 18 | Funcionó en L10–L12. En los cuatro runs anteriores, los arranques rechazados costaron horas: P5 1 h 18 min, F2 17 min, 13 h 30 min en limites |
 
 Por último, un subagente analista no puede escribir los ficheros de un informe, por la política de la app. El brief de una retro tiene que pedirle el texto de vuelta y que lo guarde el chat que lo lanzó (con la 12).
 
