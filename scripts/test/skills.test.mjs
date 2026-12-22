@@ -428,9 +428,18 @@ test("what the usage limit's texts say and no other test held (review round 13 o
   assert.match(start, /One of the limit's own \(`decide\.paused`\) gets its wake now, as the rows below say, unless a word of theirs cancelled one in this pause\./);
   assert.match(start, /a call that fails, or prints no `decide`, is a `none` too/);
   assert.match(answer, /at a run already `paused` for the usage limit too, which makes the pause theirs \(`paused\.reason: "person"`\)/);
-  assert.match(answer, /\*\*Words of theirs that the limit cut before this chat handled them\*\*[^\n]*are still their answer: the app's continue handles them as theirs/);
   assert.match(answer, /With `by: "waiting"` their answer goes out all the same, and the line adds `decide\.say`; an answer that goes to no session[^\n]*`limit\.mjs` is called again after its STATE/);
   assert.match(skill, /\| any with the usage limit as `reason`; [^|]*\| `start\.md`, with those of its status \|/);
-  assert.match(skill, /the app's own «I hit my usage limit…» \| `resume\.md`, `answer\.md`; for the last two, `start\.md` in its place \|/);
+  // The route of the words the limit cut, whole: the row for the app's continue, the file it opens, its sentence, and the section that one names.
+  const row = /^\|[^|]*the app's own «I hit my usage limit…» \|([^|]*)\|$/m.exec(skill)?.[1] ?? '';
+  assert.match(row, /for the last two, `start\.md` in its place \(it says when `answer\.md` too\)/);
+  const [, file, section] = /no `person` \(\*\*but with words of theirs just before it that no STATE handled\*\*, those are their answer: Read `([^`]+)`, "([^"]+)"\)/.exec(start) ?? [];
+  const named = (texts[file] ?? '').split(/^## /m).find((s) => s.startsWith(`${section}\n`)) ?? '';
+  assert.match(named, /\*\*Words of theirs that the limit cut before this chat handled them\*\*[^\n]*are still their answer: the app's continue handles them as theirs, `person` and all/);
+  assert.match(texts['resume.md'], /\n\n   \*\*With `waiting` set\*\*, whatever the status: ask that question again/);
+  assert.match(texts['resume.md'], /\*\*Restarted already\*\*, the cause is the old text still in this chat: load `\/baton:event` again and use the scripts of the folder it names/);
+  // A pause keeps the register's own wait, and the part or the phase goes on beside it (round 14, F-4).
+  assert.match(texts['resume.md'], /`paused\.waiting` is its own question\*\* \([^\n]*a `noResult`, the findings register's own, whose question is of the register alone/);
+  assert.match(texts['resume.md'], /passed over here, and the findings register's own, asked beside the phase's message\)/);
   assert.match(skill, /`--person` at «sigue», `--app-continue` at the app's own message/);
 });

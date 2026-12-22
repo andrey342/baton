@@ -25,6 +25,13 @@ test('a path of the machine in every form a tool prints it: from the checkout, o
     '[a](C:/Users/Jo%20Doe/x.md)': '[a](~/x.md)',
     '-v /mnt/c/Users/Jo Doe/x:/y': '-v ~/x:/y',
     '-I/c/Users/Jo Doe/x': '-I~/x',
+    '-IC:/Users/Jo Doe/inc': '-I~/inc',
+    '-LC:\\Users\\ana\\lib': '-L~/lib',
+    '-IC:/Users/Jo Doe/src/shop/inc': '-Iinc',
+    // Docker Desktop's.
+    '/run/desktop/mnt/host/c/Users/Jo Doe/x': '~/x',
+    '/host_mnt/c/Users/ana/x': '~/x',
+    '-v /host_mnt/c/Users/Jo Doe/src/shop:/app': '-v .:/app',
     '-v/c/Users/Jo Doe/src/shop:/app': '-v.:/app',
     // As a share of the machine, or of WSL, whose account is another one.
     '\\\\localhost\\C$\\Users\\Jo Doe\\src\\shop\\a.js': 'a.js',

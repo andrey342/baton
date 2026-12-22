@@ -32,8 +32,9 @@
 // window, holds no work to go on with: cut or not, nothing is paused or sent, and the question stands. That is so for
 // every `kind` but two: `start`, whose session was not there yet (one that is there took the card), and a wait on the
 // session's own silence (`noResult`), which the limit explains. Nor does the findings register's own (`blocked`, with
-// `findings: "none"`) hold a part that went on: one with no result since the last message (`resultAt`, `lastSentAt`).
-// `say` is what the line adds there, null with nothing to add: that an answer sent before the reset takes effect after
+// `findings: "none"` and nothing `held`) hold a part that went on: one with no result since the last message
+// (`resultAt`, `lastSentAt`).
+// `say` is what the line adds there, null with nothing to add and in a run `paused`, where an answer is kept and not sent: that an answer sent before the reset takes effect after
 // it, and that the cut turn was the person's own, in the session's window, with work in it. The second is seen only when
 // the app marked their words as a person's (`origin`), as it often does not, and never right after another limit's cut,
 // where the app's own continue carries that mark too.
@@ -44,6 +45,7 @@
 // A record more than 5 minutes earlier than the state's `lastSentAt` is from before the last message: no limit now.
 // `lastSentAt` is the run's, not the part's, and is the time of its STATE: a STATE that goes out late, or for another session's
 // message, makes a limit still standing read as old, `limit: true` beside `do: "none"`, and the watchdog's message follows.
+// An answer sent within those 5 minutes, which the limit let open no turn, gets after the reset a «continue» on top: harmless.
 // --said is the reset that the event or the person gives; it counts only with no transcript found.
 //
 // A run already `paused`: `paused` says whose the pause is (`person` or `usage-limit`; null in any other run), and
@@ -184,8 +186,11 @@ function utcTime(s) {
 // A `reason` that is the limit, as `implementer.md` words it or as a session did («usage limit reached before …»), and never one that only mentions it.
 const LIMIT_REASON = /^\W*(?:(?:(?:paused|stopped|blocked|cut|interrupted) (?:by|for|on|at)|hit|reached) )?(?:(?:the|my|your|account(?:['’]s)?|app['’]s|session|5-hour|weekly|fable(?:['’]s)?) )*(?:usage[- ]limit\b|(?:session|5-hour|weekly|fable(?:['’]s)?) limit(?=\W*(?:$|reached|hit|resets|·|,|;)))|^\W*(?:(?:se (?:ha )?)?(?:alcanz|agot)\S+ )?(?:el )?l[ií]mite (?:de uso|semanal)\b|^\W*you['’]ve (?:hit|reached) your [^·]*limit\b/i;
 
-// One that names something else's limit: «usage limit of the GitHub API», «session limit reached on the staging database», «usage-limit tests fail».
-const OTHER_LIMIT = /^(?:(?!limit|l[ií]mite).)*(?:limit(?:(?: (?:was|is|has been))? (?:reached|hit|exceeded))?(?: (?:of|on(?= the )) (?!(?:(?:the|this|my|your|our) )?(?:account|app|session|plan|subscription|claude|fable|opus|sonnet|haiku|model|review|reviewer|critic|round|first|second|third|last|way|\d+)\b)|[- ](?:tests?|pauses?|wake|checks?)\b)|l[ií]mite (?:de uso|semanal)(?: \S+ado)? del? (?!(?:(?:la|mi|tu|esta|este) )?(?:cuenta|app|sesi[oó]n|plan|claude|fable|opus|sonnet|haiku|modelo|\d)))/i;
+// The few things whose own limit those words may name («usage limit of the GitHub API», «session limit reached on the staging database»,
+// «usage-limit tests fail»). Any other wording is the account's: a run that waits for nothing costs more than a call too many.
+const THINGS = '(?:APIs?|GitHub|GitLab|npm|Vercel|Netlify|Cloudflare|AWS|Azure|Docker|OpenAI|Supabase|Stripe|CI|runners?|registry|databases?|DB|Postgres|Redis|servers?|memory|RAM|disk|storage|bandwidth|CPU|deploy(?:ment)?s?|requests?|connections?|registro|bases? de datos|servidor(?:es)?|memoria|disco|almacenamiento|despliegues?|peticiones|conexiones)';
+const WORK = '(?![\\p{L}\\p{N}_]|[ -](?:review|audit|critic|round|part|call|batch|step|phase|pass|work)|[\'’]s (?:review|audit|part|call))';
+const OTHER_LIMIT = new RegExp(`^(?:(?!limit|l[ií]mite).)*(?:limit(?:[- ]tests?(?!\\p{L})|(?: (?:was|is|has been))?(?: (?:reached|hit|exceeded))? (?:of (?:(?:the|this|our|my|your) )?|on the )(?:(?!claude|anthropic)[^\\s,;:.·()]+ )?${THINGS}${WORK})|l[ií]mite (?:de uso|semanal)(?: \\S+ado)? (?:del |(?:de|en) (?:(?:la|el|los|las) )?)(?:(?!claude|anthropic)[^\\s,;:.·()]+ )?${THINGS}${WORK})`, 'iu');
 
 const PHASE_FILES = { review: ['final'], deliver: ['deliver'], 'local-ci': ['ci'], close: ['after-merge', 'close'] };
 
@@ -194,8 +199,8 @@ function phaseOf(state, part) {
   return state?.closing?.phase && state.current === part?.id && part.status === 'done' ? state.closing.phase : null;
 }
 
-/** The turn's new result: { file, at, limit, reset }, null when there is none. */
-function newResult(state, part, phase, named) {
+/** The turn's new result: { file, at, limit, reset }, null when there is none. `cut`: the app's own record of the limit ends the transcript, and settles what the words mean. */
+function newResult(state, part, phase, named, cut) {
   const step = phase === 'steps' ? (state.closing.steps ?? []).filter((s) => s.status === 'working').map((s) => s.step) : [];
   const names = phase ? [...(PHASE_FILES[phase] ?? []), ...step].map((n) => `result-${part.id}-${n}.md`) : part ? [`result-${part.id}.md`] : [];
   const file = named ?? names.map((n) => path.join(state.workerRunDir ?? '', n)).find((f) => state.workerRunDir && fs.existsSync(f));
@@ -207,7 +212,7 @@ function newResult(state, part, phase, named) {
   const text = fs.readFileSync(file, 'utf8');
   const field = (key) => new RegExp(`^${key}:[ \\t]*(.*)$`, 'm').exec(text)?.[1].trim() ?? '';
   if (['reviewing', 'waiting-start'].includes(field('status'))) return null;
-  const limit = ['paused', 'blocked', 'failed'].includes(field('status')) && LIMIT_REASON.test(field('reason')) && !OTHER_LIMIT.test(field('reason'));
+  const limit = ['paused', 'blocked', 'failed'].includes(field('status')) && LIMIT_REASON.test(field('reason')) && (cut || !OTHER_LIMIT.test(field('reason')));
   return { file, at, limit, reset: limit ? utcTime(field('resumeAt')) : null };
 }
 
@@ -221,22 +226,31 @@ function pauseFileOf(state, part) {
 function waitsOnPerson(state, part) {
   const wait = state?.status === 'paused' ? state.paused?.waiting : state?.waiting;
   if (!part || !wait || wait.kind === 'start' || wait.noResult === true || (wait.part && wait.part !== part.id)) return false;
-  // The register's own wait, not one inside a result's: that result is later than the last message.
-  return !(wait.kind === 'blocked' && wait.findings === 'none' && (time(part.resultAt) ?? 0) < (time(state.lastSentAt) ?? 0));
+  if (wait.kind !== 'blocked' || wait.findings !== 'none' || wait.held) return true;
+  // The register's own wait, not one inside a result's: that result is later than the last message. One sent since the
+  // wait began (the person's pause) tells nothing of it, but for a part with no result yet.
+  const result = time(part.resultAt), sent = time(state.lastSentAt);
+  return !(sent !== null && (result === null || (result < sent && !(sent > (time(wait.since) ?? Infinity)))));
 }
 
 const STALE = 5 * 60 * 1000;
+
+/** Whether the transcript ends in the app's record of the limit, and not in one from before the last message. */
+function cutNow(state, read) {
+  const at = time(read.at), sentAt = time(state?.lastSentAt);
+  return read.limit === true && !(at !== null && sentAt !== null && at < sentAt - STALE);
+}
 
 /** What a run that nobody paused does: the result and the cut turn against the time and who opened this turn. */
 function decideRunning({ state, part, phase, result, read, wentOnAt, opener, said, now }) {
   const out = { do: 'none', by: null, resumeAt: null, message: null, phase, pauseFile: null, paused: null, say: null };
   const at = time(read.at);
-  const sentAt = time(state?.lastSentAt);
   let cut = null;
-  if (read.limit && !(at !== null && sentAt !== null && at < sentAt - STALE)) cut = { by: 'transcript', at: at ?? now, reset: read.resetsAt };
+  if (cutNow(state, read)) cut = { by: 'transcript', at: at ?? now, reset: read.resetsAt };
   if (!read.found && said) cut = { by: 'said', at: now, reset: utcTime(said) };
   if (result ? !result.limit : !cut) return out;
   if (!result && waitsOnPerson(state, part)) {
+    if (state.status === 'paused') return { ...out, by: 'waiting' };
     const until = time(cut.reset) > now ? cut.reset : null;
     const say = [read.theirs && `part ${part.id} went on with their words in its own window, and the usage limit cut it: their answer in this chat sends it on`,
       until && `an answer sent before ${until}, the limit's reset, takes effect after it`].filter(Boolean).join('; ');
@@ -337,8 +351,8 @@ export function limitOf({ state = null, part = null, session = null, result = nu
   const hit = latest(byId(projects, session)) ?? (state ? latest(byPart(state, part, projects, unread)) : null);
   const holder = state?.parts?.find((p) => p?.id === part) ?? null;
   const phase = phaseOf(state, holder);
-  const fresh = newResult(state, holder, phase, result);
   const read = hit ? { found: true, transcript: hit.file, ...readLimit(hit.last) } : { found: false };
+  const fresh = newResult(state, holder, phase, result, cutNow(state, read));
   // The session answered a turn opened after its result: the limit that result names is over.
   const wentOnAt = hit?.opener && hit.last !== hit.opener && !read.limit && !read.error ? time(hit.opener.timestamp) : null;
   const rest = { result: fresh?.file ?? null, decide: decide({ state, part: holder, phase, result: fresh, read: { ...read, theirs: hit?.theirs === true }, wentOnAt, opener, said, now }) };

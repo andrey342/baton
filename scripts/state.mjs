@@ -2257,7 +2257,7 @@ function applyUpgrade(s, ev, now, loaded) {
   if (ev.from !== undefined && (typeof ev.from !== 'string' || !ev.from)) throw new StateError('"from" is the version before, as text');
   if (ev.from !== undefined && stored !== null && ev.from !== stored) throw new StateError(`"from" ${ev.from} is not the state's pluginVersion ${stored}: the state's is the version before`);
   const from = stored ?? ev.from ?? null;
-  if (from === loaded) throw new StateError(`the plugin this chat loads is still ${loaded}: an update takes effect in a session started after it (restart the app; whether a new session is enough is not measured), D-101`);
+  if (from === loaded) throw new StateError(`the plugin this chat loads is still ${loaded}: an update takes effect in a session started after it (restart the app; whether a new session is enough is not measured). Restarted already: this chat keeps the old skill's text, so load /baton:event again and use the scripts of the folder it names (D-101, D-112)`);
   const lists = {};
   for (const k of ['applied', 'pending']) {
     const v = ev[k] ?? [];

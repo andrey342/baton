@@ -332,6 +332,10 @@ test("the findings register's own wait hides no cut of a part that went on; one 
   // Inside another kind, or holding a start or the delivery, or with no `findings`, it waits as ever.
   for (const other of [{ ...wait, kind: 'question' }, { ...wait, findings: 'start' }, { ...wait, findings: 'delivery' }, { kind: 'blocked', part: 'A' }]) assert.equal(of({}, other), 'none waiting', JSON.stringify(other));
   assert.equal(of({}, null, { status: 'paused', paused: { at: T(5), reason: 'person', waiting: wait } }), 'pause transcript');
+  // An answer the app refused is still in `held`: the part goes on with it, never before it (round 14, F-4).
+  assert.equal(of({}, { ...wait, held: 'baton · answer from the person for part A: X' }), 'none waiting');
+  // The person's pause sends its own message after a result's wait began: that wait is still the result's.
+  assert.deepEqual([of({ resultAt: T(2) }, { ...wait, since: T(3) }), of({ resultAt: T(2) }, { ...wait, since: T(5) }), of({}, { ...wait, since: T(3) })], ['none waiting', 'pause transcript', 'pause transcript']);
 });
 
 test("over a wait, `say` tells when an answer takes effect, and of the person's own turn in the session's window (review round 13 of part 5, F-2 and F-3)", () => {
@@ -346,12 +350,20 @@ test("over a wait, `say` tells when an answer takes effect, and of the person's 
   // No work before the cut, words the app does not mark as a person's, or its own continue after another cut: not told.
   for (const rows of [[typed(T(5))], [asked(T(4)), said(T(5))], [notice(T(4)), said(T(5))], [cutBy(T(3), PAST), typed(T(4)), said(T(5))]]) assert.equal(say([...rows, cutBy(T(6), PAST)]), null);
   assert.equal(played({ rows: [cutBy(T(6), AHEAD)] }).say, null);
+  // In a run paused an answer is kept, not sent (round 14, F-5).
+  const paused = played({ rows: [typed(T(4)), said(T(5)), cutBy(T(6), PAST)], more: { status: 'paused', paused: { at: T(5), reason: 'person', waiting: { kind: 'question', part: 'A' } } } });
+  assert.deepEqual([paused.do, paused.by, paused.say], ['none', 'waiting', null]);
 });
 
 test("another thing's limit is no usage limit of the account (review round 13 of part 5, F-5)", () => {
   const of = (reason) => played({ files: { 'result-A.md': [block('blocked', reason, AHEAD), T(7)] } }).do;
-  for (const reason of ['hit the usage limit of the GitHub API', 'usage limit of Vercel reached', 'usage limit reached of the npm registry', 'session limit reached on the staging database (max 5)', 'usage-limit tests fail in state.test.mjs', 'usage limit tests fail', 'el límite semanal de despliegues de Vercel agotado', 'límite de uso de memoria superado']) assert.equal(of(reason), 'none', reason);
-  for (const reason of ['usage limit of the account', 'the usage limit of this account was reached', 'usage limit of Fable', 'usage limit of 5 hours reached', 'hit the usage limit on the second round', 'usage limit reached before review round 1 ended', 'usage limit, session cut before r2', 'usage limit reached; the tests of the API are not run', 'paused on the usage limit (resets 3am)', 'agotado el límite de uso de la cuenta', 'se agotó el límite semanal']) assert.equal(of(reason), 'pause', reason);
+  for (const reason of ['hit the usage limit of the GitHub API', 'usage limit of Vercel reached', 'usage limit reached of the npm registry', 'session limit reached on the staging database (max 5)', 'usage-limit tests fail in state.test.mjs', 'usage limit tests fail', 'usage limit of the CI runner minutes', 'usage limit of deployments reached', 'límite de uso de la base de datos', 'el límite semanal de despliegues de Vercel agotado', 'límite de uso de memoria superado']) assert.equal(of(reason), 'none', reason);
+  for (const reason of ['usage limit of the account', 'the usage limit of this account was reached', 'usage limit of Fable', 'usage limit of 5 hours reached', 'hit the usage limit on the second round', 'usage limit reached before review round 1 ended', 'usage limit, session cut before r2', 'usage limit reached; the tests of the API are not run', 'paused on the usage limit (resets 3am)', 'agotado el límite de uso de la cuenta', 'se agotó el límite semanal',
+    'usage limit reached on the final review', "usage limit reached on the auditor's call", 'usage limit reached on the audit batch b2', 'usage limit of all models', 'usage limit of the weekly window', 'usage limit reached on the Max plan', 'usage limit of the current session', 'límite semanal de todos los modelos alcanzado',
+    'usage limit reached on the API review', 'usage limit of the Claude API reached', 'usage limit reached on the migration of the database', 'usage limit pause']) assert.equal(of(reason), 'pause', reason);
+  // The app's own record settles it, whatever the words; one from before the last message does not.
+  const cut = (lastSentAt) => played({ rows: [cutBy(T(8), AHEAD)], files: { 'result-A.md': [block('blocked', 'hit the usage limit of the GitHub API'), T(7)] }, more: { lastSentAt } });
+  assert.deepEqual([cut(T(5)).do, cut(T(30)).do], ['pause', 'none']);
 });
 
 test('the transcript read is of the session the part has now, never of one replaced (the Critic of part 5, round 4, F-4)', () => {

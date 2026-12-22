@@ -2043,7 +2043,7 @@ test('propose saves the version of the plugin that loads state.mjs, and the upgr
   // The same plugin: summary names no update, and an upgrade is refused.
   const s = runningState();
   assert.equal(summary(s, { pluginVersion: s.pluginVersion }).upgrade, undefined);
-  assert.throws(() => applyEvent(s, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: s.pluginVersion }), /still/);
+  assert.throws(() => applyEvent(s, { event: 'upgrade', by: 'version' }, { now: NOW, pluginVersion: s.pluginVersion }), /still [^]*Restarted already: [^]*load \/baton:event again and use the scripts of the folder it names/);
   // Another plugin loads it: summary says so, and the event saves before, after, time, who saw it and the profile changes.
   const old = { ...s, pluginVersion: '0.5.0' };
   assert.deepEqual(summary(old, { pluginVersion: '0.6.0' }).upgrade, { state: '0.5.0', loaded: '0.6.0' });

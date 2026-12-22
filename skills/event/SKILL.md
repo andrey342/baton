@@ -24,7 +24,7 @@ They are in `PLUGIN/skills/event/`; those the event asks for go in its first mes
 | a phase's result (`closing.phase`, step 1) | `deliver.md`, `close.md` and `PLUGIN/skills/run/hooks.md` as step 1 says; `done.md` too for the final review's `done` |
 | the person's word | `answer.md`, and \* the files its table names for that answer |
 | something seen in a delivered run's pull request; \* a step of the close that opens a `FIX-<n>`, or one `pending` that starts | `reopen.md`, `start.md` |
-| a chat that picks the run up again, «sigue», «continúa»; the usage limit's scheduled wake; the app's own «I hit my usage limit…» | `resume.md`, `answer.md`; for the last two, `start.md` in its place |
+| a chat that picks the run up again, «sigue», «continúa»; the usage limit's scheduled wake; the app's own «I hit my usage limit…» | `resume.md`, `answer.md`; for the last two, `start.md` in its place (it says when `answer.md` too) |
 | \* a session to start, a message that starts a part, a start refused, a machine check, a `prep` step, the account's usage limit | `start.md` |
 | \* a part stopped without a result, or its session gone or waiting in its own window ("The watchdog"), or its silence, when STATE says to escalate it; a file missing from workerRunDir; work for `baton:worker`; a `done` the script refuses because the Critic's rounds ran out | `stops.md` |
 | \* a result found by "Reconciling", or held while the run was paused | those of its status |

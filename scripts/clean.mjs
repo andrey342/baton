@@ -47,14 +47,14 @@ function name(segment) {
 /** A folder as `{ drive, names }`, from any of the forms a drive has; null for a root, which names nothing. */
 function folder(dir) {
   const text = String(dir ?? '').trim();
-  const m = /^(?:[\\/]{2}\?[\\/])?([A-Za-z]):[\\/]/.exec(text) ?? /^\/(?:mnt\/|cygdrive\/)?([A-Za-z])\/(?=Users\/)/i.exec(text);
+  const m = /^(?:[\\/]{2}\?[\\/])?([A-Za-z]):[\\/]/.exec(text) ?? /^\/(?:mnt\/|cygdrive\/|host_mnt\/|run\/desktop\/mnt\/host\/)?([A-Za-z])\/(?=Users\/)/i.exec(text);
   const names = (m ? text.slice(m[0].length) : text).split(/[\\/]+/).filter(Boolean);
   if (!names.length || (!m && !/^[\\/]/.test(text))) return null;
   return { drive: m ? m[1] : null, names };
 }
 
-/** A drive in each of its forms: `C:\\`, `\\\\host\\C$\\`, `/c/`, `/mnt/c/`. */
-const driveRe = (d) => `(?:(?<![\\p{L}\\p{N}])${d}${COLON}${SEP}|${SHARE}${d}\\$${SEP}|${START}${WSL}?(?:[\\\\/]+(?:mnt|cygdrive))?${SEP}${d}${SEP})`;
+/** A drive in each of its forms: `C:\\`, `\\\\host\\C$\\`, `/c/`, `/mnt/c/`, and Docker Desktop's. A drive may touch an option's letter ("-IC:/x"). */
+const driveRe = (d) => `(?:(?:(?<![\\p{L}\\p{N}])|(?<=(?<![\\p{L}\\p{N}_.~\\\\/-])-[A-Z]))${d}${COLON}${SEP}|${SHARE}${d}\\$${SEP}|${START}${WSL}?(?:[\\\\/]+(?:mnt|cygdrive|host_mnt|run${SEP}desktop${SEP}mnt${SEP}host))?${SEP}${d}${SEP})`;
 const folderRe = ({ drive, names }) => new RegExp(`${drive ? driveRe(drive) : `${START}${SEP}`}${names.map(name).join(SEP)}${END}${REST}`, 'giu');
 /** The name Claude Code gives a project's folder: every other character of its path as `-`. */
 const slugRe = ({ drive, names }) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(`${drive ? `${drive}--` : '-'}${names.join('-').replace(/[^A-Za-z0-9]/g, '-')}`)}(?![\\p{L}\\p{N}])`, 'giu');
