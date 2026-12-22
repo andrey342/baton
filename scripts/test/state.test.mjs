@@ -2390,6 +2390,10 @@ test('the skills say the rule for loading /baton:event in the words the script p
   assert.deepEqual([times(skill('event')), times(skill('run')), times(skill('status'))], [1, 2, 3]);
   // A skill comes back from a compaction cut at about 60,000 characters: the order is in what comes back.
   for (const name of ['event', 'run']) assert.equal(times(skill(name).slice(0, 60000)), 1, name);
+  // /baton:run does not fit: what comes back says where the steps past the cut are.
+  const [back, lost] = [skill('run').slice(0, 60000), skill('run').slice(60000)];
+  const told = back.split('**A compaction gives this text back cut**')[1]?.split('\n')[0] ?? '';
+  for (const title of ['3. The person\'s answer', '4. The launch', 'Adding to a delivered run']) assert.ok(lost.includes(`\n## ${title}`) && told.includes(`"${title}"`), title);
 });
 
 test('the reviewer, the implementer, the brief and the list for a 0.6.0 run say how a gate of another folder runs in the same words (10a, D-104)', () => {
@@ -2624,6 +2628,7 @@ test('the usage limit in a phase pauses the phase and not the part, and «contin
   assert.equal(partOf(readBack(), 'A').status, 'working');
 });
 
+// This test and the next two pass on 0.6.1's state.mjs too: they guard that the script takes the writes start.md orders.
 test('what `limit.mjs` decides is written as `start.md` says: a send with no pause, and a pause ended at the app\'s continue (review of part 5, rounds 10 and 11, D-107)', () => {
   const working = applyEvent(runningState(), { event: 'update', wake: true, sent: 1, part: 'A' }, { now: '2026-12-10T20:18:00Z' });
   // The coordinator's turn of 2026-12-11, 03:21:43: part 8's result decided, and its session sent on. The same for a phase's.

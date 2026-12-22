@@ -222,7 +222,7 @@ const ROWS = [
   ['in a step of the close', 'close.md'], ['by a hook', 'start.md'], ['a branch that diverged', 'reopen.md'],
   ['`publish`', 'below', true], ['`publish` with `size`', 'below'], ['`publish` with `localCi`', 'below'],
   ['`quota`', 'below'], ['`start`', 'below'], ['`machine`', 'start.md'], ['`prep`', 'start.md'], ['`resource`', 'resources.md'], ['`userReview`', 'close.md'],
-  ['a red CI after the delivery', 'reopen.md'], ["a `FIX-<n>`'s raise", 'reopen.md'], ['a raise of the pending rows', 'PLUGIN/prompts/models.md'], ['a part at work below its row', 'below'], ['the same for the next ones', 'PLUGIN/prompts/supervisor.md'],
+  ['a red CI after the delivery', 'reopen.md'], ["a `FIX-<n>`'s raise", 'reopen.md'], ['a raise of the pending rows, or a change of one by the person', 'PLUGIN/prompts/models.md'], ['a part at work below its row', 'below'], ['the same for the next ones', 'PLUGIN/prompts/supervisor.md'],
   ['a run `paused`', 'resume.md'], ['they updated baton', 'resume.md'], ['`done-not-delivered`', '/baton:status'],
 ];
 

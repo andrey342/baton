@@ -38,7 +38,7 @@ Read the files of the answer's row that are not whole in this conversation, in o
 | `userReview` at work | «Nothing to change», «Skip the review», what they saw | step 2 of "The steps" in `close.md`; what they saw, `reopen.md` and `start.md` too |
 | nothing: a red CI after the delivery | «Open FIX-<n>», «Leave it red» | `reopen.md`, "A FIX for a red CI", and `start.md`; left red, `deliver.md`, step 4b |
 | nothing: a `FIX-<n>`'s raise | their yes | the FIX's rows in "Reopening a delivered run" of `reopen.md` |
-| nothing: a raise of the pending rows | their yes | "While the plan runs" in `PLUGIN/prompts/models.md` |
+| nothing: a raise of the pending rows, or a change of one by the person | their yes; «P3 en Sonnet», «sube P4 a Opus» | "While the plan runs" in `PLUGIN/prompts/models.md`: what the yes writes |
 | nothing: a part at work below its row (`raiseDue`) | «Raise <X>» («sube <X>»); any other word only brings the offer | below, "The pending raise" |
 | any of them, with «…, and the same for the next ones like it»; a finding that comes back in a part's review rounds, and its `spending` question | that button; «up to r<N>, while it stays» («hasta r<N> mientras siga») | its own row, and `PLUGIN/prompts/supervisor.md`, "How to escalate" |
 | nothing: a run `paused` | «continúa», «sigue» | "Resuming a paused run" in `resume.md`, which asks again the wait it kept (`paused.waiting`); then that wait's row. Words that answer that wait and do not say to go on, below |

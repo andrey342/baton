@@ -112,7 +112,7 @@ The app never starts a session on a model above the chat's own; it ignores the r
 
 ## While the plan runs
 
-When a part turns out harder than its row assumed (review rounds that ran out, a replan, a retry, a NO with P0 or P1 findings) or easier (OK in round 1 with no finding, on a part sized L), look at the rows still pending of the same kind. Raising one is spending: ask the person (the Spending row of `supervisor.md`). Lowering one is said in a line and written to `decisions.md` as a row, with ROW (`PLUGIN/scripts/decisions.mjs add`, "Writing a row" in `/baton:run`, D-86), never with Edit.
+When a part turns out harder than its row assumed (review rounds that ran out, a replan, a retry, a NO with P0 or P1 findings) or easier (OK in round 1 with no finding, on a part sized L), look at the rows still pending of the same kind. Raising one is spending: ask the person (the Spending row of `supervisor.md`). Lowering one is said in a line and written as a raise is ("What the yes to a raise writes" below), its `decisions.md` row with ROW (`PLUGIN/scripts/decisions.mjs add`, "Writing a row" in `/baton:run`, D-86), never with Edit. The person's own change of a row («P3 en Sonnet», «sube P4 a Opus») is their yes to it, up or down: nothing is asked again.
 
 **A Critic FAIL with a P2 in new code** (9): the first Critic round of a part that reads `FAIL` with a P2 (or worse) in code the part wrote is the sign of a row too low, before the rounds run out. At that part's `done`, or at its `blocked`, the coordinating chat proposes raising the rows still pending of the same kind, and of the part itself when it is replanned, by the order below. The proposal is the person's to take (Spending).
 
@@ -131,7 +131,7 @@ Nothing is raised to Fable but a reader for being another model, and nothing to 
 
 Each step but self-verification raises a row or adds one, so it is spending and asked as above.
 
-**What the yes to a raise writes** (D-109), the same for a pending row, a part held for its retry or replan, and a `FIX-<n>` at work, in the turn of the yes, or of the decision when `spending` is delegated:
+**What the yes to a raise writes** (D-109), and a lowering too, the person's or this chat's: the same for a pending row, a part held for its retry or replan, and a `FIX-<n>` at work, in the turn of the yes, or of the decision when `spending` is delegated:
 
 - STATE `parts` with the new rows (`implementer`, `reviewer`, `critic`, their `reason` saying what raised them, one on Fable with its `reserve`), and a `decisions.md` row with the person's words;
 - the part's **Implementer:**, **Reviewer:** and **Critic:** lines in `brief.md` (Edit), where its session reads them;

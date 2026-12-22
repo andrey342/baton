@@ -1404,11 +1404,11 @@ D-59, D-60 and D-62 stay open.
 | File | What it holds, by its former section | Characters |
 |---|---|---|
 | `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,641 |
-| `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 20,230 |
+| `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 20,234 |
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 59,624 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 17,512 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
-| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 34,183 |
+| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 34,272 |
 | `reopen.md` | "Reopening a delivered run" | 17,604 |
 | `resume.md` | "Resuming", "Resuming a paused run" | 21,683 |
 | `resources.md` | "Resources" | 4,938 |
@@ -1486,20 +1486,20 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
 | a turn end that needs no reads | 184,726 | 53,641 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **142,553** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 133,495 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 147,491 | and `resources.md` \* |
-| a `done`, and the pause waits for the person | 184,726 | 73,871 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 151,007 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 139,946 | `done.md`, `deliver.md`, `delivery-report.md` |
-| the final review's `done`, with a `closing` | 254,756 | 151,664 | `deliver.md`, `close.md`, `done.md` |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **142,557** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 133,499 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 147,495 | and `resources.md` \* |
+| a `done`, and the pause waits for the person | 184,726 | 73,875 | `done.md` |
+| a `done`, and a delegated pause with work | 184,726 | 151,011 | `done.md`, `start.md`, `stops.md` \* |
+| the last part's `done` | 239,667 | 139,950 | `done.md`, `deliver.md`, `delivery-report.md` |
+| the final review's `done`, with a `closing` | 254,756 | 151,668 | `deliver.md`, `close.md`, `done.md` |
 | another result while a phase is on, with a `closing` | 254,756 | 131,434 | `deliver.md`, `close.md` |
 | a `question`, `blocked` or `failed` | 184,726 | 71,153 | `stops.md` |
 | a result `paused` for the usage limit; a card's first event | 184,726 | 113,265 | `start.md` |
-| the person's word | 184,726 | 87,824 | `answer.md` |
-| the same, and a part starts | 184,726 | 167,678 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 165,052 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 109,507 | `resume.md`, `answer.md` |
+| the person's word | 184,726 | 87,913 | `answer.md` |
+| the same, and a part starts | 184,726 | 167,771 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 165,141 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 109,596 | `resume.md`, `answer.md` |
 | the usage limit's wake | 184,726 | 134,948 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
@@ -1614,10 +1614,12 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - **The commits the text cites** are looked up in the run's repos: one on no branch of the run, one in no repo and a head to publish left uncited are printed (`commits`) and mended before the report goes out. It was an order to the chat, one `merge-base --is-ancestor` for each commit once the report was published, and in 0.7's round the chat left it out twice.
   - "The report" left `deliver.md` for `delivery-report.md`, for room (D-107's tables hold the sizes).
 - **Nothing baton publishes names a folder of the person's machine.** 0.6 did it: its template asked for full paths in «Back to the base» and in the links to `decisions.md` and `events.jsonl`, the report is a pull request's body, and a path under the home folder holds the user's name. `report.mjs` kept the three until 0.7's round showed it (D-112).
-  - **`scripts/clean.mjs`** writes a path inside the checkout, or the run's worktree, relative to it, and any other under a home folder with `~`. It knows the forms a tool prints: both slashes, `/c/Users/…`, `/mnt/c/…`, an escaped `\\`, percent-encoded, the name Claude Code gives a project's folder, in any case. With a drive, any account's folder counts: `C:/Users/JODOE~1`, the short name Windows gives the same folder, does not match this home's name. A link's address stays, and so does a path outside both, which names nobody.
+  - **`scripts/clean.mjs`** writes a path inside the checkout, or the run's worktree, relative to it, and any other under a home folder with `~`. It knows the forms a tool prints: both slashes, `/c/Users/…`, `/mnt/c/…`, an escaped `\\`, percent-encoded, the name Claude Code gives a project's folder, in any case. With a drive, any account's folder counts: `C:/Users/JODOE~1`, the short name Windows gives the same folder, does not match this home's name. So do `C:\Documents and Settings\…`, the share of a disk (`\\host\C$\Users\…`, whose host goes too) and WSL's (`\\wsl.localhost\<distribution>\home\…`). An option's one letter may touch the path (`-I/home/jo/inc`, `-v/c/Users/…`), and an accent may be one character or two. A link's address stays, and so does a path outside both, which names nobody.
+  - **What starts with a slash is a path only where no path goes on**: `src/c/shop/a` keeps its `/c/shop`, though the checkout is `C:/shop`. A checkout or a home of one name and no drive (`/workspace`, `/root`) stays as it is: it names nobody, and `GET /workspace/3` is a route.
+  - **What it still leaves**: another account's name with a space, cleaned to the space (`~ Ana\x`), since the words after it may be the text's; a path glued to a longer option (`-isystem/home/jo`), or below another folder (`/private/home/jo`, `/mnt/home/jo`); another account's home with no drive (`/home/ana`), which reads like a route; a path broken over two lines, or with git's octal escapes (`\303\261`); and the user's name outside a path.
   - **Where**: `report.mjs` over the whole report at each rebuild, what a hand wrote included, so the FIX's part and the person's words in it too; and the command, right before `gh`, over the short body of a new pull request and its title, a body that gets the second pass, and a local CI's comment. A session that delivers by a `deliver` hook has the command in its brief.
   - **What baton says to git needs none**: the snapshot's message names the run, and a merge's is git's own (`--no-edit`), with the branch's name.
-  - **Not covered by a script**: a session's commit messages, which its brief asks to write with paths relative to the repo, and a body that a repo's own `deliver` script writes and sends in one go.
+  - **Not covered by a script**: a session's commit messages, which its brief asks to write with paths relative to the repo, and a body that a repo's own `deliver` script writes and sends in one go. A run launched by 0.6 keeps its brief, without the command: its order goes in `settled.md` (the README's list, point 21).
 - **`reviewedHead:` alone, at each repo's HEAD, holds** (check 3d of `done.md`; changes D-98): nothing came after the round, so there is nothing to annotate.
 - **A heading over «None» is no finding**: `findings.mjs` leaves out a `### F-` heading with no priority and no category whose text says so, and `agents/reviewer.md` asks for no heading where there is no finding.
 - **A session that took several parts is charged to each** (7; changes D-84), from its start message to the next one's. A session of another run that only names this one still counts nothing (D-104): only a start message that names a part of this run opens a stretch, and one that names another run's folder ends it. r0-kit-ia's P4 read 154.01 USD and its P5 nothing; they are 123.26 and 30.75, with the same total.
@@ -1641,6 +1643,8 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - **The app's own «I hit my usage limit while you were working…»** (D-107) reads like the person: 35 of the 59 records of it read on 2026-12-22 say `origin: human`. It answers nothing: no `waiting`, red CI, raise offered or `held`. It ends a pause of the limit's own (`resume`, D-107), never the person's. `report.mjs` does not count it as a message with no entry.
   - **A turn the usage limit cut** goes to `limit.mjs` before D-109's `noBlock`, a part's and a phase's. With a reset known it is never counted, asked nor escalated for its silence; a `stop` or a `none` is, as any turn with no result, and in a run `paused` its question goes in `paused.waiting`. Before a `pause`, a `stop` or a `hold` is done, whose limit it is comes first (D-108), by the script's `words` and `decide.resumeAt`: Fable's is none of the three. A `stop` is Fable's only by its name, since no meter shows credits or a spend limit.
   - **A Critic round by the Agent tool on an exact model** (D-110) is in the transcripts, so `usage.mjs` counts it there and not from `reviewer_usage`, whose tag only `claude -p` has.
+- **The person's own change of a pending row** («P3 en Sonnet», «sube P4 a Opus») had no row in `answer.md`'s table. It is their yes, so it writes what the yes to a raise writes (D-109), and so does a lowering, which `models.md` gave only a row of `decisions.md` and `done.md` the line in the brief too: the state kept the old row.
+- **`/baton:run` says near its top that a compaction cuts it** (D-104, D-107): its 136,000 characters come back to the first 60,000, and the answer, the launch and the addendum are past them. It is not split in 0.7.0; it is read again from its file. `implementer.md` passes one Read as well (25,000 tokens), so the brief asks for it to its last line.
 - **No coordinator entry of `beforePart` runs before a session for the delivery's or the close's work**, for the reason D-107 gave for the machine check: they prepare a part that has not started.
 - **Tests**: `report.test.mjs` (a reopening and its redelivery, the rest byte for byte, two kinds of observation, the presses against the chat, CRLF, the refusals, what a delivery publishes against what the state says after, three repos with a delivery stopped midway, the commits cited), `clean.test.mjs` (each form of a path, and each text baton publishes, with a made-up home folder), and more in `usage`, `delivery`, `state` and `skills`. The answers were tried on `state.mjs` one by one, as part 5 did. The tests write in a temp folder of their own (`scripts/own-tmp.mjs`), removed when the process ends, a red run or Ctrl+C included: each run of the suite left 1,243 folders in the system's. One that Windows holds open is said and changes no exit code.
 - **Seen in dry runs** (2026-12-22, 0.96 USD, `claude -p` on Sonnet, a false `gh`): a red check with no `localCi` gave the line with the FIX and without «entregado», and the state `delivered`; an `ubuntu-latest` workflow on Windows gave the `ci` gate in Docker; and a part on `Templates/` carried its skill where its neighbour did not. Not seen: the app itself, a check still pending at a later event, the new answers in a live run, and a check that turns red during the close, or a merge before it ended (their STATEs were tried on `state.mjs`, with one repo and with three).

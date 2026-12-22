@@ -1,6 +1,6 @@
 # Brief · `{{plan}}` · {{title}}
 
-Your role and the rules of every part are in `{{workerRunDir}}/implementer.md`: read it first if you have not yet. This brief holds the whole plan; the message that started your session names the one part to do and its start commit in each repo. Do only that part. When yours is not the first part, read the earlier parts' `result-*.md` in the run folder and `git log` up to your start commits before anything else.
+Your role and the rules of every part are in `{{workerRunDir}}/implementer.md`: read it first if you have not yet, whole, to its last line (a Read may bring only a part: go on where it stopped). This brief holds the whole plan; the message that started your session names the one part to do and its start commit in each repo. Do only that part. When yours is not the first part, read the earlier parts' `result-*.md` in the run folder and `git log` up to your start commits before anything else.
 
 ## Where you are
 

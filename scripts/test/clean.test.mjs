@@ -25,11 +25,20 @@ test('a path of the machine in every form a tool prints it: from the checkout, o
     '[a](C:/Users/Jo%20Doe/x.md)': '[a](~/x.md)',
     '-v /mnt/c/Users/Jo Doe/x:/y': '-v ~/x:/y',
     '-I/c/Users/Jo Doe/x': '-I~/x',
+    '-v/c/Users/Jo Doe/src/shop:/app': '-v.:/app',
+    // As a share of the machine, or of WSL, whose account is another one.
+    '\\\\localhost\\C$\\Users\\Jo Doe\\src\\shop\\a.js': 'a.js',
+    '//DESK-1/c$/Users/Jo Doe/x': '~/x',
+    '\\\\wsl.localhost\\Ubuntu\\home\\jo\\x': '~/x',
+    '"\\\\\\\\wsl$\\\\Debian\\\\home\\\\jo\\\\x"': '"~/x"',
+    '\\\\wsl.localhost\\Ubuntu\\mnt\\c\\Users\\Jo Doe\\x': '~/x',
+    'vscode://file/C:/Users/Jo Doe/x': 'vscode://file/~/x',
     'C%3A%5CUsers%5CJo%20Doe%5Cx': '~/x',
     '~/.claude/projects/C--Users-Jo-Doe-src-shop/x.jsonl': '~/.claude/projects/~-src-shop/x.jsonl',
     // The short name Windows gives it, and another account.
     'C:\\Users\\JODOE~1\\AppData\\Local\\Temp': '~/AppData/Local/Temp',
     'D:/Users/ana/x': '~/x',
+    'C:\\Documents and Settings\\ana\\x': '~/x',
     // A table's cell keeps its escaped bar.
     '| C:\\Users\\Jo Doe\\x \\| y |': '| ~/x \\| y |',
     '| C:\\Users\\Jo Doe\\| y |': '| ~\\| y |',
@@ -38,11 +47,19 @@ test('a path of the machine in every form a tool prints it: from the checkout, o
     assert.equal(clean(from), to, from);
     assert.equal(clean(to), to, `twice: ${from}`);
   }
-  const kept = ['C:/Users/Public/x', 'C:/Users/<name>/x', 'C:\\Users\\%USERNAME%\\x', 'C:/Program Files/nodejs', 'GET /users/42', 'https://example.test/c/users/y', 'docs/users/jo.md', 'Jo Doe', 'a \\| b'];
+  const kept = ['C:/Users/Public/x', 'C:/Users/<name>/x', 'C:\\Users\\%USERNAME%\\x', 'C:/Program Files/nodejs', 'GET /users/42', 'https://example.test/c/users/y', 'C:/Documents and Settings/All Users/x', 'docs/users/jo.md', 'Jo Doe', 'a \\| b'];
   for (const t of kept) assert.equal(clean(t), t);
   // On Linux or macOS: the whole name, and never the end of a link's address or of another path.
   const jo = { roots: ['/home/jo/shop'], home: ['/home/jo'] };
-  for (const [from, to] of Object.entries({ '/home/jo/shop/a': 'a', '(/home/jo/x)': '(~/x)', '/home/jo': '~', '/home/john/x': '/home/john/x', '/srv/home/jo/x': '/srv/home/jo/x', 'https://example.test/home/jo/x': 'https://example.test/home/jo/x' })) assert.equal(clean(from, jo), to, from);
+  for (const [from, to] of Object.entries({ '/home/jo/shop/a': 'a', '(/home/jo/x)': '(~/x)', '/home/jo': '~', '/home/john/x': '/home/john/x', '/srv/home/jo/x': '/srv/home/jo/x', 'https://example.test/home/jo/x': 'https://example.test/home/jo/x', 'https://example.test/?p=/home/jo/y': 'https://example.test/?p=/home/jo/y', 'gcc -I/home/jo/inc -L/home/jo/shop/lib': 'gcc -I~/inc -Llib', '-v/home/jo/shop:/app': '-v.:/app', 'a-b/home/jo/x': 'a-b/home/jo/x' })) assert.equal(clean(from, jo), to, from);
+  // A name's accents, as one character or as two; and a longer name is another one.
+  const jose = { roots: [], home: ['/home/jos\u00e9'] };
+  for (const [from, to] of Object.entries({ '/home/jos\u00e9/x': '~/x', '/home/jose\u0301/x': '~/x', '/home/jos%C3%A9/x': '~/x', '/home/jose/x': '/home/jose/x' })) assert.equal(clean(from, jose), to, from);
+  assert.equal(clean('/home/jose\u0301/x', { roots: [], home: ['/home/jose'] }), '/home/jose\u0301/x');
+  // A checkout one level from its root: its drive says that it is a path; with none it reads like a route, and stays.
+  const near = { roots: ['C:/shop'], home: [] };
+  for (const [from, to] of Object.entries({ 'C:/shop/a': 'a', '/c/shop/a': 'a', '-I/c/shop/inc': '-Iinc', 'src/c/shop/a': 'src/c/shop/a', 'import a/c/SHOP/b.ts': 'import a/c/SHOP/b.ts' })) assert.equal(clean(from, near), to, from);
+  for (const t of ['GET /workspace/3', '/workspace/a', '/root/x', 'run -root']) assert.equal(clean(t, { roots: ['/workspace'], home: ['/root'] }), t);
   // A checkout outside the home folder, and a worktree inside a checkout.
   assert.equal(clean('D:\\work\\shop\\a and D:/work/shopping', { roots: ['D:/work/shop'] }), 'a and D:/work/shopping');
   const roots = rootsOf({ worktree: 'D:/shop/.claude/worktrees/baton-x', repos: { root: { path: 'D:/shop/.claude/worktrees/baton-x' } } });
@@ -78,6 +95,7 @@ test('the command cleans a new pull request\'s body and title, a body of the sec
   assert.equal(fs.readFileSync(raw, 'utf8'), 'C:/Users/Jo Doe/x');
 });
 
+// This one passes with no change of 0.7: it guards the two messages, deliver.md's and git's own, against a path to come.
 test('the messages baton gives git name no folder: the snapshot\'s, and a merge\'s, which is git\'s own', () => {
   const deliver = fs.readFileSync(path.join(path.dirname(script), '..', 'skills', 'event', 'deliver.md'), 'utf8');
   const snapshot = /git -C <root> commit -m "([^"]+)"/.exec(deliver)[1];
