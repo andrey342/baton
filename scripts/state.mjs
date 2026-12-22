@@ -1801,7 +1801,11 @@ function settleSilence(before, s, ev, now) {
     if (part && same && !decided.has(w.part) && !registerHolds(w) && w.noResult === undefined) w.noResult = true;
   }
   // The same wait, kept by a pause: «continúa» asks it no more.
-  if (keptSilenceEnded(before, ev) !== null && isObj(s.paused)) {
+  const keptPart = keptSilenceEnded(before, ev);
+  if (keptPart !== null && isObj(s.paused)) {
+    // What the person had answered to it (`held`, D-111) is not lost with the question: «continúa» uses it.
+    const words = s.paused.waiting?.held;
+    if (words) s.paused.answered = { part: keptPart, words };
     s.paused.waiting = null;
     if (s.paused.from === 'waiting') s.paused.from = phaseOn(before) ? 'closing' : 'running';
   }
@@ -2911,7 +2915,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
       dropped.push(...chatBelowOf(before, next, ev));
       if (endsSilence(before, ev)) ended = { part: before.waiting.part, status: next.status, why: `its result ended the wait on its session's silence ("waiting.noResult", D-109), whose question needs no answer now. This event goes on as its own case says, the next part included, and the line says that part ${before.waiting.part} answered by itself.` };
       const keptPart = keptSilenceEnded(before, ev);
-      if (keptPart !== null) ended = { part: keptPart, status: next.status, why: `its result ended the wait on its session's silence that the pause kept ("paused.waiting", D-109): «continúa» does not ask it again.` };
+      if (keptPart !== null) ended = { part: keptPart, status: next.status, why: `its result ended the wait on its session's silence that the pause kept ("paused.waiting", D-109): «continúa» does not ask it again.${isObj(next.paused?.answered) ? ` The person had answered it («${next.paused.answered.words}»): "paused.answered" keeps their words for «continúa» (step 2 of "Resuming a paused run" in resume.md), and the line says so.` : ''}` };
       trace.push(traceLine(next, ev, stamp));
     } catch (e) {
       if (e instanceof StateError && events.length > 1) e.message = `event ${n + 1} of ${events.length}: ${e.message}; nothing was written`;

@@ -1399,20 +1399,20 @@ D-59, D-60 and D-62 stay open.
 
 ## v0.7.0 (2026-12-22)
 
-**D-107 · The event skill in ten files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,896 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
+**D-107 · The event skill in ten files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,661 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
 
 | File | What it holds, by its former section | Characters |
 |---|---|---|
-| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,896 |
+| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,661 |
 | `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 20,022 |
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 55,751 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 16,952 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
-| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 33,271 |
+| `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 33,551 |
 | `reopen.md` | "Reopening a delivered run" | 17,191 |
-| `resume.md` | "Resuming", "Resuming a paused run" | 17,493 |
+| `resume.md` | "Resuming", "Resuming a paused run" | 17,939 |
 | `resources.md` | "Resources" | 4,938 |
-| `deliver.md` | what it held, and "A phase's result", but for "The report" | 59,210 |
+| `deliver.md` | what it held, and "A phase's result", but for "The report" | 59,271 |
 | `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 6,150 |
 
 Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. The sizes are of the text with parts 5 to 9 joined. To make room for them, `SKILL.md` lost evidence, references to review findings and sentences said twice; no rule.
@@ -1442,7 +1442,7 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - **A part that ended stays `done`.** Nothing reopens one: `next` and `done` already refused it, a retry or a replan is of a part not done, and what is found later is a `FIX-<n>`. In a state of 0.7.0 `state.mjs` refuses `paused` or `working` on it, and its id in `paused.parts`, with what to write instead. In one from before, what 0.6 left or still writes is mended at once, `done` and out of the pause, and the output says so (`repaired`): a phase it paused goes on.
   - **The machine check does not run before a session for a phase's work.** It holds a part that has not started, and the same work sent to the live session never had a check. `start.md` and `hooks.md` say so, and the script refuses a `machine` wait on a part already done, which would have left the run with no phase.
 - **After an update, the skill is loaded again** (F-5): the copy a chat read before it is whole and is the old version's. Step 1c of `resume.md` and the output of `upgrade` say so. What the script prints names the files by the plugin's own folder, since a chat that lost the skill's text does not know what PLUGIN is.
-- **What the table names, and what it leaves.** It names every `waiting.kind` the script takes and every button the event skill offers, and the questions that leave no `waiting` (a FIX's raise, a step asked ahead, «he actualizado baton»). `SKILL.md`'s row for the person's word sends to it. It says one thing no file said: a start the app refused with its own error is made again at their word, which is what their turn allows. No other rule was added: where the skills never said what an answer does (the answer to a `blocked` final review, a hook or a close's session that failed, a pull that diverged, a message the app refused, a turn end with no result file twice, a check of a `done` other than 3b, the final review's included, a part `blocked` or `failed` past its retries, or something lost after a wait; words that answer a `paused` run's wait without «continúa»; a findings register that fails while the run is `paused`; «Stop here» at a `prep` pause before the first part, with nothing done to deliver), the table names the file that asks. D-111 gives each of them a rule. Two more that were open here are answered by D-109: the yes to a raise, and the sessions ahead when the first part's own start was refused.
+- **What the table names, and what it leaves.** It names every `waiting.kind` the script takes and every button the event skill offers, and the questions that leave no `waiting` (a FIX's raise, a step asked ahead, «he actualizado baton»). `SKILL.md`'s row for the person's word sends to it. It says one thing no file said: a start the app refused with its own error is made again at their word, which is what their turn allows. No other rule was added: where the skills never said what an answer does (the answer to a `blocked` final review, a hook or a close's session that failed, a pull that diverged, a message the app refused, a check of a `done` other than 3b, the final review's included, a part `blocked` or `failed` past its retries, or something lost after a wait; words that answer a `paused` run's wait without «continúa»; a findings register that fails while the run is `paused`; «Stop here» at a `prep` pause before the first part, with nothing done to deliver), the table names the file that asks. D-111 gives each of them a rule. Three more that were open here are answered by D-109: turn ends with no result, whose wait their result ends, the yes to a raise, and the sessions ahead when the first part's own start was refused.
 - **A `FIX-<n>` that waited its turn** takes its name and its prompt's task from `reopen.md`: `start.md` and the table say so (F-3).
 - **`archive.md` at a `done`** is asked for only when something is archived or a tab may close: `tabs` not empty or, in a `per-part` run with `archiveSessions` true, a next part that starts or a session in `archiveDue` (F-5).
 - **New headings**, where a list lost the section it was in: "A part stopped without a result" and "A question, a block or a failure" in `stops.md`, "A phase's result" in `deliver.md` ("A result while the run is closing" until the Critic's round). "Then the next part" ended a paragraph and now opens its own, since four files send to it.
@@ -1451,22 +1451,22 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
-| a turn end that needs no reads | 184,726 | 53,896 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **138,727** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 129,669 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 143,665 | and `resources.md` \* |
-| a `done`, and the pause waits for the person | 184,726 | 73,918 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 146,621 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 139,278 | `done.md`, `deliver.md`, `delivery-report.md` |
-| the final review's `done`, with a `closing` | 254,756 | 151,287 | `deliver.md`, `close.md`, `done.md` |
-| another result while a phase is on, with a `closing` | 254,756 | 131,265 | `deliver.md`, `close.md` |
-| a `question`, `blocked` or `failed` | 184,726 | 70,848 | `stops.md` |
-| a result `paused` for the usage limit; a card's first event | 184,726 | 109,647 | `start.md` |
-| the person's word | 184,726 | 87,167 | `answer.md` |
-| the same, and a part starts | 184,726 | 162,940 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 160,109 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 104,660 | `resume.md`, `answer.md` |
-| the usage limit's wake | 184,726 | 127,140 | `resume.md`, `start.md` |
+| a turn end that needs no reads | 184,726 | 53,661 | none |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **138,492** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 129,434 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 143,430 | and `resources.md` \* |
+| a `done`, and the pause waits for the person | 184,726 | 73,683 | `done.md` |
+| a `done`, and a delegated pause with work | 184,726 | 146,386 | `done.md`, `start.md`, `stops.md` \* |
+| the last part's `done` | 239,667 | 139,104 | `done.md`, `deliver.md`, `delivery-report.md` |
+| the final review's `done`, with a `closing` | 254,756 | 151,212 | `deliver.md`, `close.md`, `done.md` |
+| another result while a phase is on, with a `closing` | 254,756 | 131,190 | `deliver.md`, `close.md` |
+| a `question`, `blocked` or `failed` | 184,726 | 70,613 | `stops.md` |
+| a result `paused` for the usage limit; a card's first event | 184,726 | 109,412 | `start.md` |
+| the person's word | 184,726 | 87,212 | `answer.md` |
+| the same, and a part starts | 184,726 | 162,985 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 160,154 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 105,151 | `resume.md`, `answer.md` |
+| the usage limit's wake | 184,726 | 127,351 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
 - **Tests**, in `scripts/test/skills.test.mjs`: no file of `skills/event/` passes 60,000 characters; its map of sections is what the files hold (each title opens a heading, a paragraph or a point in its file and in no other, and no `##` is missing from it); and each quoted mention of one of those titles in `skills/`, `prompts/`, `agents/`, `templates/`, `scripts/` and the README names, beside it, the file that holds it. `/baton:event` names only `SKILL.md`. A title written with no quotes right after a file that is not its own fails too («skills/event/SKILL.md, Archiving sessions», which `templates/baton.json` had: F-1). Three more keep the table of answers true: each kind of `WAITING_KINDS` has its row, with files that exist; each button a question of the event skill offers is in it; and each row is there once, with the first file it names (rounds 2 and 3). Two more hold the paragraph's cases with the sessions ahead (rounds 3 and 4), and step 1's files by `closing.phase` (round 4); one more, the status beside each null (round 5); two, the usage limit in a phase and the phrase «whole in this conversation», which every file read once uses (the Critic's round); `scripts/test/state.test.mjs` holds the routes that keep the phase and those that end it. Outside the check of mentions: the README's list for a 0.6.0 run, which names 0.6.0's sections, and the mentions of an equal title of another text, listed in the test. It does not see a reference without the title («above», «step 2», «check 3b»): those were read one by one from the list of a one-off script.
@@ -1587,6 +1587,13 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - an answer to a **`paused`** run's wait: kept in `paused.waiting.held` and applied at «continúa». The run stays paused: the pause was their word too. A second answer is added to the first;
   - the **findings register** failing while the run is `paused`: its escalation goes to `paused.waiting`;
   - **«Stop here» with no part done**: nothing to deliver, so the run stops.
+- **Where this part's rules meet those of parts 5, 7 and 8** (the join):
+  - **An answer kept in a pause, to a session's silence** (`paused.waiting.held` on a `noResult` wait, D-109): that part's result dropped the question and, with it, the person's words. The script moves them to `paused.answered`, and «continúa» uses them.
+  - **A question that leaves no `waiting`** (a red CI, a raise) can be asked over a run that waits on something else. Its answer leaves that wait as it is: the general rule read any word of theirs as the answer to the wait, and would have cleared it.
+  - **Words on a session's silence that are neither of its buttons** («usa el puerto 5433») follow "any other wait": they go to the session.
+  - **With `next-part`, a FIX of a close step, the part after a partial delivery and a session for the close's work** try a live session before the card, as any start does. Their own files said «its card».
+  - **`report.mjs`** gives the new observations of D-109 a line each by kind. Its header names no model or effort, so a reserve taken or a raise changes nothing there: their rows of `decisions.md` say them, and "Cost" the models that ran.
+  - **A Critic round by the Agent tool on an exact model** (D-110) is in the transcripts, so `usage.mjs` counts it there and not from `reviewer_usage`, whose tag only `claude -p` has.
 - **No coordinator entry of `beforePart` runs before a session for the delivery's or the close's work**, for the reason D-107 gave for the machine check: they prepare a part that has not started.
 - **Tests**: `report.test.mjs` (a reopening and its redelivery, the rest byte for byte, two kinds of observation, the presses against the chat, CRLF, the refusals, what a delivery publishes against what the state says after, three repos with a delivery stopped midway), and more in `usage`, `delivery`, `state` and `skills`. The answers were tried on `state.mjs` one by one, as part 5 did.
 - **Seen in dry runs** (2026-12-22, 0.96 USD, `claude -p` on Sonnet, a false `gh`): a red check with no `localCi` gave the line with the FIX and without «entregado», and the state `delivered`; an `ubuntu-latest` workflow on Windows gave the `ci` gate in Docker; and a part on `Templates/` carried its skill where its neighbour did not. Not seen: the app itself, a check still pending at a later event, the new answers in a live run, and a check that turns red during the close, or a merge before it ended (their STATEs were tried on `state.mjs`, with one repo and with three).

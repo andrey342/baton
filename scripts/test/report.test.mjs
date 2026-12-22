@@ -100,7 +100,7 @@ test('each kind of `obs:` row is one line, with its count, its parts and an exam
   assert.equal(lines.at(-1), 'The rows themselves: [decisions.md](C:/repo/.baton/runs/demo/decisions.md)');
   assert.doesNotMatch(lines.join('\n'), /keep the table/);
   assert.deepEqual(observationsBlock(null, 'x'), ['None.']);
-  const kinds = { "FIX-2's start_session refused in this turn": 'start_session', 'P3 started in a session of its own': 'part started', 'quiet wake, part P2 (reviewing)': 'quiet wake', 'the stack was down': null };
+  const kinds = { "FIX-2's start_session refused in this turn": 'start_session', 'P3 started in a session of its own': 'part started', 'quiet wake, part P2 (reviewing)': 'quiet wake', 'turn end 2 in a row with no result; asked for the block': 'turn end with no result', '3 turn ends with its own work running; told to go on in the foreground': 'turn ends with its own work running', 'the stack was down': null };
   assert.deepEqual(Object.fromEntries(Object.keys(kinds).map((t) => [t, obsKind(t)])), kinds);
 });
 

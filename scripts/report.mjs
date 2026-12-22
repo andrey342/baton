@@ -240,6 +240,8 @@ export function tableRows(text) {
 // The kinds the skills write that open with no tool's name; what fits none is an observation of its own words.
 const KINDS = [
   [/^quiet wake\b/i, 'quiet wake'],
+  [/^turn end \d+ in a row with no result\b/i, 'turn end with no result'],
+  [/^\d+ turn ends with its own work running\b/i, 'turn ends with its own work running'],
   [/^(?:part )?\S+ started\b/i, 'part started'],
   [/^deviation accepted\b/i, 'deviation accepted'],
   [/^usage\b/i, 'usage'],

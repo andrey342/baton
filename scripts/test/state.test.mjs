@@ -3466,6 +3466,17 @@ test('a silence wait kept by a pause ends with the result too, and one never rep
   let o = r.on({ ...END_A, wake: true, set: { 'paused.parts': [], 'paused.next': 'B' } }, 3);
   assert.deepEqual([o.status, r.all().paused.waiting, r.all().paused.from, o.waitEnded.part], ['paused', null, 'running', 'A']);
   assert.match(o.waitEnded.why, /does not ask it again/);
+  assert.equal('answered' in r.all().paused, false);
+  // Answered in the pause (`held`, D-111): the question goes, and the person's words stay for «continúa».
+  r = run(waiting());
+  r.on({ event: 'update', person: 'para', part: 'A', set: paused(), parts: { A: { status: 'paused' } }, trace: { origin: 'person', turn: iso(1) } }, 1);
+  r.on({ event: 'update', person: 'usa el puerto 5433', set: { 'paused.waiting.held': 'usa el puerto 5433' }, trace: { origin: 'person', turn: iso(2) } }, 2);
+  o = r.on({ event: 'update', part: 'A', wake: true, set: { 'paused.held': [{ part: 'A', status: 'question' }] }, parts: { A: { resultAt: iso(2) } } }, 3);
+  assert.deepEqual([r.all().paused.waiting, r.all().paused.answered], [null, { part: 'A', words: 'usa el puerto 5433' }]);
+  assert.match(o.waitEnded.why, /«usa el puerto 5433».*"paused\.answered"/);
+  r = run(waiting());
+  r.on({ event: 'update', person: 'para', part: 'A', sent: 1, set: paused(), parts: { A: { status: 'paused' } }, trace: { origin: 'person', turn: iso(1) } }, 1);
+  o = r.on({ ...END_A, wake: true, set: { 'paused.parts': [], 'paused.next': 'B' } }, 3);
   // Restored by hand on the part that is over, it is refused.
   assert.throws(() => r.on({ event: 'update', person: 'sigue', set: { status: 'waiting', waiting: W, paused: null }, trace: { origin: 'person', turn: iso(5) } }, 5), /part A's result is decided, so its session is not silent/);
   // In the event that writes the pause, with the result `paused` of the limit.

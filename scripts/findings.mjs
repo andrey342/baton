@@ -11,7 +11,9 @@
 // with the round's `at` (its file's time, UTC), its `model` (the round's `Model:` line, else the
 // approved row's) and its `effort` (the approved row's in the state, since no round file says it;
 // the row's reserve when the round ran on it). Both are null when neither gives them, and a register
-// from before 0.7 has lines without them (D-108). With `--final`, also the final review's rounds
+// from before 0.7 has lines without them (D-108). A line is `{ plan, part, kind: "review" | "critic" | "audit",
+// round, verdict, id, priority, category, file, title, at, model, effort }`, an audit's with its `batch` and
+// its `source`, the file. With `--final`, also the final review's rounds
 // of those repos (D-78, D-86): `final-<repo>-<part>-r<n>-b<k>.md`, and the first delivery's
 // `final-<repo>-r<n>-b<k>.md`, which carry no part and are logged under the part given, the
 // run's last part when deliver.md step 0 runs it. With `--question`, the question of that
