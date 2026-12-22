@@ -2279,6 +2279,13 @@ test('a part already done keeps its session while closing.phase is on: "session"
   assert.deepEqual([partOf(f, 'FIX-1').session.id, partOf(f, 'FIX-1').replacedSessions], ['local_f1b', ['local_f1']]);
 });
 
+test('/baton:event names the four sessions that are not a part\'s in every list of them (D-104)', () => {
+  const text = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'SKILL.md'), 'utf8');
+  const lists = text.match(/`(?:baton-<run12>)?-(?:final|ci|steps|close)`(?:(?:, or |, | or )`(?:baton-<run12>)?-(?:final|ci|steps|close)`)+/g) ?? [];
+  assert.ok(lists.length >= 6, `${lists.length} lists`);
+  for (const list of lists) assert.deepEqual(list.match(/final|ci|steps|close/g).sort(), ['ci', 'close', 'final', 'steps'], list);
+});
+
 test('archiveDue leaves out the session that took the work of the close while its phase is on (D-104)', () => {
   const s = closingStates().review;
   s.archiveSessions = true;
@@ -2670,24 +2677,18 @@ test('a card whose dismiss_task failed is asked again with its taskId, and print
   assert.deepEqual([w.taskId, w.push, w.question], ['task_1', LATER2, 'Did you click the card?']);
 });
 
-test('the card of a -final, -ci or -steps session: the run waits, and its first event sets closing back (1b, D-103)', () => {
+test('the card of a -final, -ci, -steps or -close session: the run waits, and its first event sets closing back (1b, D-103; D-104)', () => {
   const at = { now: new Date(LATER2) };
-  const base = deliveredState();
-  const phases = {
-    review: applyEvent({ ...base, status: 'running' }, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: LATER }),
-    'local-ci': applyEvent(base, { event: 'update', set: { status: 'closing', 'closing.phase': 'local-ci', 'delivery.localCi': { at: '$now', unavailable: ['root'], replica: 'sent', heads: { root: SHA('c') } } } }, { now: LATER }),
-    steps: closeOn(base, ['qaMatrix']),
-  };
-  for (const [phase, s] of Object.entries(phases)) {
+  for (const [phase, s] of Object.entries(closingStates())) {
     const waiting = { kind: 'start', part: 'B', taskId: 'task_1', push: '$now' };
     assert.throws(() => applyTo(s, { event: 'update', set: { waiting } }, LATER2), /leaves the run "closing": write "status": "waiting"/, phase);
     const file = fileOf(s);
     const asked = applyFile(file, { event: 'update', set: { status: 'waiting', waiting } }, at);
     assert.deepEqual([asked.status, asked.startChain, asked.pushDue], ['waiting', undefined, undefined], phase);
-    const back = applyFile(file, { event: 'update', set: { status: 'closing', waiting: null } }, at);
-    assert.equal(back.status, 'closing', phase);
+    const back = applyFile(file, { event: 'update', set: { status: 'closing', waiting: null }, push: { 'closing.sessions': 'local_card' }, trace: { origin: 'session', start: 'card' } }, at);
+    assert.deepEqual([back.status, back.startChain], ['closing', undefined], phase);
     const after = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.equal(after.closing.phase, phase);
+    assert.deepEqual([after.closing.phase, after.closing.sessions, after.messagesSinceUser], [phase, ['local_card'], s.messagesSinceUser]);
     assert.equal(partOf(after, 'B').session.id, 'local_b', 'the last part keeps its session');
   }
 });
