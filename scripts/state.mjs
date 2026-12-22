@@ -2128,7 +2128,9 @@ function startChainSteps(state, closing = null) {
 function liveCandidates(state) {
   const parts = (state.parts || []).filter(isObj);
   const gone = new Set(parts.flatMap((p) => [...(Array.isArray(p.replacedSessions) ? p.replacedSessions : []), ...(p.session?.archived === true ? [sessionIdOf(p)] : [])]));
-  const neverAPart = (p) => (state.closing?.sessions ?? []).includes(sessionIdOf(p)) && /-(final|close)$/.test(p.session.name ?? '');
+  // By its name: 0.6.0 kept only a `-steps` session's id in `closing.sessions`.
+  const { run12 } = runId(String(state.run));
+  const neverAPart = (p) => [`baton-${run12}-final`, `baton-${run12}-close`].includes(p.session.name);
   const seen = new Set();
   return parts
     .map((p, n) => ({ p, n }))

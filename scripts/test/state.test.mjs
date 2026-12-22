@@ -2290,6 +2290,10 @@ test('a close step\'s FIX whose start and card are refused is taken by the -step
   const refused = { event: 'update', part: 'FIX-1', trace: { origin: 'session', start: 'refused' } };
   const offered = (name) => applyTo(failed(name), refused, LATER2).startChain.sessions.map((x) => x.id);
   assert.deepEqual(['steps', 'ci', 'final', 'close'].map((k) => offered(`baton-demo-${k}`)), [['local_x'], ['local_x'], [], []]);
+  // A run of 0.6.0 that crosses in the middle of its close holds no id of a -final in `closing.sessions`.
+  const crossed = failed('baton-demo-final');
+  crossed.closing.sessions = [];
+  assert.deepEqual(applyTo(crossed, refused, LATER2).startChain.sessions, []);
   const file = fileOf(failed('baton-demo-steps'));
   const took = applyFile(file, [refused, { event: 'session', part: 'FIX-1', session: { id: 'local_x', name: 'baton-demo-steps' }, actual: { model: 'opus', effort: 'high' }, sent: 1, trace: { origin: 'session', start: 'message' } }], { now: new Date(LATER2) });
   assert.deepEqual([took.status, took.startChain], ['reopened', undefined]);
