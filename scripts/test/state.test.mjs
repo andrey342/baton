@@ -2114,7 +2114,7 @@ const END_A = { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: 
 const doneA = (s = runningState()) => applyEvent(s, END_A, { now: NOW });
 
 test('launch, next, reopen and a session event that starts a part print the rule for loading /baton:event (0a, D-103)', () => {
-  const rule = /load \/baton:event with the Skill tool.*does not end in the notice.*Read the section/;
+  const rule = /load \/baton:event with the Skill tool.*does not end in the notice.*Read skills\/event\/SKILL\.md whole.*names the files beside it that each event needs/;
   const approved = applyEvent(proposedState(), { event: 'approve', words: 'sí' }, { now: '2026-12-03T10:01:00Z' });
   assert.match(applyTo(approved, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }).eventSkill, rule);
   assert.match(applyTo(doneA(), { event: 'next', part: 'B', startSha: { root: SHA('b') } }).eventSkill, rule);
@@ -2174,7 +2174,7 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.equal(out.status, 'waiting');
   assert.deepEqual(out.startChain.sessions, [{ part: 'FIX-1', id: 'local_f1', name: 'baton-demo-f1' }]);
   const steps = out.startChain.steps.join('\n');
-  assert.match(steps, /"When the app will not start it" in \/baton:event[\s\S]*the card[\s\S]*own_initiative[\s\S]*a live session of the run takes the part[\s\S]*only with the card refused and no session left to take it, wait/);
+  assert.match(steps, /"When the app will not start it" in skills\/event\/start\.md[\s\S]*the card[\s\S]*own_initiative[\s\S]*a live session of the run takes the part[\s\S]*only with the card refused and no session left to take it, wait/);
   assert.match(steps, /"status": "waiting", "waiting": \{ "kind": "start", "part": "<part>", "taskId": null/);
   // Read without the skill in front: the row comes before the message, and each dictated wait carries its push.
   const [head, card, live, alone] = out.startChain.steps;
@@ -2227,7 +2227,7 @@ test('the chain of a -final, -ci, -steps or -close session gives it to the part 
   for (const [phase, s] of Object.entries(closingStates())) {
     const said = applyTo(s, refused, LATER2).startChain;
     const [head, card, live, alone] = said.steps;
-    assert.match(head, new RegExp(`the work of "closing.phase": "${phase}" \\("A session for the close's work" in /baton:event\\). Part B stays "done"`), phase);
+    assert.match(head, new RegExp(`the work of "closing.phase": "${phase}" \\("A session for the close's work" in skills/event/start\\.md\\). Part B stays "done"`), phase);
     for (const step of [card, alone]) assert.match(step, /"kind": "start", "part": "B"/);
     assert.match(live, /part B's approved implementer row.*under part B's id, and a "session" event for part B.*"sent": 1.*"status": "closing", "waiting": null \}, never "running", and "push" \{ "closing\.sessions"/, phase);
     assert.ok(said.sessions.some((x) => x.id === 'local_a'), phase);
@@ -2304,7 +2304,9 @@ test('a close step\'s FIX whose start and card are refused is taken by the -step
 });
 
 test('/baton:event names the four sessions for the close\'s work in every list of them, but the one of those that take no part (D-104)', () => {
-  const text = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'SKILL.md'), 'utf8');
+  // The lists are in the skill's files, by event since 0.7 (D-107).
+  const folder = path.join(here, '..', '..', 'skills', 'event');
+  const text = ['SKILL.md', 'start.md', 'answer.md', 'reopen.md', 'resume.md'].map((f) => fs.readFileSync(path.join(folder, f), 'utf8')).join('\n');
   const lists = text.match(/`(?:baton-<run12>)?-(?:final|ci|steps|close)`(?:(?:, or |, | or )`(?:baton-<run12>)?-(?:final|ci|steps|close)`)+/g) ?? [];
   // Step 3 of the chain: a `-ci` or `-steps` session may take a part, as in 0.6.0, or a close step's FIX would wait for the person.
   const noPart = '`baton-<run12>-close` or `-final`';
@@ -2443,7 +2445,7 @@ test('a session this chat started carries this chat\'s effort, in a state of 0.6
   const launched = launchedState();
   const start = (how, extra = {}) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, sent: 1, trace: { start: how }, ...extra });
   for (const how of ['start_session', 'create_session']) {
-    assert.throws(() => applyTo(launched, start(how)), new RegExp(`"start": "${how}" needs "coordinator": \\{ "sessionId", "model", "effort" \\}.*"startEffort": the effort the start asked for.*"Started" in "The next part's session" of /baton:event`));
+    assert.throws(() => applyTo(launched, start(how)), new RegExp(`"start": "${how}" needs "coordinator": \\{ "sessionId", "model", "effort" \\}.*"startEffort": the effort the start asked for.*"Started" in "The next part's session" of skills/event/start\\.md`));
     assert.equal(applyTo(launched, start(how, { coordinator: COORD })).startBelow, undefined);
     // Without its effort the ceiling was not read; one that could not be read is said, and passes.
     for (const effort of [undefined, null, '', ' ']) assert.throws(() => applyTo(launched, start(how, { coordinator: { ...COORD, effort } })), /needs "coordinator".*write "effort": "unknown"/, String(effort));
@@ -2476,7 +2478,7 @@ test('startBelow: a start asked for less than its row and than this chat is said
   };
   const said = at('xhigh', 'high', 'xhigh');
   assert.deepEqual(said.starts, [{ part: 'A', startEffort: 'high', row: 'xhigh', coordinator: 'xhigh' }]);
-  assert.match(said.why, /"Started" in "The next part's session" of \/baton:event/);
+  assert.match(said.why, /"Started" in "The next part's session" of skills\/event\/start\.md/);
   assert.deepEqual(at('max', 'medium', 'high').starts[0].startEffort, 'medium');
   // At its row, or at the chat's when the row is above it: nothing to say.
   assert.equal(at('medium', 'medium', 'xhigh'), undefined);
@@ -2506,7 +2508,7 @@ test('archiveDue: the sessions due and not archived, by session, after every app
   const change = (f, extra) => { const s = base(extra); f(s); return due(s); };
   const out = applyTo(base(), { event: 'update', wake: true }, AT).archiveDue;
   assert.deepEqual(out.sessions[0], { part: 'A', id: 'local_A', name: 'baton-demo-A' });
-  assert.match(out.why, /archive_session.*unless the person's words keep it.*"session\.archived": true.*"Archiving sessions" in \/baton:event/);
+  assert.match(out.why, /archive_session.*unless the person's words keep it.*"session\.archived": true.*"Archiving sessions" in skills\/event\/archive\.md/);
   assert.deepEqual(due(base()), ['A', 'B', 'C'], 'D is at work, and the last');
   assert.deepEqual(change((s) => { partOf(s, 'A').session.archived = true; }), ['B', 'C']);
   // The last part done, before the close: its session still serves the final review and the delivery.
@@ -2597,7 +2599,7 @@ test('a done carries what batches.mjs inventory answered, in a state of 0.6.1 (1
   const s = runningState();
   const { inventory, ...bare } = END_A;
   const done = (fields, st = s) => applyEvent(st, { ...bare, ...fields }, { now: NOW });
-  assert.throws(() => done({}), /part A: "done" needs "inventory"\. "inventory" is what `batches\.mjs inventory` answered: \{ "exit": 0 \| 1 \| 2, "applies": true \| false \}.*"The inventory" \(check 3b\).*\/baton:event/);
+  assert.throws(() => done({}), /part A: "done" needs "inventory"\. "inventory" is what `batches\.mjs inventory` answered: \{ "exit": 0 \| 1 \| 2, "applies": true \| false \}.*"The inventory" \(check 3b\).*skills\/event\/done\.md/);
   for (const bad of ['0', {}, { exit: '0' }, { exit: 3 }, { applies: true }]) assert.throws(() => done({ inventory: bad }), StateError, JSON.stringify(bad));
   // Exit 0, and a part the inventory does not apply to.
   assert.deepEqual(partOf(done({ inventory: { exit: 0, applies: true } }), 'A').inventory, { exit: 0, applies: true });

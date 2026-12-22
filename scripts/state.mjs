@@ -1146,7 +1146,7 @@ function checkDoneChecks(ev, id, required) {
     const v = ev[key];
     if (isObj(v)) out[key] = structuredClone(v);
     if (!required || (key === 'batches' && (v === undefined || v === null))) continue;
-    const where = `${title}, in the checks of a "done" in /baton:event`;
+    const where = `${title}, in the checks of a "done" in skills/event/done.md`;
     const refuse = (why) => { throw new StateError(`part ${id}: ${why}. "${key}" is what \`batches.mjs ${key === 'batches' ? 'check' : 'inventory'}\` answered: ${key === 'batches' ? INVENTORY_SHAPE.replace(' "counted": <the rows you counted> for exit 2, and', '') : INVENTORY_SHAPE} (${where})`); };
     if (!isObj(v)) refuse(`"done" needs "${key}"`);
     if (v.applies === false) continue;
@@ -1379,7 +1379,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
     const how = isObj(ev.trace) ? ev.trace.start : null;
     if ((how === 'start_session' || how === 'create_session') && given.id && atLeast(s.pluginVersion, '0.6.1') && !(isObj(ev.coordinator) && typeof ev.coordinator.effort === 'string' && ev.coordinator.effort.trim())) {
-      throw new StateError(`a "session" event with "start": "${how}" needs "coordinator": { "sessionId", "model", "effort" }, this chat's as get_session gives them now, and, beside it, "startEffort": the effort the start asked for ("Started" in "The next part's session" of /baton:event); this chat's effort is the ceiling of a start. When get_session fails, or gives no effort, write "effort": "unknown", never an earlier reading`);
+      throw new StateError(`a "session" event with "start": "${how}" needs "coordinator": { "sessionId", "model", "effort" }, this chat's as get_session gives them now, and, beside it, "startEffort": the effort the start asked for ("Started" in "The next part's session" of skills/event/start.md); this chat's effort is the ceiling of a start. When get_session fails, or gives no effort, write "effort": "unknown", never an earlier reading`);
     }
     // A card's session is adopted at its first event, after it started: `createdAt` is its creation
     // time as get_session gives it, the moment the part's start went out (D-86).
@@ -2048,7 +2048,7 @@ function heldLocks(state) {
 // refuses always reaches it. So each reminder names the field, its shape and the section that asks for it.
 
 // The one rule of loading /baton:event, in the words the skills say it.
-const EVENT_SKILL = 'Before the first event\'s reads, load /baton:event with the Skill tool. It counts as loaded only when its text came from that tool and does not end in the notice that it was truncated; a Read of a piece of it does not count. When it is cut, Read the section the event asks for before deciding.';
+const EVENT_SKILL = 'Before the first event\'s reads, load /baton:event with the Skill tool. It counts as loaded only when its text came from that tool and does not end in the notice that it was truncated; a Read of a piece of it does not count. When it is cut, Read skills/event/SKILL.md whole before deciding. Its table names the files beside it that each event needs: Read those that are not whole in this conversation.';
 // The ways a `session` event starts its part (D-81): `subagent` has no session, and `refused` started nothing.
 const SESSION_STARTS = ['start_session', 'card', 'message', 'create_session'];
 
@@ -2089,7 +2089,7 @@ const LABEL = '"session": the "label" that session\'s get_session gave in this t
 
 // The live session emptied before it takes a part (L10, D-100), said only with its row delegated by name.
 const clearFirst = (what, prompt) => ` The row "live-session-clear" is delegated: with the session taking the ${what}, clear_session on it, alone in its message, with the same "session", before the start message, which is then ${prompt}. A decisions.md row either way; refused, or in a chat without that tool, the ${what} goes without emptying`;
-const CLEAR_FOR_PART = `${clearFirst('part', 'the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md, and, when that session\'s folder is not the part\'s, the folder\'s sentences of "The cwd")')}, by a message that names its brief.`;
+const CLEAR_FOR_PART = `${clearFirst('part', 'the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md, and, when that session\'s folder is not the part\'s, the folder\'s sentences of "The cwd" in skills/event/start.md)')}, by a message that names its brief.`;
 const CLEAR_FOR_CLOSING = `${clearFirst('work', 'the whole prompt the refused session would have had')}.`;
 
 /**
@@ -2107,8 +2107,8 @@ function startChainSteps(state, closing = null) {
   const part = closing ? closing.part : '<part>';
   const what = closing ? 'work' : 'part';
   return [
-    (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in /baton:event). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : 'The part has not started.')
-      + ` What is left of "When the app will not start it" in /baton:event, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
+    (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in skills/event/start.md). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : 'The part has not started.')
+      + ` What is left of "When the app will not start it" in skills/event/start.md, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
     `(2) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
     `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
@@ -2170,10 +2170,10 @@ function startChainOf(state, events) {
 const PUSH_DUE = 'when it asks the person, send the push notification and write "set": { "waiting.push": "$now" }, or "no tool" as its value in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set"); when a delegation decides this stop in this turn (the machine check), send none and write "set": { "waiting.push": "delegated" }';
 // `push` is also the event's field that appends to a list, so `"push": { "waiting.push": … }` would store one.
 const PUSH_IS_STRING = '"waiting.push" is a string, written with "set": { "waiting.push": "$now" } once the push notification is sent (or "no tool", or "delegated"), never with the event\'s "push", which appends to a list ("Escalating" in /baton:event)';
-const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each, with ' + LABEL + ', in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person\'s words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
+const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each, with ' + LABEL + ', in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person\'s words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in skills/event/archive.md). One archived in this same message still shows here.';
 
 /**
- * `archiveDue` (5, D-103): the sessions "Archiving sessions" says are due and the state does not know as
+ * `archiveDue` (5, D-103): the sessions "Archiving sessions" in archive.md says are due and the state does not know as
  * archived. By session, not by part: a session several parts held is due with the last of them. It trusts
  * what the coordinator wrote down, and never looks at the app.
  *
@@ -2209,7 +2209,7 @@ function archiveDueOf(state) {
   return due;
 }
 
-const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it to its row, never above this chat ("Started" in "The next part\'s session" of /baton:event), and ask the next start for its row\'s effort.';
+const START_BELOW = 'Started below its row and below this chat: the ceiling of a start is this chat\'s effort, read with get_session in the turn that starts it. Raise it to its row, never above this chat ("Started" in "The next part\'s session" of skills/event/start.md), and ask the next start for its row\'s effort.';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /**
