@@ -635,11 +635,13 @@ test('the summary says when the quota warns and when it holds', () => {
   const dir = tmpDir();
   const file = path.join(dir, 'state.json');
   const s = runningState();
-  s.wakesSinceUser = 7;
+  // The messages, not the wakes: only they hold since 0.7.0 (D-112).
+  s.messagesSinceUser = 7;
   fs.writeFileSync(file, JSON.stringify(s));
-  assert.equal(applyFile(file, { event: 'update', wake: true }).quota, 'warn');
+  const sent = { event: 'update', part: 'A', sent: 1 };
+  assert.equal(applyFile(file, sent).quota, 'warn');
   assert.equal(applyFile(file, { event: 'update', set: { warnedAt8: '$now' } }).quota, null);
-  assert.equal(applyFile(file, { event: 'update', wake: true }).quota, 'hold');
+  assert.equal(applyFile(file, sent).quota, 'hold');
 });
 
 test('the command line: apply from stdin and validate', () => {
@@ -2232,47 +2234,64 @@ test('the scheduled wake\'s turn counts as a wake, resets no count, writes no pr
   assert.equal(applyFile(file, { event: 'update', person: 'sigue' }).wakesSinceUser, 0);
 });
 
-test('the wake count does not hold at 9 with wake-cap delegated, and does without it; the messages hold at 9 always (L7, D-99)', () => {
+test('the wakes never hold, with wake-cap in the state or without it, and ask for one push per word; the messages hold at 9 (D-112, D-33)', () => {
   const at = (s, msgs, wakes, extra = {}) => quotaOf({ ...s, messagesSinceUser: msgs, wakesSinceUser: wakes, warnedAt8: null, wakePushedAt: null, ...extra });
-  const plain = runningState();
-  assert.equal(at(plain, 0, 8), 'warn');
-  assert.equal(at(plain, 0, 9), 'hold');
-  assert.equal(at(plain, 9, 0), 'hold');
-  const capped = delegate(runningState(), 'wake-cap', 'the run');
-  // With the row: a push at 8 and every 5 after, once per count, and never a hold for the wakes.
-  assert.equal(at(capped, 0, 8), 'push');
-  assert.equal(at(capped, 0, 8, { wakePushedAt: 8 }), null);
-  for (const n of [9, 10, 12, 14, 40]) assert.equal(at(capped, 0, n), null, `${n} wakes`);
-  for (const n of [13, 18, 23]) assert.equal(at(capped, 0, n), 'push', `${n} wakes`);
-  // The messages still warn at 8 and hold at 9; a warning and a push due together are one push with both.
-  assert.equal(at(capped, 8, 20), 'warn');
-  assert.equal(at(capped, 8, 8), 'warn+push');
-  assert.equal(at(capped, 8, 13, { wakePushedAt: 13 }), 'warn');
-  assert.equal(at(capped, 8, 13, { warnedAt8: '2026-12-03T10:00:00Z' }), 'push');
-  assert.equal(at(capped, 9, 20), 'hold');
-  assert.equal(at(capped, 9, 0), 'hold');
-  // A delegation of every row does not lift the cap: it is taken by name.
-  assert.equal(at(delegate(runningState(), '*', 'every delegable row'), 0, 9), 'hold');
-  // Through apply: past 9 wakes with a push at 13; the person's word clears the push and the counts.
-  const dir = tmpDir();
-  const file = path.join(dir, 'state.json');
-  fs.writeFileSync(file, JSON.stringify({ ...capped, wakesSinceUser: 7 }));
+  // The row of 0.6 is read in a state that holds it, by name or among every row, and changes nothing; nor does the version.
+  const states = { plain: runningState(), 'wake-cap': delegate(runningState(), 'wake-cap', 'the run'), '*': delegate(runningState(), '*', 'every delegable row'), '0.6.1': { ...runningState(), pluginVersion: '0.6.1' } };
+  for (const [name, s] of Object.entries(states)) {
+    assert.deepEqual(validateState(s), [], name);
+    assert.equal(at(s, 0, 7), null, name);
+    // Due from 8 on until it is written, so one missed at 8 is not lost; then no more, however long the night.
+    for (const n of [8, 9, 13, 40]) assert.equal(at(s, 0, n), 'push', `${name}: ${n} wakes`);
+    for (const n of [8, 9, 13, 18, 29, 40]) assert.equal(at(s, 0, n, { wakePushedAt: 8 }), null, `${name}: ${n} wakes, pushed at 8`);
+    // The messages still warn at 8 and hold at 9; a warning and a push due together are one push with both.
+    assert.equal(at(s, 8, 20, { wakePushedAt: 8 }), 'warn', name);
+    assert.equal(at(s, 8, 8), 'warn+push', name);
+    assert.equal(at(s, 8, 8, { warnedAt8: '2026-12-03T10:00:00Z' }), 'push', name);
+    assert.equal(at(s, 9, 20), 'hold', name);
+    assert.equal(at(s, 9, 0), 'hold', name);
+  }
+  // A state from before the field was there asks for the push too.
+  const old = { ...runningState(), wakesSinceUser: 9 };
+  delete old.wakePushedAt;
+  assert.equal(quotaOf(old), 'push');
+  // Through apply: one push, and a new one only after the person's word.
+  const file = fileOf({ ...states['wake-cap'], wakesSinceUser: 7 });
   let out = applyFile(file, { event: 'update', wake: true });
   assert.equal(out.quota, 'push');
-  assert.equal(out.wakeCap, true);
+  assert.equal('wakeCap' in out, false);
   assert.equal(applyFile(file, { event: 'update', set: { wakePushedAt: 8 } }).quota, null);
-  for (let n = 9; n <= 12; n += 1) assert.equal(applyFile(file, { event: 'update', wake: true }).quota, null, `${n} wakes`);
-  out = applyFile(file, { event: 'update', wake: true });
-  assert.equal(out.wakesSinceUser, 13);
-  assert.equal(out.quota, 'push');
-  applyFile(file, { event: 'update', set: { wakePushedAt: 13 } });
+  for (let n = 9; n <= 29; n += 1) assert.equal(applyFile(file, { event: 'update', wake: true }).quota, null, `${n} wakes`);
   out = applyFile(file, { event: 'update', person: 'sigue' });
   assert.equal(out.wakesSinceUser, 0);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).wakePushedAt, null);
+  for (let n = 1; n <= 8; n += 1) out = applyFile(file, { event: 'update', wake: true });
+  assert.equal(out.quota, 'push');
   // wakePushedAt is a count, or null.
   const bad = runningState();
   bad.wakePushedAt = 'eight';
   assert.ok(validateState(bad).some((e) => e.startsWith('wakePushedAt')));
+});
+
+test('a run of 0.6 held for its wakes goes on with «Continuar», and the warning its wakes wrote does not hide the messages\' (D-112)', () => {
+  const wait = { kind: 'quota', part: 'A', held: 'baton · answer for part A: yes', question: 'Nine messages or wakes since your last word', push: '2026-12-03T10:00:00Z' };
+  const held = { ...runningState(), pluginVersion: '0.6.1', upgrades: [], status: 'waiting', waiting: wait, messagesSinceUser: 3, wakesSinceUser: 9, warnedAt8: '2026-12-03T09:50:00Z', wakePushedAt: null };
+  let file = fileOf(held);
+  applyFile(file, { event: 'update', person: 'Continuar', set: { status: 'running', waiting: null } });
+  const out = applyFile(file, { event: 'update', part: 'A', sent: 1 });
+  assert.deepEqual([out.status, out.messagesSinceUser, out.wakesSinceUser, out.quota], ['running', 1, 0, null]);
+  // The update of baton seen before their word: the question stands, and the messages' own warning comes.
+  file = fileOf({ ...held, status: 'running', waiting: null });
+  applyFile(file, { event: 'upgrade', by: 'version' });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).warnedAt8, null);
+  applyFile(file, { event: 'update', set: { wakePushedAt: 9 } });
+  let last;
+  for (let n = 4; n <= 8; n += 1) last = applyFile(file, { event: 'update', part: 'A', sent: 1 });
+  assert.equal(last.quota, 'warn');
+  // One the messages wrote stays.
+  file = fileOf({ ...held, status: 'running', waiting: null, messagesSinceUser: 8 });
+  applyFile(file, { event: 'upgrade', by: 'version' });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).warnedAt8, held.warnedAt8);
 });
 
 // ---- what the script reminds and checks since 0.6.1 (D-103)
@@ -3543,11 +3562,18 @@ test('with the quota at its hold, the message to a silent session is held, and i
     return (ev, min) => applyFile(file, { event: 'update', part: 'A', trace: { origin: 'session' }, ...ev }, { now: at(min) });
   };
   const quotaWait = { set: { status: 'waiting', waiting: { kind: 'quota', part: 'A', held: 'm', question: 'Nine messages', push: '$now' } } };
-  // The third line falls at the ninth wake; then the hold's own wait stands, and it is not written again.
+  // Nine wakes hold nothing since 0.7.0 (D-112): the message to go on in the foreground goes out.
   let on = open({ wakesSinceUser: 6 });
   on({ wake: true, monitor: true }, 0);
   on({ wake: true, monitor: true }, 1);
   let o = on({ wake: true, monitor: true }, 2);
+  assert.equal(o.quota, 'push');
+  assert.match(o.monitorWait.next, /SendMessage.*go on, in the foreground/);
+  // Nine messages do; then the hold's own wait stands, and it is not written again.
+  on = open({ messagesSinceUser: 9 });
+  on({ wake: true, monitor: true }, 0);
+  on({ wake: true, monitor: true }, 1);
+  o = on({ wake: true, monitor: true }, 2);
   assert.equal(o.quota, 'hold');
   assert.match(o.monitorWait.next, /is held.*send nothing\..*"kind": "quota", "part": "A", "held".*go on, in the foreground/);
   assert.doesNotMatch(o.monitorWait.next, /SendMessage/);

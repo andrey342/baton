@@ -13,7 +13,7 @@ En la 0.3 el diseño B pasa a ser el de por defecto (`sessions: "per-part"`), y 
 - **El proceso del repo** (D-66): hooks (`onStart`, `beforePart`, `afterPart`, `snapshot`, `deliver`, `onClose`, `afterMerge`) del coordinador o de la sesión, `untrackedPolicy` y el cierre (`/baton:status close`).
 - **La autoridad** (D-67): filas con id, `authority.allow`, `alwaysAsk` y `neverDelegate`, la delegación durante el run (y con el sí de la propuesta), `humanBeforePublish: "ask-once"` y los choques con las decisiones de runs anteriores.
 - **El plan tolerante** (D-68): `partHeading`, `decided`, la aceptación en línea, las pausas dentro de una parte y `/baton:plan --adapt`, que escribe un mapa con el hash del plan sin tocarlo.
-- **Pausa y continuación** (D-69): «para» pausa y «stop» termina, el aviso a los 8 mensajes o despertares y la parada a los 9 (desde la 0.6, con la fila `wake-cap` delegada, los despertares no paran: un aviso a los 8 y cada 5 después; los mensajes paran a los 9 siempre, D-99; el tope de 10 despertares de la app ya no existe, D-112), retomar desde otro chat, y archivar las sesiones solo con el sí del usuario.
+- **Pausa y continuación** (D-69): «para» pausa y «stop» termina, el aviso a los 8 mensajes y la parada a los 9 (hasta la 0.7 también con los despertares; ahora esos solo dan un aviso a los 8, porque la app ya no tiene tope, D-112), retomar desde otro chat, y archivar las sesiones solo con el sí del usuario.
 
 ## La 0.3.1: el estado escrito por script
 
@@ -56,7 +56,7 @@ La 0.5 cierra las filas L1…L21 de `docs/analysis/backlog-0.5.es.md` (lo que la
 
 ## La 0.6: lo que dejaron abierto la retro de elicitation y el run de 0.5
 
-La 0.6 cierra las filas L1…L14 de `docs/analysis/backlog-0.6.es.md`: lo que dejó abierto la retro del run `elicitation` de MSG (§1) y lo que enseñó el run de la 0.5 en este repo (§2). Además, la tabla de modelos pasa a ser una recomendación de verdad (`RM`). Lo que depende de una sonda de la app sin medir entra apagado, como `openAhead` en la 0.5: son tres filas delegables nuevas que la persona enciende por su nombre, y cada una es una apuesta hasta que se mida su sonda (la de `wake-cap` está medida desde la 0.7, D-112).
+La 0.6 cierra las filas L1…L14 de `docs/analysis/backlog-0.6.es.md`: lo que dejó abierto la retro del run `elicitation` de MSG (§1) y lo que enseñó el run de la 0.5 en este repo (§2). Además, la tabla de modelos pasa a ser una recomendación de verdad (`RM`). Lo que depende de una sonda de la app sin medir entra apagado, como `openAhead` en la 0.5: son filas delegables nuevas que la persona enciende por su nombre, y cada una es una apuesta hasta que se mida su sonda. Eran tres; la de `wake-cap` se midió, y desde la 0.7 es lo que hace todo run (D-112).
 
 - **Las sondas de la app y la tabla de modelos** (D-97; L1, `RM`):
   - `docs/probes/0.6-app.md` es el kit de la 0.6. La persona lo corre en un chat propio: S2, S4 y S5 vienen del kit de la 0.4, y S7, S8 y S9 son nuevas.
@@ -72,8 +72,8 @@ La 0.6 cierra las filas L1…L14 de `docs/analysis/backlog-0.6.es.md`: lo que de
   - Los comandos que solo leen pueden ir con una tubería o detrás de un `cd <ruta> &&`. Desde la 0.6.1 (D-104) el revisor no: lee git de otra carpeta con `git -C <ruta>`, porque una ronda por `claude -p` tiene denegado un `cd` a otra carpeta unido a `git`.
 - **Despertarse solo** (D-99; L2, L7):
   - Con la fila `usage-limit-wake`, una pausa por el límite de uso con una hora de reinicio conocida programa un solo despertar, 5 minutos después del reinicio (`CronCreate`, `state.scheduledWake`), y cualquier palabra de la persona antes lo cancela. No sirve para un límite de toda la cuenta (el de 5 horas o el semanal), que para también al chat coordinador: ahí el run espera a la persona, o a que la app continúe los chats sola (D-107).
-  - Con `wake-cap`, los despertares no se paran en 9: un aviso a los 8 y cada 5 después. Los mensajes siguen parándose en 9.
-  - La primera es una apuesta hasta medir S5. La segunda lo fue hasta la 0.7, que midió S8: la app entrega más de 10 seguidos (D-112).
+  - Con `wake-cap`, los despertares no se paraban en 9. Desde la 0.7 no se paran nunca, sin fila (D-112).
+  - `usage-limit-wake` es una apuesta hasta medir S5.
 - **Las llamadas a la app y las sesiones** (D-100; L4, L10, L13):
   - `archive_session` dejaba fuera `session` en su primera llamada (historia: desde la 0.6.1, D-104, lleva la etiqueta de `get_session`).
   - Una sesión rechazada por estar en uso no se intenta más hasta un cierre en el turno de la persona.
@@ -158,7 +158,7 @@ La 0.7 cierra lo que quedaba de `docs/analysis/backlog-0.7.es.md`: lo que un run
   - **`scripts/report.mjs`** rehace la cabecera, «Cost», «Observations» y «What needed you» del informe desde los archivos del run y los transcripts, y deja el resto igual, byte a byte. Lo que se publica dice que está entregado (`--delivering`) y sale el último, con todos los repos ya fuera, y lo que una mano escribió entre sus comentarios queda en una copia. Lo que no puede saber lo dice. Una sesión que hizo varias partes se cobra a cada una desde su mensaje de arranque.
   - **Toda respuesta de la persona tiene regla**: la que no tiene una propia sigue la general de `answer.md` («any other wait»). Su palabra se atiende en ese turno, nada hecho se repite, y el run sigue o dice qué espera.
 - **Lo medido y la ronda de la 0.7** (D-112):
-  - **Los despertares.** Los 10 seguidos de D-56 eran ciertos en noviembre de 2026, y ya no: desde el 11 de diciembre (Claude Code 2.1.341) se han visto 14, 27, 29 y 36 sin una palabra de la persona. Los 10 mensajes siguen. baton aún para a los 9 despertares si nadie delega `wake-cap`.
+  - **Los despertares.** Los 10 seguidos de D-56 eran ciertos en noviembre de 2026, y ya no: desde el 11 de diciembre (Claude Code 2.1.341) se han visto 14, 27, 29 y 36 sin una palabra de la persona. Los 10 mensajes siguen. Así que baton ya no para a los 9 despertares, tampoco en un run de la 0.6 que sigue con la 0.7: da un aviso a los 8, uno por cada palabra de la persona, que dice qué hacer si el run se queda callado en una app anterior («sigue»), y continúa. Lo que `wake-cap` pedía por su nombre lo hace todo run.
   - **Las compactaciones.** El corte es de 60.000 caracteres por skill, también con varias en el chat. Una skill cargada desde la última compactación se pierde si la app se reinicia antes de la siguiente, y puede volver en su lugar la copia de una versión anterior. La regla de carga cubre la que falta, no la que es vieja.
   - **`docs/probes/0.7-app.md`** es el kit de lo que solo la app real contesta, para una persona y una sentada.
 
@@ -243,7 +243,7 @@ En las pruebas de v0.1 el chat coordinador se llevó el 73 % del coste de cada p
 ## Limitaciones conocidas
 
 - El lanzamiento lo teclea el usuario; otra sesión no puede lanzarlo.
-- Un plan muy largo sin pausas ni preguntas pide una palabra cada 9 mensajes o despertares, con un aviso a los 8; con la fila `wake-cap` (0.6, D-99), solo cada 9 mensajes. El tope de despertares es ya solo de baton: la app no para a los 10 (D-112, que cambia D-56). Si deja de entregar un fin de turno, «sigue» lo retoma.
+- Un plan muy largo sin pausas ni preguntas pide una palabra cada 9 mensajes, con un aviso a los 8. Ocho partes sin preguntas son 9 mensajes, con la revisión final. Los despertares no paran el run (D-112, que cambia D-56 y D-99). Una app anterior a Claude Code 2.1.341 puede dejar de entregar los fines de turno tras 10 seguidos: «sigue» lo retoma.
 - Un límite de uso de toda la cuenta para el run hasta que haya un turno: la palabra de la persona, o la app, que tras el de 5 horas suele continuar los chats sola (D-107).
 - Tras actualizar baton y reiniciar la app, una compactación puede devolver la `/baton:event` de la versión anterior, y nada lo detecta todavía: se le pide al chat que la cargue otra vez (D-112).
 - Una sesión que la app no deja arrancar en un turno automático queda como tarjeta: hace falta un clic. Con `next-part` delegada (0.7, D-109), una sesión viva del run toma la parte antes que la tarjeta.

@@ -88,8 +88,10 @@ export const WAKE_STATUSES = ['scheduled', 'fired', 'cancelled'];
 // The scheduled wake fires this long after the reset the app named, so the limit is over when it runs.
 export const WAKE_AFTER_RESET_MS = 5 * 60 * 1000;
 // The rows of 0.6 that are off until the person delegates them by name (D-99): a bet until their probe is measured.
+// Its third, `wake-cap`, is what every run does since 0.7.0 (D-112): a state that holds it is read, and it changes nothing.
 export const USAGE_LIMIT_WAKE = 'usage-limit-wake';
-export const WAKE_CAP = 'wake-cap';
+// The wakes since the person's last word at which one push goes out (`quotaOf`, D-112).
+export const WAKE_PUSH_AT = 8;
 // Emptying a live session before it takes a part (L10, D-100): off in the same way.
 export const LIVE_SESSION_CLEAR = 'live-session-clear';
 // The person's word not to stop between parts (D-109): a start refused in an automated turn goes to a live
@@ -2249,6 +2251,8 @@ function applyUpgrade(s, ev, now, loaded) {
   }
   s.upgrades = [...(Array.isArray(s.upgrades) ? s.upgrades : []), { at: now, from, to: loaded, by: ev.by, ...lists }];
   s.pluginVersion = loaded;
+  // Until 0.7.0 the wakes' warning wrote `warnedAt8` too, and the messages' own would never come (D-112).
+  if ((s.messagesSinceUser ?? 0) < 8) s.warnedAt8 = null;
 }
 
 /**
@@ -2361,18 +2365,18 @@ function applyReopen(s, ev, now) {
 }
 
 /**
- * The quota after a write (D10): `hold` at 9, `warn` at 8 once (`warnedAt8`). The messages hold at 9
- * always, since the app's 10 is measured (D-33). With the row `wake-cap` delegated (L7, D-99), the wakes
- * never hold: `push` at 8 and every 5 after (13, 18, …), once per count (`wakePushedAt`), and the run goes on.
+ * The quota after a write (D10). The messages: `warn` at 8 once (`warnedAt8`) and `hold` at 9, since the app's
+ * 10 is measured (D-33). The wakes never hold: the app has had no cap on them since Claude Code 2.1.341 (D-112).
+ * `push` from 8 on, once per word of the person (`wakePushedAt`): it says that a run gone quiet, on an older
+ * Claude Code, goes on with «sigue». Said again it adds nothing: r0's 29 wakes were five pushes in 3 h 48, all well.
  */
 export function quotaOf(state) {
   const msgs = state.messagesSinceUser ?? 0;
   const wakes = state.wakesSinceUser ?? 0;
-  const capped = rowDelegated(state, WAKE_CAP);
-  if (msgs >= 9 || (!capped && wakes >= 9)) return 'hold';
-  const push = capped && wakes >= 8 && (wakes - 8) % 5 === 0 && state.wakePushedAt !== wakes;
+  if (msgs >= 9) return 'hold';
+  const push = wakes >= WAKE_PUSH_AT && !isCount(state.wakePushedAt);
   // Both due in the same write: one push carries both, so neither is lost (critic-3-r1, F-02).
-  if ((msgs === 8 || (!capped && wakes === 8)) && !state.warnedAt8) return push ? 'warn+push' : 'warn';
+  if (msgs === 8 && !state.warnedAt8) return push ? 'warn+push' : 'warn';
   return push ? 'push' : null;
 }
 
@@ -2398,7 +2402,6 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     messagesSinceUser: msgs,
     wakesSinceUser: wakes,
     quota,
-    ...(rowDelegated(state, WAKE_CAP) ? { wakeCap: true } : {}),
     ...(isObj(state.scheduledWake) && state.scheduledWake.status === 'scheduled' ? { scheduledWake: { id: state.scheduledWake.id, wakeAt: state.scheduledWake.wakeAt } } : {}),
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
@@ -2439,7 +2442,7 @@ const escalateSilence = (state, id, says) => `send no other. Escalate, with the 
 
 /** A message to the part's session or, with the quota at its hold, the wait that holds it ("The message quota" in /baton:event). */
 const sendOrHold = (state, id, message, row) => (quotaOf(state) === 'hold'
-  ? `the message to the part's session is held, since the quota is at its hold ("The message quota" in /baton:event): send nothing. Escalate, in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "quota", "part": "${id}", "held": "<the message below, whole>", "question": "Nine messages or wakes since your last word: the app needs one from you to let baton go on.", "push": "$now" }`)}, with the button «Continuar». The message: "${message}"`
+  ? `the message to the part's session is held, since the quota is at its hold ("The message quota" in /baton:event): send nothing. Escalate, in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "quota", "part": "${id}", "held": "<the message below, whole>", "question": "Nine messages since your last word: the app needs one from you to let baton go on.", "push": "$now" }`)}, with the button «Continuar». The message: "${message}"`
   : `in this turn, SendMessage to the part's session: "${message}" With it, STATE "update" with "part": "${id}", "sent": 1, "rows": 1 and no "wake" (this turn end is counted), and one decisions.md row, in place of the quiet one: "obs: ${row}".`);
 
 /** `delivery.localCi`'s list of repos, `red` or `pending`; a state from before the lists has the pending ones in `checks`. */
