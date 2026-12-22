@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { AGENT_NAME, agentDefinition, checkRun, checkSubagent, silentMinutes, SILENT_MINUTES } from '../cli-review.mjs';
+import { AGENT_NAME, agentDefinition, checkRun, checkSubagent, silentMinutes, QUIET_MINUTES } from '../cli-review.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'cli-review.mjs');
@@ -163,7 +163,8 @@ test('another model among the answers, another effort, an empty transcript or a 
   const mixed = fails([...oneModel.slice(0, 4), request('high', OPUS), answer('m9', OPUS, text('Going on.')), ...oneModel.slice(4)], /1 of the round's 3 answers are of claude-opus-4-8, not of the row's claude-fable-5-2/);
   assert.equal(mixed.modelLine, ID);
   assert.equal(mixed.problems.length, 1);
-  fails([], /holds no answer of any model/, { silent: SILENT_MINUTES });
+  fails([{ type: 'assistant', error: 'unknown', message: { id: 'x', model: '<synthetic>', content: text('API Error') } }], /holds no answer of any model/);
+  assert.equal(checkSubagent('', { model: ID }).atWork.on, 'its first answer'); // empty: launched, and nothing yet
   assert.equal(checkSubagent('', { model: ID }).usd, null);
   fails([request('medium'), ...oneModel.slice(3)], /effort was medium, high, not the row's high/, { effort: 'high' });
   fails([request(), answer('m1', ID, text('Verdict: OK\nModel: claude-fable-5-1\n'), undefined, 'end_turn')], /Model: line is claude-fable-5-1/);
@@ -177,22 +178,23 @@ test('another model among the answers, another effort, an empty transcript or a 
   assert.throws(() => checkSubagent(jsonl(oneModel), {}), /--model/);
 });
 
-test('a subagent that has not ended is at work, no failed round, until its transcript has been quiet for too long (10c, D-110)', () => {
+test('a subagent that has not ended is at work, no failed round, and is sent a message when its transcript has been quiet for too long (10c, D-110)', () => {
   const at = (rows, silent = 0) => checkSubagent(jsonl(rows), { model: ID, effort: 'high', silent });
   const line = (id, stop, content) => { const a = answer(id, ID, content); a.message.stop_reason = stop; return a; };
   const result = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } };
   const gate = line('m1', 'tool_use', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }]);
-  const working = (rows, on) => {
-    const r = at(rows, SILENT_MINUTES - 1);
-    assert.deepEqual(r.atWork, { on, silentMinutes: SILENT_MINUTES - 1 });
+  const working = (rows, on, minutes = QUIET_MINUTES.call) => {
+    const r = at(rows, minutes - 1);
+    assert.deepEqual(r.atWork, { on, silentMinutes: minutes - 1, quiet: false });
     assert.equal(r.ok, false);
     assert.equal(r.verdict, null);
     assert.match(r.problems.join('; '), /^still at work, on .* wait and check again; this is no failed round$/);
-    // Quiet for that long, it is a round with no verdict, and it says of what it died.
-    const dead = at(rows, SILENT_MINUTES);
-    assert.equal(dead.atWork, null);
-    assert.ok(dead.problems[0].startsWith(`the subagent died: on ${on}, with nothing new in its transcript for ${SILENT_MINUTES} min`), dead.problems[0]);
-    assert.ok(dead.problems.some((p) => /has no verdict/.test(p)));
+    // Quiet for that long, it asks for one message to the subagent, and judges nothing yet.
+    const quiet = at(rows, minutes);
+    assert.deepEqual(quiet.atWork, { on, silentMinutes: minutes, quiet: true });
+    assert.equal(quiet.ok, false);
+    assert.equal(quiet.problems.length, 1);
+    assert.match(quiet.problems[0], /^quiet for \d+ min, on .*: send it one message by its id and wait again/);
   };
   // A transcript cut in the middle, wherever the cut falls.
   working([], 'its first answer');
@@ -202,11 +204,15 @@ test('a subagent that has not ended is at work, no failed round, until its trans
   working([request(), line('m1', null, text('I read the part.'))], 'its next answer');
   // A turn closed to wait for a command in the background, as a reviewer of MSG's did, goes on later.
   const waits = [request(), gate, result, request(), line('m2', 'end_turn', text('The tests are still running. I will wait.'))];
-  working(waits, 'a turn it closed with no verdict');
+  working(waits, 'a turn it closed with no verdict', QUIET_MINUTES.closed);
   assert.equal(at([...waits, ...oneModel.slice(4)]).ok, true);
   // Ended: handed back, whatever comes after; an answer that closes the turn with its verdict; an error; an interruption.
   assert.equal(at([...oneModel, result, line('m3', null, text('Delivered.'))]).ok, true);
   assert.equal(at([request(), line('m1', 'end_turn', text(REVIEW))]).ok, true);
+  // A review whose last line was written before its stop_reason: at work, and taken once it is quiet.
+  const unclosed = [request(), line('m1', null, text(REVIEW))];
+  assert.equal(at(unclosed).atWork.on, 'its next answer');
+  assert.equal(at(unclosed, QUIET_MINUTES.call).ok, true);
   const error = { type: 'assistant', error: 'unknown', message: { id: 'x', model: '<synthetic>', content: text('API Error') } };
   for (const end of [error, { type: 'user', message: { content: text('[Request interrupted by user]') } }]) {
     const r = at([request(), gate, end]);
@@ -239,15 +245,15 @@ test('the command line finds the subagent by its id, writes its answer only when
   assert.equal(fs.existsSync(path.join(dir, 'review-A-r2.md')), false);
   assert.equal(cli(file, path.join(dir, 'by-path.md')).status, 0);
   assert.equal(cli('a1', path.join(dir, 'config.md'), { CLAUDE_CONFIG_DIR: dir }).status, 0);
-  // Still at work: an exit code of its own, and nothing written; dead when its transcript has been quiet.
+  // Still at work: an exit code of its own, and nothing written; another when its transcript has been quiet.
   const running = path.join(subagents('sess-3'), 'agent-c3.jsonl');
   fs.writeFileSync(running, jsonl(oneModel.slice(0, 4)));
   const busy = cli('c3', path.join(dir, 'busy.md'));
   assert.equal(busy.status, 3, busy.stdout + busy.stderr);
   assert.equal(JSON.parse(busy.stdout).atWork.on, 'Bash: npm test');
-  const before = new Date(Date.now() - (SILENT_MINUTES + 1) * 6e4);
+  const before = new Date(Date.now() - (QUIET_MINUTES.call + 1) * 6e4);
   fs.utimesSync(running, before, before);
-  assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 1);
+  assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 4);
   assert.equal(fs.existsSync(path.join(dir, 'busy.md')), false);
   const none = cli('zz', path.join(dir, 'none.md'));
   assert.equal(none.status, 2);

@@ -12,8 +12,9 @@
 // (Claude Code may go on with another when a filter of the model stops a request), and each request had the row's
 // effort. Then it writes the answer to --out as `check` does: from the transcript, since the tool's result gives it
 // indented, or not at all. A round that a usage limit stopped exits 1 with the limit's words in `limit`. One whose
-// subagent has not ended exits 3, with what it is on in `atWork`: wait and check again. After 20 minutes with nothing
-// new in its transcript the subagent is taken as dead, and the round as it stands: exit 1 when it holds no verdict.
+// subagent has not ended exits 3, with what it is on in `atWork`: wait and check again. When its transcript has been
+// quiet too long (10 minutes after a turn it closed with no verdict, else 20), it exits 4: one message to the
+// subagent, before the round is taken as lost. Neither writes anything.
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
 // (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
 // ~/.claude), and exits 0 only when the round can
@@ -64,8 +65,12 @@ export function subagentFile(ref, projects) {
   return found.sort((a, b) => mtime(b) - mtime(a))[0] ?? null;
 }
 
-/** Minutes with no new line in its transcript after which a subagent that has not ended is taken as dead: of 662 reviewers' transcripts, none was quiet for more than 13.6 between a call and its result (D-110). */
-export const SILENT_MINUTES = 20;
+/**
+ * Minutes with no new line in its transcript after which a subagent that has not ended is sent a message (D-110). On a
+ * call: of 630 `baton:reviewer` transcripts, none was quiet for more than 13.6 between a call and its result. In a turn
+ * it closed with no verdict, to wait for a command in the background: the 11 that did it had their command over within 8.2.
+ */
+export const QUIET_MINUTES = { call: 20, closed: 10 };
 
 /** The minutes since a transcript's last line: the later of its last timestamp and the file's own time. */
 export function silentMinutes(transcript, fileTime = 0, now = Date.now()) {
@@ -77,7 +82,7 @@ export function silentMinutes(transcript, fileTime = 0, now = Date.now()) {
  * Checks the transcript of a round run by the Agent tool against the row (D-110): the fields of `checkRun`, with
  * `answers` per model, `limit` and `atWork`. A subagent has ended when it handed its answer back, when its last
  * answer closed the turn, or when the app wrote an error or an interruption in its place. Until then `atWork` says
- * what it is on, and nothing else is judged, unless its transcript has been quiet for SILENT_MINUTES.
+ * what it is on, and nothing else is judged; `quiet` in it, that it has been quiet for QUIET_MINUTES.
  */
 export function checkSubagent(transcript, { model, effort = null, silent = 0 } = {}) {
   if (!model) throw new UsageError('subagent needs --model <the row\'s model id>');
@@ -128,14 +133,17 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
   out.text = handback ?? last.text;
   const head = answerHead(out.text);
   // A turn closed with no verdict may go on: a subagent waits so for a command it left in the background.
-  if (!on && !cut && handback === null && !head.verdict) on = 'a turn it closed with no verdict';
-  if (on && silent < SILENT_MINUTES) {
-    out.atWork = { on, silentMinutes: silent };
-    problems.push(`still at work, on ${on}, its transcript's last line ${silent} min ago: wait and check again; this is no failed round`);
+  const closed = !on && !cut && handback === null && !head.verdict;
+  if (closed) on = 'a turn it closed with no verdict';
+  const quiet = silent >= (closed ? QUIET_MINUTES.closed : QUIET_MINUTES.call);
+  if (on && !(quiet && head.verdict)) {
+    out.atWork = { on, silentMinutes: silent, quiet };
+    problems.push(quiet
+      ? `quiet for ${silent} min, on ${on}: send it one message by its id and wait again; quiet after that message too, the round is not taken ("By the Agent tool" in implementer.md)`
+      : `still at work, on ${on}, its transcript's last line ${silent} min ago: wait and check again; this is no failed round`);
     return out;
   }
   Object.assign(out, head);
-  if (on && !out.verdict) problems.push(`the subagent died: on ${on}, with nothing new in its transcript for ${silent} min`);
   if (out.limit) problems.push(`a usage limit stopped the round: «${out.limit}». It is not run again: at Fable's own limit the line's reserve takes the round ("Fable's limit" in implementer.md); the account's pauses the part`);
   if (!out.verdict) problems.push('the answer has no verdict: its first line is not «Verdict: OK|NO|BLOCKED|PASS|FAIL»');
   if (out.modelLine !== model) problems.push(`the answer's Model: line is ${out.modelLine ?? 'missing'}, not the row's ${model}`);
@@ -266,7 +274,7 @@ export function main(argv) {
       const { text, ...shown } = r;
       if (r.ok && o.out) fs.writeFileSync(o.out, text.endsWith('\n') ? text : `${text}\n`, { flag: 'wx' });
       process.stdout.write(`${JSON.stringify({ ...shown, written: r.ok && o.out ? o.out : null }, null, 1)}\n`);
-      return r.ok ? 0 : r.atWork ? 3 : 1;
+      return r.ok ? 0 : !r.atWork ? 1 : r.atWork.quiet ? 4 : 3;
     }
     if (cmd === 'agent') {
       const o = options(rest, ['--out']);
