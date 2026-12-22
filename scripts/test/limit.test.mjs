@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { main } from '../limit.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'limit.mjs');
 const RESET = Date.UTC(2026, 11, 22, 3, 0, 0) / 1000;
@@ -40,7 +41,7 @@ const session = (...rows) => [start('A'), ...title('baton · Demo · A'), said(T
 
 test("the app's record is found with 0, 2 and 5 lines of its own after it", () => {
   for (const n of [0, 2, 5]) {
-    const { file, transcript, ...out } = lab({ a1: session(limit(T(5)), ...trailing.slice(0, n)) }).part();
+    const { file, transcript, result, decide, ...out } = lab({ a1: session(limit(T(5)), ...trailing.slice(0, n)) }).part();
     assert.equal(file, 'a1', `${n} lines`);
     assert.ok(path.isAbsolute(transcript));
     assert.deepEqual(out, { found: true, limit: true, at: T(5), resetsAt: '2026-12-22T03:00:00.000Z', words: WORDS, error: null }, `${n} lines`);
@@ -49,10 +50,10 @@ test("the app's record is found with 0, 2 and 5 lines of its own after it", () =
 
 test('a session that quotes the words, or went on after the limit, is not on it, and nothing of what it said is printed', () => {
   const none = { found: true, limit: false, resetsAt: null, words: null, error: null };
-  const of = (...rows) => { const { file, transcript, at, ...out } = lab({ a1: session(...rows, ...trailing) }).part(); return [at, out]; };
-  assert.deepEqual(of(said(T(5), `${WORDS} {"isApiErrorMessage":true,"error":"rate_limit"}`)), [T(5), none]);
-  assert.deepEqual(of(limit(T(5)), asked(T(6)), said(T(7))), [T(7), none]);
-  assert.deepEqual(of(limit(T(5)), asked(T(6))), [T(6), none]);
+  const of = (...rows) => { const { file, transcript, at, result, decide, ...out } = lab({ a1: session(...rows, ...trailing) }).part(); return [at, out, decide.do]; };
+  assert.deepEqual(of(said(T(5), `${WORDS} {"isApiErrorMessage":true,"error":"rate_limit"}`)), [T(5), none, 'none']);
+  assert.deepEqual(of(limit(T(5)), asked(T(6)), said(T(7))), [T(7), none, 'none']);
+  assert.deepEqual(of(limit(T(5)), asked(T(6))), [T(6), none, 'none']);
 });
 
 // What the app writes after the limit's record without opening a turn, in the shapes of real transcripts.
@@ -68,6 +69,7 @@ test('what the app writes after the limit without opening a turn is passed over,
   assert.deepEqual(of(by(T(6), 'Continue from where you left off.', { isMeta: true }), noResponse(T(6))), cut, 'the app reopened');
   assert.deepEqual(of(noResponse(T(6))), cut, 'no response requested');
   assert.deepEqual(of(by(T(6), '<local-command-caveat>…</local-command-caveat>', { isMeta: true }), command(T(6), '/model'), by(T(6), '<local-command-stdout>Set model</local-command-stdout>')), cut, 'a /model');
+  assert.deepEqual(of(by(T(2), 'This session is being continued from a previous conversation', { isCompactSummary: true })), cut, "a compaction's summary");
   assert.deepEqual(of(notice(T(6), { queueTranscriptOnly: true }), noResponse(T(7))), cut, 'two kinds');
 });
 
@@ -104,11 +106,18 @@ test("the app's other refusals, `rate_limit` too, are not the usage limit, and t
   assert.equal(of("You've hit your session limit", { quotaLimits: { status: 'rejected' }, apiErrorIsTransient: true })[0], false);
 });
 
-test('a limit whose reset is past is still told, with its time; a record with no reset gives null', () => {
+test('a limit whose reset is past is still told, with its time; a record with none takes the one its words name, or null', () => {
   const past = lab({ a1: session(limit(T(5), { quotaLimits: { resetsAt: Date.UTC(2020, 0, 1) / 1000 } })) }).part();
   assert.deepEqual([past.limit, past.resetsAt], [true, '2020-01-01T00:00:00.000Z']);
-  const none = lab({ a1: session(limit(T(5), { quotaLimits: undefined })) }).part();
-  assert.deepEqual([none.limit, none.resetsAt, none.words], [true, null, WORDS]);
+  const worded = (words, at = '2026-12-10T21:20:42.000Z') => { const o = lab({ a1: session(limit(at, { quotaLimits: undefined, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: words }] } })) }).part(); return [o.limit, o.resetsAt, o.words]; };
+  for (const [words, reset] of [
+    ["You've hit your 5-hour limit · resets 11:20pm (Europe/Madrid)", '2026-12-10T22:20:00.000Z'],
+    ["You've hit your session limit · resets 3am (UTC)", '2026-12-11T03:00:00.000Z'],
+    ["You've hit your weekly limit · resets Dec 21, 10pm (Europe/Madrid)", '2026-12-21T21:00:00.000Z'],
+    ["You've hit your weekly limit · resets Jan 2, 9am (America/New_York)", '2027-01-02T14:00:00.000Z'],
+    ['API Error: Request rejected (429) · spend limit reached · resets Dec 31', '2026-12-31T00:00:00.000Z'],
+    ["You're out of usage credits. Switch to another model to continue.", null],
+  ]) assert.deepEqual(worded(words), [true, reset, words], words);
 });
 
 test('a session renamed, or titled after its first lines, is found by any title it has had', () => {
@@ -156,4 +165,194 @@ test('none found, or none readable, is an answer with its reason, exit 0; wrong 
 test("without --projects, the app's own folder is read: CLAUDE_CONFIG_DIR's, when it is set", () => {
   const l = lab({ a1: session(limit(T(5))) });
   assert.equal(JSON.parse(l.run([l.state, '--part', 'A'], { CLAUDE_CONFIG_DIR: l.root }).stdout).limit, true);
+});
+
+// `decide` (review of part 5, round 11, D-107): what the reset is × who asks × who opened the turn, one cell at a time.
+const NOW = '2026-12-22T04:00:00Z';
+const AHEAD = '2026-12-22T05:00:00.000Z';
+const PAST = '2026-12-22T03:00:00.000Z';
+const cutBy = (at, reset) => (reset === 'none' ? said(at) : limit(at, reset === 'unknown'
+  ? { quotaLimits: undefined, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "You're out of usage credits." }] } }
+  : { quotaLimits: { status: 'rejected', resetsAt: Date.parse(reset) / 1000 } }));
+const block = (status, reason, resumeAt) => ['```baton-result', `status: ${status}`, 'part: A', ...(reason ? [`reason: ${reason}`] : []), ...(resumeAt === undefined ? [] : [`resumeAt: ${resumeAt}`]), '```', ''].join('\n');
+
+/** A run in a folder: `files` maps a name of the run folder to [its text, its time]; `rows` follow the start of A's session; `lost`, no transcript. */
+function played({ rows = [said(T(6))], files = {}, phase = null, part = {}, more = {}, args = [], now = NOW, lost = false }) {
+  const l = lab(lost ? {} : { a1: [{ ...start('A'), timestamp: '2026-12-01T00:00:00.000Z' }, ...title('baton · Demo · A'), ...rows, ...trailing] }, [{ id: 'A', status: phase ? 'done' : 'working', session: { id: 'local_a', name: 'baton-demo-run-A' }, ...part }]);
+  const dir = path.join(l.root, 'run');
+  fs.mkdirSync(dir);
+  for (const [name, [text, at]] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, name), text);
+    fs.utimesSync(path.join(dir, name), new Date(at), new Date(at));
+  }
+  const state = { ...JSON.parse(fs.readFileSync(l.state, 'utf8')), status: phase ? 'closing' : 'running', workerRunDir: dir, closing: { phase, steps: phase === 'steps' ? [{ step: 'qaMatrix', status: 'working' }] : [], sessions: [] }, ...more };
+  fs.writeFileSync(l.state, JSON.stringify(state));
+  const out = called([l.state, '--part', 'A', '--projects', l.projects, '--now', now, ...args]);
+  return { ...out.decide, out, dir, result: out.result && path.basename(out.result) };
+}
+/** The script's own `main`, in this process: the tables below are some 200 calls. */
+function called(args) {
+  const write = process.stdout.write;
+  let text = '';
+  process.stdout.write = (s) => { text += s; return true; };
+  try { assert.equal(main(args), 0); } finally { process.stdout.write = write; }
+  return JSON.parse(text);
+}
+const openers = { automated: [], 'app-continue': ['--app-continue'], person: ['--person'] };
+const CONTINUE = (dir) => `baton · continue part A from your brief \`${dir}/brief.md\` (or its replan brief); check \`git log\` for what is done.`;
+
+test('decide, cell by cell: a result or a cut turn, of a part or a phase, by its reset and by who opened the turn', () => {
+  // [the reset, automated, the app's continue, the person's word], as `do` and `by`.
+  const RESULT = {
+    ahead: ['pause result', 'pause result', 'pause result'],
+    past: ['send result', 'send result', 'send result'],
+    unknown: ['pause null', 'send app-continue', 'send person'],
+    none: ['pause null', 'send app-continue', 'send person'],
+  };
+  const CUT = {
+    ahead: ['pause transcript', 'pause transcript', 'pause transcript'],
+    past: ['send transcript', 'send transcript', 'send transcript'],
+    unknown: ['stop null', 'send app-continue', 'send person'],
+    none: ['none null', 'none null', 'none null'],
+  };
+  let cells = 0;
+  for (const [who, table] of [["a part's result", RESULT], ["a part's cut turn", CUT], ["a phase's result", RESULT], ["a phase's cut turn", CUT]]) {
+    const phase = who.includes('phase') ? 'review' : null;
+    for (const [reset, row] of Object.entries(table)) {
+      const at = { ahead: AHEAD, past: PAST }[reset] ?? reset;
+      const files = table === RESULT ? { [`result-A${phase ? '-final' : ''}.md`]: [block('paused', 'usage limit', reset === 'none' ? undefined : at), T(7)], 'pause-A.md': ['# Paused', T(7)] } : {};
+      for (const [i, [opener, args]] of Object.entries(openers).entries()) {
+        const what = `${who}, ${reset}, ${opener}`;
+        const d = played({ rows: [table === CUT ? cutBy(T(6), at) : said(T(6))], files, phase, args });
+        assert.equal(`${d.do} ${d.by}`, row[i], what);
+        assert.equal(d.resumeAt, d.do === 'pause' && reset === 'ahead' ? AHEAD : null, what);
+        assert.deepEqual([d.phase, d.paused], [phase, null], what);
+        const sends = d.do === 'send';
+        assert.equal(d.pauseFile && path.basename(d.pauseFile), sends && table === RESULT ? 'pause-A.md' : null, what);
+        assert.equal(d.message, !sends || phase ? null : table === RESULT ? 'baton · continúa A desde `pause-A.md`' : CONTINUE(d.dir), what);
+        cells += 1;
+      }
+    }
+  }
+  assert.equal(cells, 48);
+});
+
+test('decide at a run already paused: nothing is sent inside a pause, and only the limit\'s own ends at the app\'s continue', () => {
+  const own = { status: 'paused', paused: { at: T(8), from: 'running', parts: ['A'], reason: 'usage-limit', resumeAt: PAST } };
+  const theirs = { status: 'paused', paused: { at: T(8), from: 'running', parts: ['A'], reason: 'person' } };
+  const wake = (status) => ({ ...own, scheduledWake: { id: 'c', status, resumeAt: PAST } });
+  const LATER = '2026-12-22T06:00:00.000Z';
+  const PAUSES = {
+    "the person's": [theirs, 'person'], 'an old one, with no reason': [{ ...theirs, paused: { ...theirs.paused, reason: undefined } }, 'person'],
+    "the limit's": [own, 'usage-limit'], "the limit's, reset not known": [{ ...own, paused: { ...own.paused, resumeAt: null } }, 'usage-limit'],
+    "the limit's, its wake scheduled": [wake('scheduled'), 'usage-limit'], "the limit's, its wake cancelled": [wake('cancelled'), 'usage-limit'],
+  };
+  for (const [pause, [more, whose]] of Object.entries(PAUSES)) {
+    const free = pause === "the limit's" || pause === "the limit's, reset not known";
+    const table = {
+      ahead: whose === 'usage-limit' && pause.endsWith('scheduled') ? ['hold', 'hold', 'resume'] : ['pause', 'pause', 'pause'],
+      past: ['hold', free ? 'resume' : 'hold', 'resume'],
+      unknown: { result: ['hold', free ? 'resume' : 'hold', 'resume'], cut: ['stop', free ? 'resume' : 'hold', 'resume'] },
+      none: whose === 'person' ? ['none', 'none', 'resume'] : ['hold', free ? 'resume' : 'hold', 'resume'],
+    };
+    for (const kind of ['result', 'cut']) for (const reset of ['ahead', 'past', 'unknown', 'none']) {
+      if (kind === 'result' && reset === 'none') continue;
+      const at = { ahead: AHEAD, past: PAST }[reset] ?? reset;
+      const row = table[reset][kind] ?? table[reset];
+      for (const [i, [opener, args]] of Object.entries(openers).entries()) {
+        const d = played({ rows: [kind === 'cut' ? cutBy(T(6), at) : said(T(6))], files: kind === 'result' ? { 'result-A.md': [block('paused', 'usage limit', at), T(7)] } : {}, part: { status: 'paused' }, more, args });
+        assert.deepEqual([d.do, d.paused, d.message, d.resumeAt], [row[i], whose, null, d.do === 'pause' ? AHEAD : null], `${pause}, ${kind}, ${reset}, ${opener}`);
+      }
+    }
+  }
+  // The pause holds a reset ahead already: nothing new to write, and neither the app's continue nor «continúa» passes it.
+  const later = { ...own, paused: { ...own.paused, resumeAt: LATER } };
+  for (const args of Object.values(openers)) {
+    const d = played({ more: later, part: { status: 'paused' }, args });
+    assert.deepEqual([d.do, d.by, d.resumeAt], ['hold', 'pause', LATER], args[0]);
+  }
+  const same = { ...own, paused: { ...own.paused, resumeAt: AHEAD } };
+  for (const args of Object.values(openers)) assert.deepEqual([played({ rows: [cutBy(T(6), AHEAD)], more: same, args })].map((d) => [d.do, d.by, d.resumeAt])[0], ['hold', 'pause', AHEAD], args[0]);
+  // A `done` that arrives in the limit's pause is the event's to handle, never a `hold` that would take its time and lose it.
+  const done = { 'result-A.md': [block('done'), T(7)] };
+  for (const more of [own, later, wake('scheduled'), wake('cancelled')]) assert.equal(played({ files: done, more }).do, 'none');
+  assert.deepEqual([later, wake('scheduled'), own].map((more) => played({ files: done, more, args: ['--app-continue'] }).do), ['none', 'none', 'resume']);
+});
+
+test('2026-12-10, part 1 of plan-0-5-es: `paused` with its reset unknown, a word cut after it, and the app going on with both chats', () => {
+  const night = (rows, now, args = []) => {
+    const l = played({ rows, files: { 'result-A.md': [block('paused', 'usage limit', 'unknown'), '2026-12-10T21:20:22Z'], 'pause-A.md': ['# Part 1 paused', '2026-12-10T21:20:18Z'] }, args, now, more: { lastSentAt: '2026-12-10T21:12:08Z' } });
+    return [l.do, l.by, l.resumeAt, l.message];
+  };
+  const ended = said('2026-12-10T21:20:32.450Z');
+  const cut = [ended, asked('2026-12-10T21:20:41.516Z', 'Go on.'), by('2026-12-10T21:20:41.652Z', '[Earlier usage-limit notes no longer apply.]', { isMeta: true }), limit('2026-12-10T21:20:42.063Z', { quotaLimits: { status: 'rejected', resetsAt: Date.parse('2026-12-10T22:20:00Z') / 1000 } })];
+  const on = [...cut, by('2026-12-10T22:21:32.735Z', 'I hit my usage limit while you were working, but it has reset now.', { appContinue: true }), said('2026-12-10T22:21:40.438Z')];
+  const message = 'baton · continúa A desde `pause-A.md`';
+  // Had the coordinator been alive: nothing names the reset, then the cut record does.
+  assert.deepEqual(night([ended], '2026-12-10T21:20:35Z'), ['pause', null, null, null]);
+  assert.deepEqual(night(cut, '2026-12-10T21:21:00Z'), ['pause', 'transcript', '2026-12-10T22:20:00.000Z', null]);
+  assert.deepEqual(night(cut, '2026-12-10T22:21:00Z'), ['send', 'transcript', null, message]);
+  // As it happened: the app went on with the part at 22:21:32 and with the coordinator at 22:22:09.
+  assert.deepEqual(night(on, '2026-12-10T22:22:09Z', ['--app-continue']), ['send', 'app-continue', null, message]);
+  assert.deepEqual(night(on, '2026-12-10T22:22:09Z', ['--person']), ['send', 'person', null, message]);
+  // Any other event that finds it: the session has answered since, so no pause falls over a part at work.
+  assert.deepEqual(night(on, '2026-12-10T22:22:09Z'), ['send', 'went-on', null, message]);
+});
+
+test('2026-12-11, part 8 of plan-0-5-es: `blocked` by the limit, with no resumeAt and no pause file, its session not cut', () => {
+  const reason = 'usage limit reached before review round 1 ended';
+  const night = (args, now = '2026-12-11T03:21:32Z', why = reason) => played({ rows: [asked('2026-12-11T01:00:00Z'), said('2026-12-11T03:17:48.704Z')], files: { 'result-A.md': [block('blocked', why), '2026-12-11T03:17:43Z'], 'pause-A.md': ['an earlier pause', '2026-12-10T21:00:00Z'] }, part: { resultAt: '2026-12-10T23:00:00Z' }, args, now });
+  const d = night(['--app-continue']);
+  assert.deepEqual([d.out.limit, d.do, d.by, d.message, d.pauseFile, d.result], [false, 'send', 'app-continue', CONTINUE(d.dir), null, 'result-A.md']);
+  assert.deepEqual([night([], '2026-12-11T03:17:49Z').do, night(['--person']).do], ['pause', 'send']);
+  // Other ways a session words it.
+  for (const why of ['usage limit reached before any change', 'se alcanzó el límite de uso de la sesión; el resto queda por hacer', "the account's usage limit"]) assert.equal(night(['--app-continue'], undefined, why).do, 'send', why);
+  // A block of another kind is the event's, whatever it says of the limit.
+  for (const why of ['review rounds exhausted', 'an install that fails, not the usage limit', '']) assert.equal(night(['--app-continue'], undefined, why).do, 'none', why);
+});
+
+test('which result and which record count', () => {
+  const paused = (at, resumeAt = 'unknown', status = 'paused') => ({ 'result-A.md': [block(status, 'usage limit', resumeAt), at] });
+  const of = (o) => { const d = played(o); return [d.do, d.by, d.result]; };
+  assert.deepEqual(of({ files: paused(T(7), PAST, 'failed') }), ['send', 'result', 'result-A.md']);
+  // Decided already, by its second; still open; or named by --result, which counts as new.
+  assert.deepEqual(of({ files: paused('2026-12-22T01:07:00.700Z', PAST), part: { resultAt: T(7) } }), ['none', null, null]);
+  assert.deepEqual(of({ files: paused(T(8), PAST), part: { resultAt: T(7) } }), ['send', 'result', 'result-A.md']);
+  const elsewhere = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'baton-limit-')), 'result-A.md');
+  fs.writeFileSync(elsewhere, block('paused', 'usage limit', AHEAD));
+  assert.deepEqual(of({ part: { resultAt: '2099-01-01T00:00:00Z' }, args: ['--result', elsewhere] }), ['pause', 'result', 'result-A.md']);
+  // `reviewing` and `waiting-start` are no result: the cut turn decides. A new one of another kind is the event's.
+  for (const status of ['reviewing', 'waiting-start']) assert.deepEqual(of({ rows: [cutBy(T(6), AHEAD)], files: { 'result-A.md': [block(status), T(4)] } }), ['pause', 'transcript', null], status);
+  for (const status of ['done', 'question']) assert.deepEqual(of({ rows: [cutBy(T(6), AHEAD)], files: { 'result-A.md': [block(status), T(4)] } }), ['none', null, 'result-A.md'], status);
+  // Both with a reset: the one written last. A record of before the last message is over, but for a start's first minutes.
+  assert.deepEqual(of({ rows: [cutBy(T(8), AHEAD)], files: paused(T(7), PAST) }), ['pause', 'transcript', 'result-A.md']);
+  assert.deepEqual(of({ rows: [cutBy(T(6), PAST)], files: paused(T(7), AHEAD) }), ['pause', 'result', 'result-A.md']);
+  assert.deepEqual(of({ rows: [cutBy(T(5), AHEAD)], more: { lastSentAt: T(11) } }), ['none', null, null]);
+  assert.deepEqual(of({ rows: [cutBy(T(5), AHEAD)], more: { lastSentAt: T(9) } }), ['pause', 'transcript', null]);
+  // Another turn after the result shows the limit is over when the session answered it, not when the app cut it or refused it.
+  const after = (record) => of({ rows: [asked(T(8)), record], files: paused(T(7)) });
+  assert.deepEqual(after(said(T(9))), ['send', 'went-on', 'result-A.md']);
+  assert.deepEqual(after(cutBy(T(9), 'unknown')), ['pause', null, 'result-A.md']);
+  assert.deepEqual(after(limit(T(9), { error: 'server_error', quotaLimits: undefined, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }] } })), ['pause', null, 'result-A.md']);
+  // Each phase's file, the part's own not being its; and the person's step of the close has none.
+  for (const [phase, name] of [['review', 'final'], ['deliver', 'deliver'], ['local-ci', 'ci'], ['steps', 'qaMatrix'], ['close', 'close'], ['close', 'after-merge']]) {
+    const file = `result-A-${name}.md`;
+    assert.deepEqual(of({ phase, files: { ...paused(T(9), AHEAD), [file]: [block('paused', 'usage limit', PAST), T(7)] } }), ['send', 'result', file], phase);
+  }
+  assert.deepEqual(of({ phase: 'steps', files: paused(T(9), AHEAD), more: { closing: { phase: 'steps', steps: [{ step: 'userReview', status: 'working' }] } } }), ['none', null, null]);
+  // resumeAt with an offset, without a zone (UTC), and one that is no time.
+  for (const [resumeAt, what] of [['2026-12-22T06:00:00+01:00', AHEAD], ['2026-12-22 05:00 UTC', AHEAD], ['2026-12-22T05:00', AHEAD], ['3am', null]]) assert.deepEqual([played({ files: paused(T(7), resumeAt) }).do, played({ files: paused(T(7), resumeAt) }).resumeAt], ['pause', what], resumeAt);
+});
+
+test('with no transcript, the result still decides, and --said is the reset the event or the person gives', () => {
+  const none = (files, args) => { const d = played({ lost: true, files, args }); return [d.out.found, d.do, d.by]; };
+  assert.deepEqual(none({ 'result-A.md': [block('paused', 'usage limit', PAST), T(7)] }, []), [false, 'send', 'result']);
+  assert.deepEqual(none({}, []), [false, 'none', null]);
+  assert.deepEqual(none({}, ['--said', AHEAD]), [false, 'pause', 'said']);
+  assert.deepEqual(none({}, ['--said', PAST]), [false, 'send', 'said']);
+  assert.deepEqual(none({}, ['--said', 'unknown']), [false, 'stop', null]);
+  // A transcript found is newer than what was said.
+  assert.equal(played({ args: ['--said', AHEAD] }).do, 'none');
+  const l = lab({ a1: session(limit(T(5))) });
+  for (const args of [['--now', 'soon'], ['--said', '3am'], ['--app-continue', '--person'], ['--result']]) assert.equal(l.run([l.state, '--part', 'A', ...args]).status, 2, args.join(' '));
 });
