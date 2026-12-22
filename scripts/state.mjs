@@ -942,7 +942,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   checkUpgrades(state, errors);
   if (state.status === 'closing') {
     // `review`: the final review of the pull request runs in a session before the delivery publishes (D-78).
-    if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}, the phase that is on. When none is (the person's answer ended it, or answers a pause, a prep step, the machine check or a yes to publish), write "status": "running" with "closing.phase": null`);
+    if (!isObj(state.closing) || !CLOSING_PHASES.includes(state.closing.phase)) errors.push(`closing.phase: a run "closing" needs one of ${CLOSING_PHASES.join(', ')}, the phase that is on. When none is (the person's answer ended it, or answers a pause, a prep step, the machine check, a yes to publish or the findings register), write "status": "running" with "closing.phase": null, or the status the run had when the wait was set over it ("delivered", say)`);
     // `local-ci`: the replica was sent, so the state says so and names the heads it runs on.
     else if (state.closing.phase === 'local-ci' && !(isObj(state.delivery) && isObj(state.delivery.localCi) && state.delivery.localCi.replica === 'sent' && isObj(state.delivery.localCi.heads) && Object.keys(state.delivery.localCi.heads).length)) errors.push('closing.phase: "local-ci" needs delivery.localCi with replica "sent" and the heads it runs on');
     // `steps`: one step at work, and none of its FIX parts still to finish: the close waits for them (D-94).
