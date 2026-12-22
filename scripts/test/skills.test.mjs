@@ -42,9 +42,9 @@ const MAP = {
   'answer.md': {
     headings: ['Where the rule of each answer is', 'The person\'s answer'],
     bold: ['Words that delegate', 'The pending raise'],
-    points: ['a card still waiting', 'no card taken', 'the findings register', 'the implementer as a subagent'],
+    points: ['a card still waiting', 'no card taken', 'the findings register', 'the implementer as a subagent', 'any other wait'],
   },
-  'reopen.md': { headings: [['Reopening a delivered run (5)', 'Reopening a delivered run']], bold: ['Which run, and when not', 'After it'], points: [] },
+  'reopen.md': { headings: [['Reopening a delivered run (5)', 'Reopening a delivered run']], bold: ['Which run, and when not', 'A FIX for a red CI', 'After it'], points: [] },
   'resume.md': {
     headings: ['Resuming', 'Resuming a paused run'],
     bold: ['The usage limit\'s scheduled wake'],
@@ -54,10 +54,11 @@ const MAP = {
   'deliver.md': {
     headings: ['A phase\'s result', ['0. The final review of the pull request (2, 19 and 26)', 'The final review of the pull request'],
       '1. Gather, in one message', '1b. Size and e-mails, before anything is published', '2. The worktree', '3. Report and state, in one message',
-      '4. Publish, repo by repo in the order', '4b. The CI after publishing (D13 of 0.3, D-93)', '5. Close, in one message', 'The report'],
+      '4. Publish, repo by repo in the order', '4b. The CI after publishing (D13 of 0.3, D-93)', '5. Close, in one message'],
     bold: ['With a deliver hook', 'The snapshot', 'A redelivery after a reopening', 'A partial delivery and its pause'],
     points: ['By the session'],
   },
+  'delivery-report.md': { headings: ['The report'], bold: ['report.mjs writes four sections'], points: [] },
   'close.md': {
     headings: ['When it runs', 'The state, the session and the messages', 'The steps', 'A step\'s result', 'After a FIX the close opened', 'The end'],
     bold: [],
@@ -220,7 +221,7 @@ const ROWS = [
   ['in a step of the close', 'close.md'], ['by a hook', 'start.md'], ['a branch that diverged', 'reopen.md'],
   ['`publish`', 'below', true], ['`publish` with `size`', 'below'], ['`publish` with `localCi`', 'below'],
   ['`quota`', 'below'], ['`start`', 'below'], ['`machine`', 'start.md'], ['`prep`', 'start.md'], ['`resource`', 'resources.md'], ['`userReview`', 'close.md'],
-  ["a `FIX-<n>`'s raise", 'reopen.md'], ['a raise of the pending rows', 'PLUGIN/prompts/models.md'], ['a part at work below its row', 'below'], ['the same for the next ones', 'PLUGIN/prompts/supervisor.md'],
+  ['a red CI after the delivery', 'reopen.md'], ["a `FIX-<n>`'s raise", 'reopen.md'], ['a raise of the pending rows', 'PLUGIN/prompts/models.md'], ['a part at work below its row', 'below'], ['the same for the next ones', 'PLUGIN/prompts/supervisor.md'],
   ['a run `paused`', 'resume.md'], ['they updated baton', 'resume.md'], ['`done-not-delivered`', '/baton:status'],
 ];
 
@@ -231,6 +232,14 @@ test('each row of answer.md\'s table is there, once, and names first the file th
     assert.deepEqual(rows.map(([, , rule]) => first(rule)), [file], words);
   }
   assert.equal(answers.length, ROWS.length, 'a new row goes in ROWS too');
+});
+
+test('a wait whose file gives its answer no step has one, "any other wait" (the list of D-107, D-111)', () => {
+  const rule = (words) => answers.find(([what]) => what.includes(words))[2];
+  for (const words of ['a part whose own result is', "a check of a part's `done`", 'a message the app refused', 'something lost after a wait', 'in the final review', 'by a hook']) assert.match(rule(words), /"any other wait" below/, words);
+  assert.match(rule('a run `paused`'), /do not say to go on, below/);
+  const said = texts['answer.md'].split('- **any other wait**')[1] ?? '';
+  for (const words of ['They ask something, or settle nothing', 'It is mended, or try again', 'How to do it', 'Go on without it, or take it as it is']) assert.ok(said.includes(`**${words}**`), words);
 });
 
 test('the status an answer writes is told by the state, a phase\'s file has its message, and a first part held opens the sessions ahead (rounds 3 and 4 of the review of part 5, D-107)', () => {

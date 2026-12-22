@@ -1,0 +1,28 @@
+# The report of a delivery
+
+Read by the coordinator from `deliver.md`, step 1, for a delivery that writes the report (a partial one writes none). The steps it names are `deliver.md`'s. PLUGIN is the plugin folder that skill names, and its rules hold here.
+
+## The report
+
+**`report.mjs` writes four sections** (D-111): the header, "Observations", "Cost" and "What needed you", between their `<!-- baton:… -->` comments, from `state.json`, `events.jsonl`, `decisions.md` and the transcripts (`usage.mjs`). Never by hand, and nothing of yours goes between the comments: a note on one of them goes after its closing comment. What it does not know is «not measured» or left out. What it prints:
+- `before`: the report had no comments (one from before 0.7.0, or by hand), and that copy keeps what was replaced; read it, and what a hand had added there goes back after the closing comment;
+- `messagesWithoutPress`: messages of the person in the chat that no `presses` entry holds. The report, which is published, gives only their times; one that asked something of the run and has no row in `decisions.md` gets it now;
+- exit 2: the report is as it was, and the words say what to mend.
+
+The rest is yours, from `PLUGIN/templates/report.md`:
+
+- the parts with their results (status, repos, commits, gates, summary, from the result files); parts not done are said as pending; a part added after a delivery is marked so in its heading, «(seen in the pull request, <date>)» for a `FIX-<n>` and «(addendum <k>)» for an addendum's;
+- "Added after the delivery" (5): one entry per entry of `state.reopens`, in order: when, `fix` with the person's words verbatim or `addendum` with its sheet and the yes, its parts with their review rounds and findings, and when it was delivered again (`deliveredAt`) and how; "None." when the run was never reopened;
+- the lines of `settled.md`;
+- the decisions table from `decisions.md`, without its `obs:` rows (28): only decisions, answers and escalations, the rows a reader acts on, and a link to the whole file, `[decisions.md](<runDir>/decisions.md)`;
+- commits per repo from `git -C <path> log --oneline <baseSha>..<branch>`, the snapshot commit marked as such, those before the first part's `startSha` marked "(earlier iteration)";
+- the reviews table from the Grep: one row per review file, its verdict and the number of `### F-` headings, the Critic's rounds included, a Critic `FAIL` with only P3s written "PASS (P3 notes)" (70);
+- "Notes": the P3 notes of the Critic (70) and the P3s of documentation (30) that each part's result lists, fixed in a later review round of the part (with that round) or left open, one line each with the part, the round and the note; the final review fixes those still open as its 🟡, so the line says which round of it did; none: "None.";
+- "Final review" (2, 19): each entry of `state.delivery.finalReview`, per repo its rounds, the 🟠 and 🟡 found and fixed, the 🟡 left as notes and any 🟠 published open with the person's answer, from `result-<current>-final.md`; "None: <why>" when the delivery published nothing or `finalReview` is null;
+- "Size" (3): one table per delivery, the earlier ones from `state.delivery.size` and this one from the `entry` step 1 printed (it enters the state only with its outcome, step 1b), a row per repo with its files and lines and the same per kind (code, tests, detectors and baseline, docs), and the growth against the delivery before (or the plan's scope) with the alert and the person's answer when there was one; never counted by hand;
+- "Local CI" (D-93): what step 4b's checks said per repo, and the replica's table (repo, workflow, job, command, exit), its outcome and whether it was commented, from `result-<current>-ci.md`, or why none ran; "None: <why>" for a `branch` delivery. Step 4b comes after the report is written, so step 5 adds it;
+- "Close" (D-94): each step of `state.closing.steps` with its outcome, its why when skipped, the `FIX-<n>` parts it opened, and links to `qa-matrix.md`, the steps' results and `report-short.md`; with `merge` the close ran before step 3, so the report holds it; with `pr`, `branch` or `none` the report is published before the close ends, so the section lists each step as `state.closing.steps` has it: every step `pending` at the first delivery (no step has run, and words the person wrote before the delivery are no answer to `userReview`, which asks about the published work: probe P9-a once wrote it `done` there), and at the redelivery of a step's `FIX-<n>` the steps done before it with their outcomes; `close.md` fills the rest once the close ends; "None: the profile has no closing" otherwise;
+- the e-mail check (45): "None outside the test domains", the hits that stopped a delivery and how they were settled, or the squash recommendation with its commits, also in the delivery line;
+- repeated findings (53): each entry `findings.mjs repeated` printed (step 1) gets one proposed rule for the repo's CLAUDE.md, in the repo's language, with its category, how many plans and findings, and the plans; never counted by hand. An empty list: "None yet.";
+- "Proposed profile changes" (51, D-82): each deviation `decisions.md` shows accepted in two or more parts (its "deviation accepted" rows, grouped by gate and by cause, whatever the words), one entry each with its parts and what ran instead, and the change to the profile that would spare it (a `notes` line, a gate object with `requiresEnv` or the command that runs here, a `beforePart`, the machine check's thresholds); the person decides, and baton never writes the profile; none: "None.";
+- decisions per part: its `supervisorDecisions` and `rows` (54).

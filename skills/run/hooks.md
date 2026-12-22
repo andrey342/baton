@@ -37,7 +37,7 @@ The text that is run, sent or written into the brief never holds a `{{`: check i
 | Hook | When | `by: "coordinator"` | `by: "session"` |
 |---|---|---|---|
 | `onStart` | at the launch, before the first session | runs in launch batch 4, before the branches | the brief makes it the first step of the first part |
-| `beforePart` (a list, L5) | at the start of each part | runs before each part's session starts (or its message is sent), the coordinator entries in their order; the machine check, before the parts in `machineParts` | the brief makes each session entry one of the part's first steps, in their order, every part, after the coordinator entries have run |
+| `beforePart` (a list, L5) | at the start of each part | runs before each part's session starts (or its message is sent), the coordinator entries in their order (never before a session for the delivery's or the close's work, D-111); the machine check, before the parts in `machineParts` | the brief makes each session entry one of the part's first steps, in their order, every part, after the coordinator entries have run |
 | `afterPart` | before each part's review | not possible (the review is inside the session): taken as `session`, and said | the brief makes it every part's last step before the review |
 | `snapshot` | after the submodules' delivery, before the root's | replaces baton's own snapshot commit (`deliver.md`) | part of the session's delivery: needs a `deliver` hook |
 | `deliver` | at the delivery, per repo in `deliveryOrder` | runs per repo instead of baton's own push and pull request | the session delivers on `baton · entrega: <repos>` (`deliver.md`) |
