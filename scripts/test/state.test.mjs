@@ -2187,6 +2187,16 @@ test('a refused start prints what is left of the chain, with the live sessions t
   assert.equal(applyTo(r1, { event: 'update', wake: true }, R1_AT).startChain, undefined);
 });
 
+test('the chain empties the live session first when live-session-clear is delegated by name (1a, D-103)', () => {
+  const live = (s) => applyTo(s, { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2];
+  assert.match(live(delegate(r1State(), 'live-session-clear')), /Then get_session again.*"live-session-clear" is delegated.*clear_session on it, alone in its message.*complete start.*refused.*without emptying.*Then the message that starts the part/);
+  // Off by default, and words that delegate every row do not turn it on.
+  assert.ok(!live(r1State()).includes('clear_session'));
+  assert.ok(!live(delegate(r1State(), '*', 'every delegable row')).includes('clear_session'));
+  // The refusal's message, r1's own case, carries it too.
+  assert.throws(() => applyTo(delegate(r1State(), 'live-session-clear'), R1_WRITE, R1_AT), (e) => e.errors.join('\n').includes('clear_session on it'));
+});
+
 test('the chain\'s sessions: the last part done first, once each, none archived or replaced (1a, D-103)', () => {
   const s = r1State();
   const refused = { event: 'update', part: 'FIX-2', trace: { start: 'refused' } };

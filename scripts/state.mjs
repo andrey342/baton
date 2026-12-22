@@ -85,6 +85,8 @@ export const WAKE_AFTER_RESET_MS = 5 * 60 * 1000;
 // The rows of 0.6 that are off until the person delegates them by name (D-99): a bet until their probe is measured.
 export const USAGE_LIMIT_WAKE = 'usage-limit-wake';
 export const WAKE_CAP = 'wake-cap';
+// Emptying a live session before it takes a part (L10, D-100): off in the same way.
+export const LIVE_SESSION_CLEAR = 'live-session-clear';
 // start_session, the card, a message to a live session of the run, create_session, the implementer
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
@@ -2064,11 +2066,14 @@ function startsPartOf(ev, partId) {
   return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
 }
 
+// The live session emptied before it takes a part (L10, D-100), said only with its row delegated by name.
+const CLEAR_FIRST = ' The row "live-session-clear" is delegated: with the session taking the part, clear_session on it, alone in its message, before the start message, which is then the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md). A decisions.md row either way; refused, or in a chat without that tool, the part goes without emptying, by a message that names its brief.';
+
 // The chain of a start the app refused (D-81), in the order its section gives it.
-const START_CHAIN = [
+const startChainSteps = (state) => [
   'The part has not started. What is left of "When the app will not start it" in /baton:event, in this order and in this turn:',
   '(1) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": "<the card\'s task_id>", "push": "$now" } }, with a push notification that the part starts with one click on its card;',
-  '(2) a live session of the run takes the part, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to the part\'s approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference). Then get_session again: one still above the row in model or effort does not take the part, so try the next; one below it does. Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };',
+  '(2) a live session of the run takes the part, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to the part\'s approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference). Then get_session again: one still above the row in model or effort does not take the part, so try the next; one below it does.' + (rowDelegated(state, LIVE_SESSION_CLEAR) ? CLEAR_FIRST : '') + ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };',
   '(3) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "<part>", "taskId": null, "push": "$now" } }, with a push notification.',
 ];
 
@@ -2109,7 +2114,7 @@ function startChainOf(state, events) {
   });
   if (wrote !== -1 && waiting) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   if (!stopped.some(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)))) return null;
-  return { steps: START_CHAIN, sessions: liveCandidates(state) };
+  return { steps: startChainSteps(state), sessions: liveCandidates(state) };
 }
 
 // `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
@@ -2182,7 +2187,7 @@ function startBelowOf(state, ev) {
 function refuseSilentStartWait(state, events) {
   if (!events.some(writesWaiting) || !isObj(state.waiting) || state.waiting.kind !== 'start') return;
   if (state.status === 'waiting') return;
-  const chain = state.waiting.taskId ? null : { steps: START_CHAIN, sessions: liveCandidates(state) };
+  const chain = state.waiting.taskId ? null : { steps: startChainSteps(state), sessions: liveCandidates(state) };
   const sessions = chain ? `"sessions", the last done first: ${chain.sessions.map((x) => `${x.name ?? x.part} (part ${x.part}, ${x.id})`).join('; ') || 'none'}` : null;
   throw new StateError(
     `"waiting" of kind "start" leaves the run "${state.status}": write "status": "waiting" in the same "set" ("Escalating" in /baton:event), or the run stops with nobody told (or "waiting": null, when the part has started); nothing was written`,
