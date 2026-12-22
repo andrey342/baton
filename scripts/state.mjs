@@ -1507,6 +1507,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       guard(k, PROTECTED, '"set"');
       setPath(s, k, v);
     }
+    // Only what this event writes: a value already stored never stops a run.
+    if (Object.keys(ev.set).some((k) => k === 'waiting' || k.startsWith('waiting.push')) && isObj(s.waiting) && !['string', 'undefined'].includes(typeof (s.waiting.push ?? undefined))) throw new StateError(PUSH_IS_STRING);
     // A new question in the same `waiting` by its path (a `prep` pause's next step, a machine check's second file) needs its own push (15a, D-103).
     const asked = isObj(state?.waiting) ? state.waiting : null;
     if (asked && isObj(s.waiting) && 'push' in s.waiting && !('waiting' in ev.set) && !('waiting.push' in ev.set) && ['kind', 'part', 'step', 'file'].some((k) => asked[k] !== s.waiting[k])) delete s.waiting.push;
@@ -1533,6 +1535,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (!isObj(ev.push)) throw new StateError('"push" is an object of "dotted.path": value to append');
     for (const [k, v] of Object.entries(ev.push)) {
       guard(k, PROTECTED, '"push"');
+      if (k.startsWith('waiting.push')) throw new StateError(PUSH_IS_STRING);
       const list = getPath(s, k);
       if (list === undefined || list === null) setPath(s, k, [v]);
       else if (Array.isArray(list)) list.push(v);
@@ -2129,7 +2132,9 @@ function startChainOf(state, events) {
 
 // `pushDue` (15a, D-103) looks at `waiting` and not at the status, since two escalations leave the run
 // `delivered` or as it was. A question that leaves no `waiting` is not seen here.
-const PUSH_DUE = 'when it asks the person, send the push notification and "set" "waiting.push" to "$now", or to "no tool" in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set"); when a delegation decides this stop in this turn (the machine check), send none and "set" it to "delegated"';
+const PUSH_DUE = 'when it asks the person, send the push notification and write "set": { "waiting.push": "$now" }, or "no tool" as its value in a chat that has none ("Escalating" in /baton:event; the next escalation carries it in the same "set"); when a delegation decides this stop in this turn (the machine check), send none and write "set": { "waiting.push": "delegated" }';
+// `push` is also the event's field that appends to a list, so `"push": { "waiting.push": … }` would store one.
+const PUSH_IS_STRING = '"waiting.push" is a string, written with "set": { "waiting.push": "$now" } once the push notification is sent (or "no tool", or "delegated"), never with the event\'s "push", which appends to a list ("Escalating" in /baton:event)';
 const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_session for each in the writes of the next event that is not a quiet wake, and at the close before its line, unless the person\'s words keep it; then "parts": { "<part>": { "session.archived": true } } in the next STATE ("Archiving sessions" in /baton:event). One archived in this same message still shows here.';
 
 /**

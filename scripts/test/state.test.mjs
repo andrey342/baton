@@ -2416,7 +2416,7 @@ test('archiveDue: the 0.6 run\'s one session, and r1\'s last part with two FIX b
 test('pushDue: a waiting with no push said, whatever the run\'s status (15a, D-103)', () => {
   const s = runningState();
   const ask = (waiting) => applyTo(s, { event: 'update', set: { status: 'waiting', waiting } });
-  assert.match(ask({ kind: 'question', part: 'A' }).pushDue, /kind "question".*asks the person, send the push notification and "set" "waiting\.push" to "\$now", or to "no tool".*"Escalating" in \/baton:event/);
+  assert.match(ask({ kind: 'question', part: 'A' }).pushDue, /kind "question".*asks the person, send the push notification and write "set": \{ "waiting\.push": "\$now" \}, or "no tool".*"Escalating" in \/baton:event/);
   assert.equal(ask({ kind: 'question', part: 'A', push: '$now' }).pushDue, undefined);
   assert.equal(ask({ kind: 'question', part: 'A', push: 'no tool' }).pushDue, undefined);
   assert.ok(ask({ kind: 'question', part: 'A', push: null }).pushDue);
@@ -2495,7 +2495,7 @@ test('pushDue: a machine stop that a delegation decides sends no push, and its s
   const stop = (extra) => ({ event: 'update', rows: 1, part: 'B', set: { status: 'waiting', waiting: { kind: 'machine', part: 'B', file: 'machine-B.md', ...extra } } });
   // Without `push` the reminder gives both ways out; it does not say the person is asked.
   const said = applyTo(s, stop({})).pushDue;
-  assert.match(said, /kind "machine".*a delegation decides this stop in this turn.*send none and "set" it to "delegated"/);
+  assert.match(said, /kind "machine".*a delegation decides this stop in this turn.*send none and write "set": \{ "waiting\.push": "delegated" \}/);
   assert.ok(!said.includes('the run asks the person'));
   // Decided under delegation: silent in the stop's write and in its row's.
   const file = fileOf(s);
@@ -2536,4 +2536,18 @@ test('a silent wait of 0.6.0 does not end as pushed with the run still going (1b
   const asks = applyEvent(r1, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'FIX-2' } } }, { now: R1_AT });
   assert.equal(applyTo(asks, push, R1_AT).startChain, undefined);
   assert.ok(applyTo(asks, [{ event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, push], R1_AT).startChain);
+});
+
+test('waiting.push is a string, written with "set" and never with the event\'s "push" (15a, D-103)', () => {
+  const ask = (extra) => ({ event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'A', ...extra } } });
+  const asked = applyEvent(runningState(), ask({}), { now: NOW });
+  const said = /"waiting\.push" is a string, written with "set": \{ "waiting\.push": "\$now" \}/;
+  for (const s of [asked, applyEvent(asked, { event: 'update', set: { 'waiting.push': '$now' } }, { now: NOW })]) assert.throws(() => applyTo(s, { event: 'update', push: { 'waiting.push': '$now' } }), said);
+  for (const push of [true, ['x'], { at: '$now' }, 1]) assert.throws(() => applyTo(runningState(), ask({ push })), said, JSON.stringify(push));
+  assert.throws(() => applyTo(asked, { event: 'update', set: { 'waiting.push': true } }), said);
+  // One stored before does not stop the events after it, and the reminder gives the write that mends it.
+  const stored = structuredClone(asked);
+  stored.waiting.push = [NOW];
+  assert.ok(applyTo(stored, { event: 'update', wake: true }).pushDue.includes('"set": { "waiting.push": "$now" }'));
+  assert.equal(applyTo(stored, { event: 'update', set: { 'waiting.push': '$now' } }).pushDue, undefined);
 });
