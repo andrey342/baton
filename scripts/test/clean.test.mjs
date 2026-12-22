@@ -1,17 +1,16 @@
 // What baton publishes names no folder of the machine (0.7.0, D-111). Every home folder here is made up.
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import '../own-tmp.mjs';
 import { cleanText, rootsOf } from '../clean.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'clean.mjs');
-const made = [];
-const tmpDir = () => { made.push(fs.mkdtempSync(path.join(os.tmpdir(), 'baton-clean-'))); return made.at(-1); };
-after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'baton-clean-'));
 const HOME = 'C:\\Users\\Jo Doe';
 const clean = (text, o = {}) => cleanText(text, { roots: [`${HOME}\\src\\shop`], home: [HOME], ...o }).text;
 

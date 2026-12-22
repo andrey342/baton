@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import '../own-tmp.mjs';
 import { splitBatches, checkBatches, parseInventory, checkInventory, parseRepo, cells, firstCodeSpan, unquoteGitPath, parseOnly, checkRow, parseAnnotations } from '../batches.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

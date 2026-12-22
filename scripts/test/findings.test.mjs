@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import '../own-tmp.mjs';
 import { parseRound, parseHeading, logPart, repeated, readRegister, registerOf } from '../findings.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

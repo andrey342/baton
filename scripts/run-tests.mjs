@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import './own-tmp.mjs'; // first: the temp folder the tests write in, removed at the end
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test');
 for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.test.mjs')).sort()) {
