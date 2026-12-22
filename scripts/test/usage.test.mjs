@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import '../own-tmp.mjs';
 import { messageCost, subagentKind, usage } from '../usage.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,7 +18,7 @@ const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
 // usage() rounds each sum to the cent.
 const cents = (a, b) => assert.ok(Math.abs(a - b) <= 0.005 + 1e-9, `${a} ≈ ${b} to the cent`);
 
-test('each model is priced from prompts/models.md: Fable 5.2, 5.1 and 5 apart, Haiku 5.5 with its tier above 100K', () => {
+test('each model is priced from prompts/model-data.md: Fable 5.2, 5.1 and 5 apart, Haiku 5.5 with its tier above 100K', () => {
   const M = { input_tokens: 1e6, output_tokens: 1e6 };
   close(messageCost(M, 'claude-opus-5-6'), 24);
   close(messageCost(M, 'claude-sonnet-5-6'), 12);
@@ -262,14 +263,64 @@ test("each kind of session of a run is its own: under .claude/runs, a FIX, an ad
       ['add', 'baton · Demo · A1', prompt(dir, 'A1')],
       ['ahead', 'baton · Demo · P2', `You are baton's implementer for part P2. Read \`${dir}/implementer.md\` and \`${dir}/brief.md\`, do nothing yet: wait for the message that starts your part.`],
       ['card', 'baton · Demo · P3', `Card for part P3, approved to run on claude-opus-5-6 at effort high. ${prompt(dir, 'P3')}`],
-      // Emptied, it took P5 in a second transcript, which starts at P5's message and keeps P4's title.
+      // Emptied, it took P5 in a second transcript, which starts at P5's message and keeps P4's title: it is P5's (D-111).
       ['p4', 'baton · Demo · P4', prompt(dir, 'P4')],
       ['p4-emptied', 'baton · Demo · P4', prompt(dir, 'P5')],
       ['x-fix', 'baton · Other · FIX-1', prompt(other, 'FIX-1', `after ${dir}/brief.md`)],
       ['x-p1', 'baton · Other · P1', prompt(other, 'P1', `after ${dir}/brief.md`)],
     ]);
     const state = runOf('demo-run', [['P1', 's1'], ['P2', 's2'], ['P3', 's3'], ['P4', 's4'], ['P5', 's4'], ['A1', 's6'], ['FIX-1', 's7']], dir.replace(/\\/g, '/'));
-    assert.deepEqual(kept(state, projects), ['A1 add', 'FIX-1 fix', 'P1 p1', 'P2 ahead', 'P3 card', 'P4 p4', 'P4 p4-emptied'], dir);
-    assert.deepEqual(usage(state, { projects }).partsWithoutTranscript, ['P5'], "P5's work counts in P4, whose title it keeps: P5 is said");
+    assert.deepEqual(kept(state, projects), ['A1 add', 'FIX-1 fix', 'P1 p1', 'P2 ahead', 'P3 card', 'P4 p4', 'P5 p4-emptied'], dir);
+    assert.deepEqual(usage(state, { projects }).partsWithoutTranscript, []);
   }
+});
+
+// Another session's message, as the app writes it in the transcript of the one that gets it.
+const peer = (body, at) => ({ type: 'user', isMeta: true, timestamp: at, origin: { kind: 'peer', body }, message: { role: 'user', content: `Another Claude session sent a message:\n<cross-session-message from="local_c" from-name="Coordinator">\n${body}\n</cross-session-message>` } });
+const by = (id, at) => ({ ...msg(id, 'claude-opus-5-5'), timestamp: at });
+const sent = (part, folder = 'C:/repo/.baton/runs/demo-run') => `baton · part ${part} from backend ${'b'.repeat(40)} · root ${'a'.repeat(40)}: read and follow ${folder}/brief.md`;
+
+test('a session that took several parts is charged to each from its start message, its subagents by when they started (D-111)', () => {
+  const dir = 'C:/repo/.baton/runs/demo-run';
+  const T = (h) => `2026-12-03T${h}:00Z`;
+  const quoted = { type: 'user', timestamp: T('10:30'), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: sent('P3') }] } };
+  const told = { ...by('p1b', T('10:40')), message: { ...msg('p1b', 'claude-opus-5-5').message, content: [{ type: 'text', text: sent('P3') }] } };
+  const projects = sessions([['one', 'baton · Demo · P1', prompt(dir, 'P1'), [
+    quoted, told,
+    peer('baton · answer from the plan for part P1: the coordinator says «baton · part P3 from root»', T('10:50')), by('p1c', T('10:55')),
+    peer(sent('P2'), T('11:00')), by('p2a', T('11:05')),
+    { type: 'user', isCompactSummary: true, timestamp: T('11:10'), message: { role: 'user', content: sent('P1') } }, by('p2b', T('11:15')),
+    peer(sent('P9'), T('11:20')), by('p2c', T('11:25')), // no part of this run
+    { type: 'attachment', timestamp: T('12:00'), attachment: { type: 'queued_command', prompt: sent('P3') } }, by('p3a', T('12:05')),
+    peer(sent('P2'), T('12:10')), by('p3b', T('12:15')), // a start said again opens nothing
+    peer(sent('P1', 'C:/repo/.baton/runs/other'), T('13:00')), by('x', T('13:05')), // from here, another run's
+  ]]]);
+  const subs = path.join(projects, 'C--repo', 'one', 'subagents');
+  fs.mkdirSync(subs, { recursive: true });
+  for (const [id, at] of [['s1', T('10:45')], ['s2', T('11:30')], ['s3', T('12:30')], ['s4', T('13:30')]]) {
+    fs.writeFileSync(path.join(subs, `agent-${id}.jsonl`), jsonl([by(id, at)]));
+    fs.writeFileSync(path.join(subs, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'baton:reviewer' }));
+  }
+  const state = runOf('demo-run', [['P1', 's'], ['P2', 's'], ['P3', 's']], dir);
+  const u = usage(state, { projects });
+  assert.deepEqual(Object.fromEntries(Object.entries(u.parts).map(([id, p]) => [id, [p.implementer.messages, p.reviewer.messages, p.transcripts]])), { P1: [3, 1, 1], P2: [3, 1, 1], P3: [2, 1, 1] });
+  assert.deepEqual(u.partsWithoutTranscript, []);
+  cents(u.total, 11 * 24); // neither x nor s4
+  // A per-plan run's one session, the same way.
+  const plan = sessions([['plan', 'baton · Demo', prompt(dir, 'P1'), [peer(sent('P2'), T('13:00')), by('q2', T('13:05'))]]]);
+  assert.deepEqual(kept({ ...state, sessions: 'per-plan' }, plan), ['P1 plan', 'P2 plan']);
+});
+
+test("a part's session.transcript is the Claude Code id the app's event names, found in any project's folder (D-111)", () => {
+  const id = '0f0e0d0c-1111-4222-8333-444455556666';
+  const projects = sessions([[id, 'A title the person wrote', 'hello']]);
+  const state = runOf('demo-run', [['P1', 's1', {}], ['P2', 's2', {}]]);
+  assert.deepEqual(kept(state, projects), []);
+  state.parts[1].session.transcript = id;
+  assert.deepEqual(kept(state, projects), [`P2 ${id}`]);
+  state.parts[1].session.transcript = '0f0e0d0c-1111-4222-8333-000000000000';
+  assert.deepEqual(kept(state, projects), []);
+  // A file given by hand for a part is whole that part's, whatever it starts.
+  const hand = sessions([['h', 'x', sent('P1')]]);
+  assert.deepEqual(usage(state, { extra: [{ role: 'implementer', part: 'P2', file: path.join(hand, 'C--repo', 'h.jsonl') }] }).transcripts.map((t) => t.part), ['P2']);
 });

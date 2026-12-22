@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import '../own-tmp.mjs';
 import { parseRound, parseHeading, logPart, repeated, readRegister, registerOf } from '../findings.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,7 +49,7 @@ Model: claude-opus-5-5
 - the rest
 `;
 
-const FIELDS = ['plan', 'part', 'kind', 'round', 'verdict', 'id', 'priority', 'category', 'file', 'title', 'at'];
+const FIELDS = ['plan', 'part', 'kind', 'round', 'verdict', 'id', 'priority', 'category', 'file', 'title', 'at', 'model', 'effort'];
 
 /** A run's state file and the register it logs in: <runsDir>/<run>/state.json and <runsDir>/findings.jsonl. */
 function runState(runsDir = tmpDir()) {
@@ -90,6 +91,12 @@ test('a review read whole: its verdict, and fenced headings are not findings', (
   assert.equal(parseRound('Veredicto: NO\nModel: x\n\n### F-01 · P2 · tests · a:1 · t\n').verdict, 'NO');
 });
 
+test('a heading for what there is not is no finding, and one that only lacks its fields still is (0.7.0, D-111)', () => {
+  const ids = (body) => parseRound(`Verdict: OK\nModel: x\n\n${body}\n\n### Criteria\n- none\n`).findings.map((f) => f.id);
+  for (const none of ['### F-01 notes\nNone. No finding of P1, P2 or P3.', '### F-01 notes\n\n- None', '### F-01 · None', '### F-00\n**No findings.**', '### F-01 notas\n\nNinguno.']) assert.deepEqual(ids(none), [], none);
+  for (const real of ['### F-01 the total is wrong\nNone of the callers rounds it.', '### F-01 the total is wrong', '### F-01 · P2 · tests · a.js:1 · t\nNone.', '### F-01 notes\nThe total is not rounded.']) assert.deepEqual(ids(real), ['F-01'], real);
+});
+
 test('log, over a NO review and a FAIL Critic, writes one line per ### F- heading, in one format, with its round\'s at', () => {
   const dir = runFolder();
   const register = path.join(tmpDir(), 'findings.jsonl');
@@ -118,6 +125,47 @@ test('log again writes nothing twice, and keeps a line of 0.3 for the same round
   assert.equal(logPart(dir, '4', register, 'plan-x').added, 2);
   assert.equal(logPart(dir, '4', register, 'plan-x').added, 0);
   assert.equal(readRegister(register).length, 3);
+});
+
+test('each finding carries the model its round says and the effort of the row it ran on (D-108)', () => {
+  const dir = runFolder();
+  fs.writeFileSync(path.join(dir, 'audit-4-r1-b1.md'), '### F-07 · P3 · docs · README.md:1 · An audit with no Model line');
+  fs.writeFileSync(path.join(dir, 'final-root-r1-b1.md'), REVIEW_NO.replace('claude-opus-5-5', 'claude-fable-5-2'));
+  fs.writeFileSync(path.join(dir, 'final-root-r2-b1.md'), REVIEW_NO);
+  const { state, register } = runState();
+  fs.writeFileSync(state, JSON.stringify({
+    parts: [
+      { id: '3', reviewer: { model: 'haiku', effort: 'low' } },
+      { id: '4', reviewer: { model: 'sonnet', effort: 'high' }, critic: { model: 'claude-fable-5-2', effort: 'high', reserve: { model: 'opus', effort: 'medium' } } },
+    ],
+    finalReview: { model: 'opus', effort: 'xhigh', firstRound: { model: 'fable', effort: 'high' } },
+  }));
+  const r = spawnSync(process.execPath, [script, 'log', dir, '4', register, '--plan', 'plan-x', '--state', state, '--final', 'root'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const got = new Map(readRegister(register).map((l) => [`${l.kind} r${l.round}`, `${l.model} ${l.effort}`]));
+  assert.deepEqual(Object.fromEntries(got), {
+    // The round's own line gives the model, even one that is not the row's; the row gives the effort.
+    'review r1': 'claude-opus-5-5 high',
+    // The Critic ran on the reserve, not on Fable: its effort is the reserve's.
+    'critic r1': 'claude-opus-5-5 medium',
+    'audit r1': 'sonnet high',
+    'final r1': 'claude-fable-5-2 high',
+    'final r2': 'claude-opus-5-5 xhigh',
+  });
+});
+
+test('a register from before 0.7, with no model or effort, is read and counted, and its rounds are not logged again (D-108)', () => {
+  const dir = runFolder();
+  const register = path.join(tmpDir(), 'findings.jsonl');
+  const state = { parts: [{ id: '4', reviewer: { model: 'opus', effort: 'high' }, critic: { model: 'opus', effort: 'high' } }] };
+  logPart(dir, '4', register, 'plan-x');
+  const old = readRegister(register).map(({ model, effort, ...line }) => line);
+  fs.writeFileSync(register, `${old.map((l) => JSON.stringify(l)).join('\n')}\n`);
+  assert.equal(logPart(dir, '4', register, 'plan-x', { state }).added, 0);
+  assert.deepEqual(readRegister(register), old, 'the old lines stay as they were');
+  assert.equal(logPart(dir, '4', register, 'plan-y', { state }).added, 3);
+  assert.deepEqual(readRegister(register).slice(3).map((l) => [l.model, l.effort]), Array(3).fill(['claude-opus-5-5', 'high']));
+  assert.deepEqual(repeated([register]).map((r) => [r.category, r.plans, r.findings]), [['docs', 2, 2], ['error-handling', 2, 2], ['tests', 2, 2]]);
 });
 
 test('repeated, over two plans with the same category, gives it; one plan alone does not', () => {

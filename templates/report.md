@@ -1,13 +1,8 @@
 # <Plan title> — baton report
 
-- **Plan:** `<plan path>` · iteration <n> · mode <mode>
-- **Branch:** `<branch>` from `<base>` (<base sha>) · worktree `<path>` (removed | kept: <why>) | checkout (no worktree)
-- **Repos** (several only): `root` from `<base>` (<sha>) · `backend` from `<base>` (<sha>) · …
-- **Delivery:** <branch left as is | pull request <url> (created | updated) | merged locally into <base> | none>, per repo when there are several
-- **Merge** (only when a correction of the run removed an e-mail address that stays in the commits): with squash: `<sha>` added `<address>` in `<file>`, removed later; a merge that keeps the commits keeps it in `<base>`'s history
-- **Delivery order** (several repos only): backend → frontend → root, snapshot `<sha>` before root · partial at the pause before <part>: <repos>
-- **Back to the base** (checkout only, when the repos stay on the plan's branch, once you have merged): `git -C <path> switch <base>` in each repo
-- **Started / finished:** <date time> → <date time>
+<!-- baton:header -->
+<Written by `node PLUGIN/scripts/report.mjs` (D-111), never by hand, as is every text between two comments like these (every path of this file, a hand's too, goes relative to the checkout, or with `~`: it is published): the plan, the branch and its base, the repos, each one's delivery, each redelivery, the merge with squash when a removed e-mail address stays in the commits, the order, the way back to the base, and when it started and was delivered. A note of yours goes after the closing comment.>
+<!-- /baton:header -->
 
 ## Parts
 
@@ -46,17 +41,15 @@
 | 20:12 | A | question | answered from the plan | The plan's "Already decided" says … |
 | 20:40 | B | question | passed to you | Touches delivery, which is always yours |
 
-Every row, observations included: [decisions.md](<runDir>/decisions.md)
+Every row, observations included: `.baton/runs/<run>/decisions.md`
 
 ## Observations
 
-<The `obs:` rows of `decisions.md`, summed up by kind: one line each with its count, its parts and one example in a few words, never row by row. "None." when there are none.>
+<!-- baton:observations -->
+<Written by `report.mjs`: the `obs:` rows of `decisions.md` by kind, one line each with its count, its parts and an example.>
+<!-- /baton:observations -->
 
-- `obs: start_session` × 3 (parts B, C, D): refused in an automatic turn; the card started it
-- `obs: <file> taken from <path>` × 1 (part A): the app put the result in its notes folder
-- `obs: archive_session` × 1 (part A): «still has live work», not tried again; not archived at the close: archive it from the sidebar, [baton · <title> · A](<its link>) (D-100)
-
-The rows themselves: [decisions.md](<runDir>/decisions.md)
+<A session not archived at the close, for the person to archive from the sidebar, goes here, after the comment: [baton · <title> · A](<its link>) (D-100). Nothing otherwise.>
 
 ## Reviews
 
@@ -67,7 +60,7 @@ The rows themselves: [decisions.md](<runDir>/decisions.md)
 
 ## Notes
 
-<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed in a later review round of the part, with that round, by the final review as its 🟡 (with its round), or left open. "None." when there are none.>
+<P3 notes of the Critic (a FAIL with only P3s is a PASS with notes, 70) and P3s of documentation (30), from each part's result: fixed in a later review round of the part, with that round, by the final review as its 🟡 (with its round), or left open. And each part whose Critic did not run because its condition did not hold, with both (D-110). "None." when there are none.>
 
 - Part B · critic r1 · `src/api.ts:40` · <the note> · fixed in `<sha>`, checked in review r3
 
@@ -100,7 +93,7 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Local CI
 
-<What `node PLUGIN/scripts/delivery.mjs checks` said of each pull request's CI, and, when the replica ran (`deliver.md` step 4b, D-93), its table from `result-<part>-ci.md` with its outcome and whether it went on the pull requests as a comment. "None: <why>" when the profile has no `localCi.workflows`, the CI ran, or nothing was published.>
+<What `node PLUGIN/scripts/delivery.mjs checks` said of each pull request's CI, and, when the replica ran (`deliver.md` step 4b, D-93), its table from `result-<part>-ci.md` with its outcome and whether it went on the pull requests as a comment. "None: <why>" when nothing was published.>
 
 | Repo | Checks | Workflow | Job | Command | Exit |
 |---|---|---|---|---|---|
@@ -108,14 +101,14 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Close
 
-<The close's steps (`skills/event/close.md`, D-94), from `state.closing.steps`: each with its outcome, its why when skipped, and the `FIX-<n>` parts its failures went to; links to `qa-matrix.md`, the steps' `result-<part>-<step>.md` and `report-short.md`. "None: the profile has no closing" otherwise. With `pr`, `branch` or `none` the report is written and published before the close ends: each step as `state.closing.steps` has it, which at the first delivery is every step `pending` (the person's answers are not in yet, whatever was said earlier in the chat) and at a step's FIX redelivery the steps done before it with their outcomes; `close.md` fills the rest at its end.>
+<The close's steps (`skills/event/close.md`, D-94), from `state.closing.steps`: each with its outcome, its why when skipped, and the `FIX-<n>` parts its failures went to; the paths of `qa-matrix.md`, the steps' `result-<part>-<step>.md` and `report-short.md`. "None: the profile has no closing" otherwise. With `pr`, `branch` or `none` the report is written and published before the close ends: each step as `state.closing.steps` has it, which at the first delivery is every step `pending` (the person's answers are not in yet, whatever was said earlier in the chat) and at a step's FIX redelivery the steps done before it with their outcomes; `close.md` fills the rest at its end.>
 
 | Step | Outcome | FIX |
 |---|---|---|
 | freshReviewPerRepo | done: the final review of <at>, not run again | — |
 | userReview | done: «<the person's words>» | FIX-2 |
 | qaMatrix | done: 14 pass, 1 not run | — |
-| shortReport | done: [report-short.md](<runDir>/report-short.md) | — |
+| shortReport | done: `.baton/runs/<run>/report-short.md` | — |
 
 ## Repeated findings
 
@@ -131,24 +124,12 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 ## Cost
 
-<The cost per role (12, 74, D-84), from `node PLUGIN/scripts/usage.mjs` over the run's transcripts, never counted by hand: USD at the official prices of `prompts/models.md`, the equivalent API price and not what a subscription paid. The implementers' work subagents and the explorer go on rows of their own. The review and Critic rounds run by `claude -p` (D-91) are in no transcript: the script adds them to their role from the parts' `reviewer_usage` and names them in `claudeP`, its `unmeasured` rounds said as "not measured". What the script could not find (a part without a transcript, a coordinator whose title was not found) is "not measured", never 0.>
-
-| Role | USD | % | Messages | Models |
-|---|---|---|---|---|
-| Coordinator (this chat) | 12.40 | 9 % | 310 | Opus 5.6 |
-| Coordinator's subagents | 3.10 | 2 % | 60 | Opus 5.6 |
-| Implementer sessions | 61.20 | 45 % | 1 420 | Opus 5.6, Sonnet 5.6 |
-| Implementers' work subagents | 30.05 | 22 % | 640 | Opus 5.6 |
-| Explorer (`baton:explorer`) | 0.40 | 0.3 % | 120 | Haiku 5.5 |
-| Reviewers | 22.60 | 17 % | 700 | Opus 5.6 |
-| Critics | 6.30 | 5 % | 130 | Opus 5.6 |
-| **Total** | **136.05** | | | |
-
-- **Per part:** B 48.20 (implementer 30.10, work 9.40, reviewer 6.20, Critic 2.50) · A 12.30 · … ; not measured: <parts>
-- **Each part's own count:** the results' `reviewer_usage`, per round
-- **Your plan's usage** (`get_usage`, at the delivery): 5-hour <n> %, weekly <n> %
-- **Trace:** [events.jsonl](<runDir>/events.jsonl), <n> lines: one per event, with what opened it, the part, the decision, the counters and the start or card
+<!-- baton:cost -->
+<Written by `report.mjs`: the cost by role and by part from the run's transcripts (`usage.mjs`, D-84), the rounds run by `claude -p` (D-91), each part's own count, the plan's usage and the trace. What was not found is "not measured", never 0.>
+<!-- /baton:cost -->
 
 ## What needed you
 
-<One line per press the person made: the launch, each pause, each escalation, each permission dialog. The count is the plan's cost in presses.>
+<!-- baton:needed -->
+<Written by `report.mjs`: one line per message of the person that the state holds (`presses`), and the times of those in the chat that it does not. The count is the plan's cost in presses.>
+<!-- /baton:needed -->
