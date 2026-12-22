@@ -187,6 +187,12 @@ test('a pull request opened a moment ago comes as --pr (7, D-111)', () => {
   assert.match(inside(l.read(), 'header'), /pr · not delivered yet/);
   assert.equal(l.run('--pr', 'root=https://example.test/pr/9').code, 0);
   assert.match(inside(l.read(), 'header'), /pull request https:\/\/example\.test\/pr\/9/);
+  // One that replaces a pull request closed without a merge: the state still has the closed one's link.
+  const again = lab();
+  assert.match(again.state.delivery.repos.root.url, /pr\/7$/);
+  again.run('--delivering', 'root', '--pr', 'root=https://example.test/pr/9');
+  assert.match(inside(again.read(), 'header'), /pull request https:\/\/example\.test\/pr\/9/);
+  assert.doesNotMatch(inside(again.read(), 'header'), /pr\/7/);
   // A run never reopened was finished at its first delivery, which only the trace holds.
   const once = lab();
   fs.writeFileSync(path.join(once.runDir, 'state.json'), JSON.stringify({ ...once.state, reopens: [] }));
@@ -265,6 +271,32 @@ test('old figures under a Spanish name are named, not left unsaid (F-7 of the re
   assert.match(out.oldNamesNext, /not rebuilt/);
   assert.equal(lab().run().out.oldNames, undefined);
   assert.deepEqual(oldNames('# T\n\n```\n## Coste\n```\n'), []);
+});
+
+test('three repos: a delivery that stops midway, and a redelivery of one of them (F-1 of round 2 of part 9, D-111)', () => {
+  const l = lab();
+  const url = (n) => `https://example.test/${n}/pr/1`;
+  const repos = Object.fromEntries(['api', 'web', 'root'].map((n) => [n, { ...l.state.repos.root, path: `C:/repo/${n}` }]));
+  const put = (s) => { l.write('state.json', JSON.stringify({ ...l.state, repos, ...s })); };
+  const line = (n) => inside(l.read(), 'header').split(/\r?\n/).find((x) => x.startsWith(`  - ${n}: `));
+  const out = (n, c) => ({ outcome: 'pr', url: url(n), head: SHA(c) });
+  put({ status: 'done-not-delivered', reopens: [], delivery: { mode: 'pr', order: ['api', 'web', 'root'], repos: { api: out('api', 'a') } } });
+  l.run();
+  assert.deepEqual(['api', 'web', 'root'].map((n) => /not delivered yet/.test(line(n))), [false, true, true]);
+  assert.match(inside(l.read(), 'header'), /not finished: done-not-delivered/);
+  // One repo moved: the others keep what the delivery before gave them.
+  put({ status: 'reopened', reopens: l.state.reopens.map((r) => ({ ...r, deliveredAt: null })), delivery: { mode: 'pr', order: ['api', 'web', 'root'], repos: { api: out('api', 'a'), web: out('web', 'b'), root: out('root', 'c') } } });
+  l.run('--delivering', `web=${SHA('e')}`, '--pr', `web=${url('web')}`);
+  assert.deepEqual(['api', 'web', 'root'].map((n) => /head `(\w)/.exec(line(n))[1]), ['a', 'e', 'c']);
+  assert.doesNotMatch(inside(l.read(), 'header'), /not finished|not yet/);
+});
+
+test('a comment of baton quoted inside a line is text, and the next rebuild takes it (F-6 of round 2 of part 9, D-111)', () => {
+  const once = rebuild(template, { needed: ['- «the <!-- baton:cost --> comment shows twice»'] }).text;
+  const twice = rebuild(once, { needed: ['- again'] });
+  assert.deepEqual(twice.replaced, []);
+  assert.match(inside(twice.text, 'needed'), /- again/);
+  assert.throws(() => rebuild(once.replace('- «the', '<!-- /baton:observations -->\n- «the'), { needed: ['x'] }), /hold|go once each/);
 });
 
 test('the template holds the four pairs of comments and the script\'s order of sections (7, D-111)', () => {

@@ -83,7 +83,7 @@ function between(lines, key) {
   if (!o.length && !c.length) return null;
   const pair = `report.md: <!-- baton:${key} --> and ${closing(key)}`;
   if (o.length !== 1 || c.length !== 1 || c[0].start < o[0].end) throw new UsageError(`${pair} go once each, on lines of their own, in that order: mend them, or take both out; nothing written`);
-  const other = lines.find((l) => !l.fenced && l.start >= o[0].end && l.start < c[0].start && (/^ {0,3}#{1,2} /.test(l.raw) || /<!-- \/?baton:/.test(l.raw)));
+  const other = lines.find((l) => !l.fenced && l.start >= o[0].end && l.start < c[0].start && (/^ {0,3}#{1,2} /.test(l.raw) || /^<!-- \/?baton:\w+(?: [0-9a-f]{8})? -->$/.test(l.raw.trim())));
   if (other) throw new UsageError(`${pair} hold «${cut(other.raw, 60)}», which is not of that section: put the closing one back at its end; nothing written`);
   return { open: o[0], close: c[0], mark: OPEN_RE(key).exec(o[0].raw.trim())[1] ?? null };
 }
@@ -194,7 +194,7 @@ export function headerBlock(state, events, { prs = {}, deliveredAt = null } = {}
   const done = isObj(d.repos) ? d.repos : {};
   const one = (n) => {
     const r = isObj(done[n]) ? done[n] : typeof done[n] === 'string' ? { outcome: done[n] } : null;
-    const url = r?.url ?? prs[n] ?? (repos.length === 1 ? d.url : null);
+    const url = prs[n] ?? r?.url ?? (repos.length === 1 ? d.url : null);
     const extra = [r?.head ? `head \`${short(r.head)}\`` : null, r?.merged ? `merged as \`${short(r.merged)}\`` : null].filter(Boolean).join(', ');
     if (!r && !url) return state.status === 'delivered' && ['branch', 'none'].includes(d.mode) ? (d.mode === 'branch' ? 'branch left as is' : 'nothing published') : 'not delivered yet';
     // `pr`, `pr created`, `pull request created`: the link says the rest, before the state is written and after.
