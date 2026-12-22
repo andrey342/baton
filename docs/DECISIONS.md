@@ -344,7 +344,7 @@ It then shows what it understood and asks the doubts (at most four, only those t
 
 Not seen live: the doubts asked with AskUserQuestion (the probes had no one to answer), a launch from a map, and the hash check at the launch.
 
-**D-69 · Pause, continue and the limits (part 8).**
+**D-69 · Pause, continue and the limits (part 8).** *Since D-112 (0.7.0) only the messages stop at 9: the wakes give one push at 8.*
 
 **Pause is not stop.** «para», «pausa» or `/baton:status pause` pauses the run so it can go on; «stop» or «cancela el plan» ends it, as before. An unsure «para» is a pause, which loses nothing.
 - **The pause:** `stop_session` for each part session running a turn, then the message "baton · pausa: guarda tu estado en `pause-<X>.md` (qué está hecho, qué está a medias, qué toca después), no uses computer use y termina con status: paused".
@@ -1399,18 +1399,18 @@ D-59, D-60 and D-62 stay open.
 
 ## v0.7.0 (2026-12-22)
 
-**D-107 · The event skill in ten files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** *D-112 measured the cut, and when a skill does not come back at all.* Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,367 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
+**D-107 · The event skill in ten files: `SKILL.md` comes back whole after a compaction, and each event reads the files its table names (0.7.0, part 5).** *D-112 measured the cut, and when a skill does not come back at all.* Origin: `docs/PLAN-0.7.es.md` part 5, item 0 (b) of `docs/analysis/backlog-0.7.es.md`. `skills/event/SKILL.md` had 184,726 characters, and the app gives a skill back after a compaction cut at about 60,000 (20,000 until 2026-12-10): two thirds of the rules were gone from the chat that decides by them, with no error. It now has 53,540 and holds what every event uses. It is a move: no rule changes its words, only its references to other sections, but for the points on `closing.phase` and on the usage limit below, which are conduct.
 
 | File | What it holds, by its former section | Characters |
 |---|---|---|
-| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,367 |
+| `SKILL.md` | the opening and the loading rule, "State versions", "Turn ends that need no reads", "1. Read, in one message"; of "2. Decide", "A result already handled", "Reconciling", when "The watchdog" looks and what being stopped is, "Nothing new", what a `paused` run does with each status, "The row's model", "Logging findings", the counts and "The message quota"; "3. Write", "Escalating", "Settled answers", the lessons | 53,540 |
 | `done.md` | the checks of a `done`, "All checks pass" and "Then the next part" | 20,022 |
 | `start.md` | "The next part's session" whole: a session opened ahead, the `cwd`, a replacement, "Started", the chain of a refused start, the close's work, the machine check, the `prep` pause, the usage limit | 58,689 |
 | `stops.md` | `question`, `blocked`, `failed`, with "The pause worker's call" and "`needs: coordinator`"; what is done with a stopped part; "A file missing from workerRunDir" | 17,586 |
 | `archive.md` | "Archiving sessions", "Terminal tabs" | 9,058 |
 | `answer.md` | "The person's answer", and the new table "Where the rule of each answer is" | 34,037 |
 | `reopen.md` | "Reopening a delivered run" | 17,191 |
-| `resume.md` | "Resuming", "Resuming a paused run" | 20,635 |
+| `resume.md` | "Resuming", "Resuming a paused run" | 20,764 |
 | `resources.md` | "Resources" | 4,938 |
 | `deliver.md` | what it held, and "A phase's result", but for "The report" | 59,281 |
 | `delivery-report.md` | "The report", out of `deliver.md` since D-111, for room | 6,150 |
@@ -1465,22 +1465,22 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 
 | Event | Before | Now | Files beside `SKILL.md` |
 |---|---|---|---|
-| a turn end that needs no reads | 184,726 | 53,367 | none |
-| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **141,580** | `done.md`, `start.md`, `archive.md` |
-| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 132,522 | `done.md`, `start.md` |
-| the default with a resource too | 184,726 | 146,518 | and `resources.md` \* |
-| a `done`, and the pause waits for the person | 184,726 | 73,833 | `done.md` |
-| a `done`, and a delegated pause with work | 184,726 | 150,108 | `done.md`, `start.md`, `stops.md` \* |
-| the last part's `done` | 239,667 | 139,264 | `done.md`, `deliver.md`, `delivery-report.md` |
-| the final review's `done`, with a `closing` | 254,756 | 151,434 | `deliver.md`, `close.md`, `done.md` |
-| another result while a phase is on, with a `closing` | 254,756 | 131,412 | `deliver.md`, `close.md` |
-| a `question`, `blocked` or `failed` | 184,726 | 71,397 | `stops.md` |
-| a result `paused` for the usage limit; a card's first event | 184,726 | 112,500 | `start.md` |
-| the person's word | 184,726 | 87,848 | `answer.md` |
-| the same, and a part starts | 184,726 | 166,559 | and `done.md`, `start.md` \* |
-| something seen in a pull request | 184,726 | 163,728 | `answer.md`, `reopen.md`, `start.md` |
-| picking a run up | 184,726 | 108,483 | `resume.md`, `answer.md` |
-| the usage limit's wake | 184,726 | 133,135 | `resume.md`, `start.md` |
+| a turn end that needs no reads | 184,726 | 53,540 | none |
+| **a `done`, and the next part starts** (`archiveSessions` true, the default) | 184,726 | **141,309** | `done.md`, `start.md`, `archive.md` |
+| the same with `archiveSessions` false, or in a `per-plan` run, and no tabs | 184,726 | 132,251 | `done.md`, `start.md` |
+| the default with a resource too | 184,726 | 146,247 | and `resources.md` \* |
+| a `done`, and the pause waits for the person | 184,726 | 73,562 | `done.md` |
+| a `done`, and a delegated pause with work | 184,726 | 149,837 | `done.md`, `start.md`, `stops.md` \* |
+| the last part's `done` | 239,667 | 138,993 | `done.md`, `deliver.md`, `delivery-report.md` |
+| the final review's `done`, with a `closing` | 254,756 | 151,163 | `deliver.md`, `close.md`, `done.md` |
+| another result while a phase is on, with a `closing` | 254,756 | 131,141 | `deliver.md`, `close.md` |
+| a `question`, `blocked` or `failed` | 184,726 | 71,126 | `stops.md` |
+| a result `paused` for the usage limit; a card's first event | 184,726 | 112,229 | `start.md` |
+| the person's word | 184,726 | 87,577 | `answer.md` |
+| the same, and a part starts | 184,726 | 166,288 | and `done.md`, `start.md` \* |
+| something seen in a pull request | 184,726 | 163,457 | `answer.md`, `reopen.md`, `start.md` |
+| picking a run up | 184,726 | 108,341 | `resume.md`, `answer.md` |
+| the usage limit's wake | 184,726 | 132,993 | `resume.md`, `start.md` |
 
   A chat with no compaction reads each file once, so its later events add nothing. The launch reads `start.md` with `/baton:event` (batch 4, since batch 7 follows it), and `resources.md` when the first part has `uses`.
 - **Tests**, in `scripts/test/skills.test.mjs`: no file of `skills/event/` passes 60,000 characters; its map of sections is what the files hold (each title opens a heading, a paragraph or a point in its file and in no other, and no `##` is missing from it); and each quoted mention of one of those titles in `skills/`, `prompts/`, `agents/`, `templates/`, `scripts/` and the README names, beside it, the file that holds it. `/baton:event` names only `SKILL.md`. A title written with no quotes right after a file that is not its own fails too («skills/event/SKILL.md, Archiving sessions», which `templates/baton.json` had: F-1). Three more keep the table of answers true: each kind of `WAITING_KINDS` has its row, with files that exist; each button a question of the event skill offers is in it; and each row is there once, with the first file it names (rounds 2 and 3). Two more hold the paragraph's cases with the sessions ahead (rounds 3 and 4), and step 1's files by `closing.phase` (round 4); one more, the status beside each null (round 5); two, the usage limit in a phase and the phrase «whole in this conversation», which every file read once uses (the Critic's round); one, what a limit of the whole account stops, where the row is offered (its third); one, that `limit.mjs` is what the files call, with `scripts/test/limit.test.mjs` for the script, on made-up transcripts (its second round); `scripts/test/state.test.mjs` holds the routes that keep the phase and those that end it. Outside the check of mentions: the README's list for a 0.6.0 run, which names 0.6.0's sections, and the mentions of an equal title of another text, listed in the test. It does not see a reference without the title («above», «step 2», «check 3b»): those were read one by one from the list of a one-off script.
@@ -1619,16 +1619,16 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
 **D-112 · The app measured again, the documents of 0.7, and its round (0.7.0, part 10).** Origin: `docs/PLAN-0.7.es.md` part 10, and what the notes of parts 5 to 9 left to it. *The round in the lab is still to run: its half of this entry comes with it.*
 
 - **The cap of 10 wakes is gone** (S8; changes D-56). Over every transcript of this machine, 14 rows of turn ends stopped at exactly 10 between 2026-10-20 and 11-19 (Claude Code 2.1.304 to 2.1.317), and none passed it. Since 2026-12-11 (2.1.341 to 2.1.354), four passed it with no word of the person: 14, 27, 29 and 36. It went at some point between the two. The figures are in `docs/probes/0.6-app-results.md`, «Measured for 0.7.0».
-  - **The wakes hold no more** (changes D-69's stop at 9 and D-99's row). `quotaOf` holds at 9 messages alone, whatever version the state names, so a run of 0.6 goes on as the new rule from its first event. The hold stopped a night's run for nothing. What it also did, bring the person back to a run that turns without end, others do: `noBlock` and `monitorWait` escalate a session that ends turns with no result (D-109), the rounds have their limits, and every order this chat sends is a message.
-  - **One push at 8 wakes for each word of the person**, «If it goes quiet, say «sigue»», and not one every 5 after. It is for someone on an older Claude Code, where the cap still exists: said once, it is known, and on that app a push at 13 would never come. On today's it only says that all is well: r0's 29 wakes would be five pushes in 3 h 48, at night, about one every 45 minutes. It is due from 8 on until it is written, so one missed at 8 is not lost.
+  - **The wakes hold no more** (changes D-69's stop at 9 and D-99's row). `quotaOf` holds at 9 messages alone, whatever version the state names, so a run of 0.6 goes on as the new rule from its first event. The hold stopped a night's run for nothing. What it also did, bring the person back to a run that turns without end, others do: `noBlock` and `monitorWait` escalate a session that ends turns with no result (D-109), `status: reviewing` has no count of its own but comes only as often as a finite work of the session's own ends and wakes it, the rounds have their limits, and every order this chat sends is a message.
+  - **One push at 8 wakes for each word of the person**, «If it goes quiet, say «sigue»», and not one every 5 after. It is for someone on an older Claude Code, where the cap still exists: said once, it is known, and on that app a push at 13 would never come. On today's it only says that all is well: r0's 29 wakes would be five pushes in 3 h 48, at night, about one every 45 minutes. It is due from 8 on until it is written, so one missed at 8 is not lost; and only while the run goes on by itself (`running`, `reopened` or `closing`, with nothing in `waiting`), since that is what it says. One that waits or is paused has the push of its question.
   - **`wake-cap`** is read where a state or a profile holds it, and changes nothing. It leaves the table of `supervisor.md`, the launch's offer and the rows that are off: two bets are left. `wakeCap` is printed no more.
   - **What leaned on the hold.** A `waiting: quota` that 0.6 wrote for the wakes stands until its «Continuar», which sends what it held. `warnedAt8` served both counts, so an `upgrade` clears one written below 8 messages: the messages' own warning would never have come. The message to a silent session and the watchdog's «continue» go out past 9 wakes.
   - **A night of eight parts on one word**, played with the script (`part10-night.mjs`, in the plan's run folder). With two turn ends for each part, 0.6's rule stopped it at the sixth part's start, with 5 messages sent; with four, at the fourth's. Now it reaches its delivery, at 9 messages: the eight starts and the final review's. What stops a night is the messages. One more every four parts (an answer, a retry) holds it at the eighth part, and with three sessions opened ahead it stops at the seventh's start.
   - **The hold at 9 messages stays.** The app last refused one on 2026-10-31, and nothing since shows a chat past 10 on one word.
 - **What a compaction gives back of a skill** (D-104, D-107), from 266 compactions:
-  - **The cut is 60,000 characters for each skill** since 2026-12-11, 20,000 before, and several come back together (120,000 the most seen). Claude Code's page gives 5,000 tokens each and 25,000 in all, less than what is seen, so `/baton:run`, `/baton:plan` and `/baton:status` in the chat take nothing from `/baton:event`. The 53,367 of `SKILL.md` come back whole, and the test that holds its files under 60,000 stays.
+  - **The cut is 60,000 characters for each skill** since 2026-12-11, 20,000 before, and several come back together (120,000 the most seen). Claude Code's page gives 5,000 tokens each and 25,000 in all, less than what is seen, so `/baton:run`, `/baton:plan` and `/baton:status` in the chat take nothing from `/baton:event`. The 53,540 of `SKILL.md` come back whole, and the test that holds its files under 60,000 stays.
   - **A skill loaded since the last compaction is lost when the app restarts before the next one** (15 of 24), or an older copy of it comes back in its place (2 of 24). The coordinator's rule covers the first: its text is not in the conversation, so it loads it.
-  - **The script covers the second**, from 0.7.0. The old version's copy may be whole, or end in the notice, and the folder it names is still on disk, with its own scripts. One chat was given 0.3.0's `/baton:run` by each compaction from 2026-12-14 to 12-22, though it had loaded 0.5.0's on 12-11. `state.mjs` compares its own version with the state's `pluginVersion`, number by number. When its own is the older, it writes nothing, offers no `upgrade` (0.6's would go backwards), and says to load `/baton:event` again and repeat the write; `validate` still reads. It was preferred to a check of the folder in the loading rule, which the old copy would not hold. The scripts of 0.6.0 and 0.6.1 are published and cannot say it, so «Upgrading» keeps its line for them.
+  - **The script covers the second**, from 0.7.0. The old version's copy may be whole, or end in the notice, and the folder it names is still on disk, with its own scripts. One chat was given 0.3.0's `/baton:run` by each compaction from 2026-12-14 to 12-22, though it had loaded 0.5.0's on 12-11. `state.mjs` compares its own version with the state's `pluginVersion`, number by number. When its own is the older, it writes nothing, offers no `upgrade` (0.6's would go backwards), and says to load `/baton:event` again and repeat the write; `validate` still reads. A baton gone back on purpose is refused too, so a live run is finished or stopped first (the README says so). It was preferred to a check of the folder in the loading rule, which the old copy would not hold. The scripts of 0.6.0 and 0.6.1 are published and cannot say it, so «Upgrading» keeps its line for them.
 - **`/baton:status`** asks `limit.mjs` before it calls a part «stopped without a result», and says the limit and its reset when that is what stopped it.
 - **The kit, `docs/probes/0.7-app.md`:** seven probes, five of them in one sitting. The two that nobody can call up, an update with a run alive and a usage limit, are written to be looked at when they happen.
 - **The list for a 0.6.0 run that cannot restart** gains seven points, 15 to 21. Each field was tried on 0.6.0's `state.mjs` (a one-off script in the plan's run folder), which settled three of them:

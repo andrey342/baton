@@ -169,7 +169,7 @@ function refuseOldCopy(state) {
   const [stored, loaded] = [state?.pluginVersion, loadedPluginVersion()];
   // Two versions that can be compared, and this script's the earlier one.
   if (!atLeast(stored, '0.0.0') || !atLeast(loaded, '0.0.0') || atLeast(loaded, stored)) return;
-  throw new StateError(`this chat holds an old copy of baton: this script is ${loaded}'s (${PLUGIN}), and the state is of ${stored}; nothing was written. Load /baton:event again with the Skill tool, and any other /baton: skill in use: its first line names the folder to use from now on. Then repeat this write with that folder's scripts/state.mjs. If it still names ${loaded}, the app loads an older baton than this run's: say so to the person, who updates it and restarts the app (D-112)`);
+  throw new StateError(`this chat holds an old copy of baton: this script is ${loaded}'s (${PLUGIN}), and the state is of ${stored}; nothing was written. Load /baton:event again with the Skill tool, and any other /baton: skill in use: its first line names <baton's folder>/skills/event, and that <baton's folder>, two levels above, is PLUGIN from now on. Then repeat this write with PLUGIN/scripts/state.mjs. If it still names ${loaded}, the app loads an older baton than this run's: say so to the person, who updates it and restarts the app (D-112)`);
 }
 
 /** A state that 0.5 started: it has `coordinatorEvents` (D-86), as one of 0.3.1 has `coordinators`. */
@@ -2384,12 +2384,14 @@ function applyReopen(s, ev, now) {
  * 10 is measured (D-33). The wakes never hold: the app has had no cap on them since Claude Code 2.1.341 (D-112).
  * `push` from 8 on, once per word of the person (`wakePushedAt`): it says that a run gone quiet, on an older
  * Claude Code, goes on with «sigue». Said again it adds nothing: r0's 29 wakes were five pushes in 3 h 48, all well.
+ * It says «goes on», so it waits while the run does not: paused, over, or with a question, whose push is its own.
  */
 export function quotaOf(state) {
   const msgs = state.messagesSinceUser ?? 0;
   const wakes = state.wakesSinceUser ?? 0;
   if (msgs >= 9) return 'hold';
-  const push = wakes >= WAKE_PUSH_AT && !isCount(state.wakePushedAt);
+  const goesOn = ['running', 'reopened', 'closing'].includes(state.status) && !isObj(state.waiting);
+  const push = goesOn && wakes >= WAKE_PUSH_AT && !isCount(state.wakePushedAt);
   // Both due in the same write: one push carries both, so neither is lost (critic-3-r1, F-02).
   if (msgs === 8 && !state.warnedAt8) return push ? 'warn+push' : 'warn';
   return push ? 'push' : null;

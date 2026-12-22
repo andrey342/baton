@@ -2273,6 +2273,31 @@ test('the wakes never hold, with wake-cap in the state or without it, and ask fo
   assert.ok(validateState(bad).some((e) => e.startsWith('wakePushedAt')));
 });
 
+test('the wakes\' push says that the run goes on, so it comes only while it does, and stays due (D-112)', () => {
+  const question = { kind: 'question', part: 'A', question: 'which?', push: '$now' };
+  const at = (set, extra = {}) => quotaOf({ ...runningState(), wakesSinceUser: 8, warnedAt8: null, wakePushedAt: null, ...set, ...extra });
+  for (const status of ['running', 'reopened', 'closing']) {
+    assert.equal(at({ status }), 'push', status);
+    assert.equal(at({ status, waiting: question }), null, `${status} with a question`);
+  }
+  const paused = (waiting) => ({ status: 'paused', paused: { reason: 'person', from: 'running', parts: ['A'], next: null, held: [], waiting } });
+  const still = { waiting: { status: 'waiting', waiting: question }, 'paused with no question': paused(null), 'paused with one': paused(question), delivered: { status: 'delivered' }, 'done-not-delivered': { status: 'done-not-delivered' }, stopped: { status: 'stopped' } };
+  for (const [name, set] of Object.entries(still)) {
+    assert.equal(at(set), null, name);
+    // The messages' own counts are asked as ever.
+    assert.equal(at(set, { messagesSinceUser: 8 }), 'warn', name);
+    assert.equal(at(set, { messagesSinceUser: 9 }), 'hold', name);
+  }
+  // Played: the 8th wake is the one that asks. The push comes when a wake, and no word of theirs, lets the run go on.
+  const file = fileOf({ ...runningState(), wakesSinceUser: 7 });
+  const on = (ev) => applyFile(file, { event: 'update', trace: { origin: 'session' }, ...ev });
+  const silence = { kind: 'blocked', part: 'A', noResult: true, question: 'It ended without a result', push: '$now' };
+  const asked = on({ part: 'A', wake: true, set: { status: 'waiting', waiting: silence } });
+  assert.deepEqual([asked.wakesSinceUser, asked.quota, asked.pushDue], [8, null, undefined]);
+  const back = on({ part: 'A', wake: true, parts: { A: { resultAt: '$now' } } });
+  assert.deepEqual([back.status, back.wakesSinceUser, back.quota], ['running', 9, 'push']);
+});
+
 test('a run of 0.6 held for its wakes goes on with «Continuar», and the warning its wakes wrote does not hide the messages\' (D-112)', () => {
   const wait = { kind: 'quota', part: 'A', held: 'baton · answer for part A: yes', question: 'Nine messages or wakes since your last word', push: '2026-12-03T10:00:00Z' };
   const held = { ...runningState(), pluginVersion: '0.6.1', upgrades: [], status: 'waiting', waiting: wait, messagesSinceUser: 3, wakesSinceUser: 9, warnedAt8: '2026-12-03T09:50:00Z', wakePushedAt: null };
@@ -2306,7 +2331,7 @@ test('a script of an older baton than the state writes nothing, offers no upgrad
       const out = spawnSync(process.execPath, [script, 'apply', file, JSON.stringify(ev)], { encoding: 'utf8' });
       assert.equal(out.status, 1, JSON.stringify(ev));
       assert.equal(out.stdout, '', 'no upgrade is offered');
-      for (const says of ['an old copy of baton', `${loadedPluginVersion()}'s`, `the state is of ${stored}`, 'Load /baton:event again', 'repeat this write']) assert.ok(out.stderr.includes(says), says);
+      for (const says of ['an old copy of baton', `${loadedPluginVersion()}'s`, `the state is of ${stored}`, 'Load /baton:event again', 'two levels above', 'repeat this write with PLUGIN/scripts/state.mjs']) assert.ok(out.stderr.includes(says), says);
     }
     assert.equal(fs.readFileSync(file, 'utf8'), before);
     assert.equal(fs.existsSync(path.join(path.dirname(file), 'events.jsonl')), false);
