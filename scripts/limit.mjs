@@ -18,7 +18,8 @@
 // of that name, the sessions of the part, found as usage.mjs finds them, by title and run (D-84), under every title
 // they have had, and the part's `session.transcript`. A session that holds several parts is found by any of them. Of
 // several (a replaced session, the close's), the one with the latest message.
-// The app writes a few lines of its own after the limit's record, so the search goes back to the last message.
+// The app writes lines of its own after the limit's record, some of them `user` or `assistant` records that open no
+// turn (a background task's notice, a `/model`, «No response requested.»): the search passes over them all.
 // Node 18 or later, no dependencies.
 
 import fs from 'node:fs';
@@ -29,9 +30,21 @@ import { candidates, ofRun, runSession, runsFolder, titledFor, transcriptHead } 
 
 export class LimitError extends Error {}
 
-/** The last `assistant` or `user` record of a transcript, whatever the app wrote after it; null when it has none. */
+/**
+ * Whether a record is one the app wrote without opening a turn. `after` is the record that follows it, among those
+ * passed over: a slash command is the app's own only when its output comes next, since a skill's opens a turn.
+ */
+function noTurn(d, after) {
+  if (d.type === 'assistant') return d.message?.model === '<synthetic>' && d.isApiErrorMessage !== true;
+  const text = typeof d.message?.content === 'string' ? d.message.content : '';
+  return d.queueTranscriptOnly === true || (d.isMeta === true && !d.origin) || /^\s*<local-command-std(out|err)>/.test(text)
+    || (/^\s*<command-name>/.test(text) && /^\s*<local-command-std(out|err)>/.test(after?.message?.content ?? ''));
+}
+
+/** The last `assistant` or `user` record of a transcript that is of a turn, whatever the app wrote after it; null when it has none. */
 export function lastMessage(file) {
   const text = fs.readFileSync(file, 'utf8');
+  let after = null;
   for (let end = text.length; end > 0;) {
     const from = text.lastIndexOf('\n', end - 1);
     const line = text.slice(from + 1, end);
@@ -39,11 +52,16 @@ export function lastMessage(file) {
     if (!line.includes('"assistant"') && !line.includes('"user"')) continue;
     try {
       const d = JSON.parse(line);
-      if (d?.type === 'assistant' || d?.type === 'user') return d;
+      if (d?.type !== 'assistant' && d?.type !== 'user') continue;
+      if (!noTurn(d, after)) return d;
+      after = d;
     } catch { /* a torn line */ }
   }
   return null;
 }
+
+// How the app begins the message of a limit, and a gateway's spend limit, which it puts after its own «API Error».
+const LIMIT_WORDS = /^You['’]ve (hit|reached) your |^You['’]re out of usage credits|^Your org is out of usage|(^|· )spend limit reached/;
 
 /** What a transcript's last message says of the limit: { limit, at, resetsAt, words, error }. */
 export function readLimit(record) {
@@ -53,9 +71,9 @@ export function readLimit(record) {
   const content = record.message.content;
   const text = Array.isArray(content) ? content.map((c) => c?.text).filter((t) => typeof t === 'string').join('\n') : content;
   const words = typeof text === 'string' && text ? text : null;
-  // Claude Code 2.1.229 and before wrote the limit with no `quotaLimits`, so there its words tell it.
+  // Claude Code 2.1.229 and before wrote the limit with no `quotaLimits`, and credits or a spend limit may come with none.
   const limit = record.error === 'rate_limit' && record.apiErrorIsTransient !== true
-    && (record.quotaLimits?.status === 'rejected' || /^You['’]ve hit your /.test(words ?? ''));
+    && (record.quotaLimits?.status === 'rejected' || LIMIT_WORDS.test(words ?? ''));
   if (!limit) return { ...none, error: words ?? String(record.error ?? 'unknown') };
   const reset = new Date(Number.isFinite(record.quotaLimits?.resetsAt) ? record.quotaLimits.resetsAt * 1000 : NaN);
   return { ...none, limit, resetsAt: Number.isNaN(reset.getTime()) ? null : reset.toISOString(), words };

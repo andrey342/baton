@@ -55,6 +55,32 @@ test('a session that quotes the words, or went on after the limit, is not on it,
   assert.deepEqual(of(limit(T(5)), asked(T(6))), [T(6), none]);
 });
 
+// What the app writes after the limit's record without opening a turn, in the shapes of real transcripts.
+const by = (at, text, more = {}) => ({ ...asked(at, text), ...more });
+const notice = (at, more = {}) => by(at, '<task-notification>\n<status>failed</status>\n</task-notification>', { origin: { kind: 'task-notification' }, promptSource: 'system', ...more });
+const noResponse = (at) => ({ type: 'assistant', timestamp: at, isApiErrorMessage: false, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } });
+const command = (at, name) => by(at, `<command-name>${name}</command-name>\n<command-args></command-args>`);
+
+test('what the app writes after the limit without opening a turn is passed over, and `at` stays the limit\'s', () => {
+  const of = (...rows) => { const o = lab({ a1: session(limit(T(5)), ...rows, ...trailing) }).part(); return [o.limit, o.at]; };
+  const cut = [true, T(5)];
+  assert.deepEqual(of(notice(T(6), { queueTranscriptOnly: true }), notice(T(7), { queueTranscriptOnly: true })), cut, "a background task's notice");
+  assert.deepEqual(of(by(T(6), 'Continue from where you left off.', { isMeta: true }), noResponse(T(6))), cut, 'the app reopened');
+  assert.deepEqual(of(noResponse(T(6))), cut, 'no response requested');
+  assert.deepEqual(of(by(T(6), '<local-command-caveat>…</local-command-caveat>', { isMeta: true }), command(T(6), '/model'), by(T(6), '<local-command-stdout>Set model</local-command-stdout>')), cut, 'a /model');
+  assert.deepEqual(of(notice(T(6), { queueTranscriptOnly: true }), noResponse(T(7))), cut, 'two kinds');
+});
+
+test('what does open a turn after the limit is the last message', () => {
+  const of = (...rows) => { const o = lab({ a1: session(limit(T(5)), ...rows, ...trailing) }).part(); return [o.limit, o.at]; };
+  assert.deepEqual(of(notice(T(6))), [false, T(6)], 'a notice that opened a turn');
+  assert.deepEqual(of(notice(T(6)), limit(T(7))), [true, T(7)], 'and was cut again');
+  assert.deepEqual(of(by(T(6), 'Go on.'), by(T(6), '[Earlier usage-limit notes no longer apply.]', { isMeta: true })), [false, T(6)], "a word, and the app's note beside it");
+  assert.deepEqual(of(by(T(6), 'Another session: go on.', { isMeta: true, origin: { kind: 'peer' } })), [false, T(6)], "another session's message");
+  assert.deepEqual(of(by(T(6), 'I hit my usage limit while you were working, but it has reset now.', { appContinue: true })), [false, T(6)], "the app's own continue");
+  assert.deepEqual(of(command(T(6), '/baton:status')), [false, T(6)], 'a skill');
+});
+
 test("the app's other refusals, `rate_limit` too, are not the usage limit, and their words are told apart; the limit is, with `quotaLimits` or without", () => {
   const record = (text, more) => limit(T(5), { quotaLimits: undefined, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] }, ...more });
   const of = (text, more) => { const { limit: is, words, error } = lab({ a1: session(record(text, more), ...trailing) }).part(); return [is, words, error]; };
@@ -71,6 +97,7 @@ test("the app's other refusals, `rate_limit` too, are not the usage limit, and t
     assert.deepEqual(of(words, { quotaLimits: { status: 'rejected', resetsAt: RESET } }), [true, words, null], which);
     assert.deepEqual(of(words, {}), [true, words, null], `${which}, no quotaLimits`);
   }
+  for (const words of ["You're out of usage credits. Switch to another model to continue.", 'API Error: Request rejected (429) · spend limit reached · resets Dec 31', 'Your org is out of usage · contact your admin']) assert.deepEqual(of(words, {}), [true, words, null], words);
   // The app's status is enough when it words the limit otherwise.
   assert.equal(of('Limit reached', { quotaLimits: { status: 'rejected', resetsAt: RESET } })[0], true);
   assert.equal(of("You've hit your session limit", { quotaLimits: { status: 'rejected' }, apiErrorIsTransient: true })[0], false);
