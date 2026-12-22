@@ -2403,7 +2403,7 @@ test('archiveDue: the 0.6 run\'s one session, and r1\'s last part with two FIX b
 test('pushDue: a waiting with no push said, whatever the run\'s status (15a, D-103)', () => {
   const s = runningState();
   const ask = (waiting) => applyTo(s, { event: 'update', set: { status: 'waiting', waiting } });
-  assert.match(ask({ kind: 'question', part: 'A' }).pushDue, /kind "question".*"set" "waiting\.push" to "\$now", or to "no tool".*"Escalating" in \/baton:event/);
+  assert.match(ask({ kind: 'question', part: 'A' }).pushDue, /kind "question".*asks the person, send the push notification and "set" "waiting\.push" to "\$now", or to "no tool".*"Escalating" in \/baton:event/);
   assert.equal(ask({ kind: 'question', part: 'A', push: '$now' }).pushDue, undefined);
   assert.equal(ask({ kind: 'question', part: 'A', push: 'no tool' }).pushDue, undefined);
   assert.ok(ask({ kind: 'question', part: 'A', push: null }).pushDue);
@@ -2475,4 +2475,25 @@ test('a part has no "logged" any more: the findings register says what is logged
   const old = readTemplate();
   old.parts[1].logged = 3;
   assert.equal(applyEvent(old, { event: 'update', part: 'P2', rows: 1 }, { now: NOW }).parts[1].logged, 3);
+});
+
+test('pushDue: a machine stop that a delegation decides sends no push, and its second check escalated does (15a, D-103)', () => {
+  const s = delegate(doneA(), 'machine-environment', 'the machine check');
+  const stop = (extra) => ({ event: 'update', rows: 1, part: 'B', set: { status: 'waiting', waiting: { kind: 'machine', part: 'B', file: 'machine-B.md', ...extra } } });
+  // Without `push` the reminder gives both ways out; it does not say the person is asked.
+  const said = applyTo(s, stop({})).pushDue;
+  assert.match(said, /kind "machine".*a delegation decides this stop in this turn.*send none and "set" it to "delegated"/);
+  assert.ok(!said.includes('the run asks the person'));
+  // Decided under delegation: silent in the stop's write and in its row's.
+  const file = fileOf(s);
+  const at = { now: new Date(NOW) };
+  assert.equal(applyFile(file, stop({ push: 'delegated' }), at).pushDue, undefined);
+  assert.equal(applyFile(file, { event: 'update', part: 'B', rows: 1, supervisorDecisions: 1, trace: { decision: 'decided under delegation (machine-environment)' } }, at).pushDue, undefined);
+  // The second check still below is the person's: the earlier `delegated` does not answer for it.
+  const held = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.ok(applyTo(held, { event: 'update', set: { 'waiting.file': 'machine-B-2.md' } }).pushDue);
+  assert.ok(applyTo(held, stop({ file: 'machine-B-2.md' })).pushDue);
+  const asked = applyFile(file, stop({ file: 'machine-B-2.md', push: '$now' }), at);
+  assert.equal(asked.pushDue, undefined);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).waiting.push, NOW);
 });

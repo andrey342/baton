@@ -1271,11 +1271,11 @@ D-59, D-60 and D-62 stay open.
 | `startBelow` (2c) | `startEffort` below both the row's effort and `coordinator.effort` | a start that leaves `startEffort` out, or an effort whose name it does not know |
 | `archiveDue` (5) | by session, not by part, what "Archiving sessions" says is due | the app: it trusts `session.archived`. A run of 0.2, and in a stopped run the session of the part left unfinished and any opened ahead for a part still `pending`: `/baton:status` close names them |
 | `inventory`, `batches` (11) | that the answer is given, and holds | whether the call ran: only the transcript shows it |
-| `pushDue` (15a) | a `waiting`, whatever the run's status, with no `push` | a question that leaves no `waiting` (`userReview`, D-94), and whether the push reached anyone |
+| `pushDue` (15a) | a `waiting`, whatever the run's status, with no `push`. The one wait nobody is asked about, a machine check that a `machine-environment` delegation decides in that turn, says `"delegated"` and sends no push | that a wait left at `"delegated"` was in fact decided (a turn cut half way); a question that leaves no `waiting` (`userReview`, D-94), and whether the push reached anyone |
 
 - **`archiveDue`, before the close and at it.** Before: a session whose last part is done, with a later part started; not the run's last part's, nor the approved plan's last part's when only parts `added` come after it (r1's P8 and r0's P7, which their persons kept until the close), nor the current part's while the run is `closing` (a partial delivery), nor any of a `per-plan` run. At the close (`closedAt`): every one not archived. Never: a session with a part at work or not started, one refused three times (D-87) or in use (D-100), or any with `archiveSessions` false. It refuses no `closedAt`, which would block a legitimate close.
 - **`inventory`** is `{ "exit": 0 | 1 | 2, "applies": true | false }`. `applies: false` and exit 0 pass. **Exit 1** passes only with `accepted`, the person's words: check 3b escalates the second failure in a row, and without this way out a part the person took as it is could never be `done`. **Exit 2** passes with `counted`, the count made by hand that 3b already ordered. `batches` (check 3c) is optional, of the same shape, and exit 2 passes there without a count: 3c did not say what to do with it, and now says to write the row and go on. Both are kept on the part, beside `verified` and not in it, and written only by the `done`.
-- **`waiting.push`** is `"$now"` or `"no tool"`, in the `set` that escalates, so it costs no write. When a `set` by path changes the `kind`, `part` or `step` of a `waiting` and gives no push, the script drops the earlier one: the next step of a `prep` pause is another question.
+- **`waiting.push`** is `"$now"` or `"no tool"`, in the `set` that escalates, so it costs no write; or `"delegated"`, with no push, so a stop the person delegated does not wake them. A second machine check still below is escalated, with `"$now"` over it. When a `set` by path changes the `kind`, `part`, `step` or `file` of a `waiting` and gives no push, the script drops the earlier one: the next step of a `prep` pause is another question.
 - **`startEffort` refuses nothing**, whatever it holds: it is new and optional, and its only use is a warning.
 - **`logged` is no longer written** (14b): no one kept it (0 in r1, 20 by hand in r0), and the register answers it. A run that has it keeps it.
 - **Where each field is taught** (lines as of this entry; what a state of 0.6.1 demands is in bold):
@@ -1286,7 +1286,7 @@ D-59, D-60 and D-62 stay open.
 | `startEffort` | the same two | `skills/run/SKILL.md:81` |
 | **`inventory`** | `skills/event/SKILL.md:151`, with `counted` and `accepted` in `:140` | `skills/run/SKILL.md:64`, `:82`; `templates/state.json` |
 | `batches` | `skills/event/SKILL.md:151`, with its exit 2 in `:141` | `skills/run/SKILL.md:82` |
-| `waiting.push` | `skills/event/SKILL.md:13` (every STATE, so `deliver.md`, `close.md` and `hooks.md` too), `:296`, `:302`, `:314`, `:315`, `:335`; `skills/run/SKILL.md:285` | |
+| `waiting.push` | `skills/event/SKILL.md:13` (every STATE, so `deliver.md`, `close.md` and `hooks.md` too), `:296`, `:302`, `:306` to `:308` (`"delegated"`), `:314`, `:315`, `:335`; `skills/run/SKILL.md:285`; `skills/run/hooks.md:71` | |
 | **`status: waiting` with a wait for a start** | `skills/event/SKILL.md:296`, `:302`, `:335` | |
 | `archiveDue` | `skills/event/SKILL.md:194`; `skills/status/SKILL.md:67` | |
 | what STATE prints | `skills/run/SKILL.md:71` | |
