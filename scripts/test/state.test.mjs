@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, applyFile, atLeast, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -2981,24 +2981,44 @@ test('chatBelow: the coordinator\'s effort dropped below a row that has not star
   assert.equal(applyFile(file, start('medium'), { now: new Date(NOW) }).chatBelow, undefined);
 });
 
-test('raiseDue: in a turn of the person, the part at work below its row; never in an automated one (2b, D-109)', () => {
+test('raiseDue: in a turn of the person, the raise of the part at work is offered once and never ordered (2b, D-109)', () => {
   const s = launchedState();
   partOf(s, 'A').implementer.effort = 'xhigh';
-  const file = fileOf(applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' } }, { now: NOW }));
-  const apply = (ev, at = NOW) => applyFile(file, ev, { now: new Date(at) });
-  for (const origin of ['session', 'notification', 'scheduled']) assert.equal(apply({ event: 'update', trace: { origin } }).raiseDue, undefined, origin);
-  const mine = (sec, more = {}) => apply({ event: 'update', person: 'sigue', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` }, ...more }, `2026-12-03T12:00:0${sec}Z`).raiseDue;
+  const started = applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' } }, { now: NOW });
+  const on = (file) => (sec, more = {}) => applyFile(file, { event: 'update', person: 'sigue sin parar, me voy a dormir', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` }, ...more }, { now: new Date(`2026-12-03T12:00:0${sec}Z`) }).raiseDue;
+  const file = fileOf(started);
+  for (const origin of ['session', 'notification', 'scheduled']) assert.equal(applyFile(file, { event: 'update', trace: { origin } }, { now: new Date(NOW) }).raiseDue, undefined, origin);
+  const mine = on(file);
   const due = mine(0);
   assert.deepEqual([due.part, due.id, due.runs, due.row], ['A', 'local_a', 'high', 'xhigh']);
-  assert.match(due.why, /set_session_effort to the row's effort, with "session": the "label".*implementer\.raised.*"The pending raise" in \S+\/skills\/event\/answer\.md/);
-  // Raised, or denied: written on the part, and not asked again.
+  assert.match(due.why, /offered, never made by itself.*«<part> works at <runs>, its row is <row>; say «raise <part>» and I ask the app, which waits for your click».*"The pending raise" in \S+\/skills\/event\/answer\.md/);
+  assert.doesNotMatch(due.why, /set_session_effort/);
+  // The state remembers the offer: no later turn prints it, a replacement's included.
+  assert.equal(partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A').implementer.raiseOffered, '2026-12-03T12:00:00Z');
+  assert.equal(mine(1), undefined);
+  assert.equal(applyFile(file, { event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' }, trace: { origin: 'person', turn: '2026-12-03T12:00:01Z' } }, { now: new Date('2026-12-03T12:00:02Z') }).raiseDue, undefined);
+  // Raised, or denied, in this same turn: nothing to offer.
   const raise = (effort, more = {}) => ({ parts: { A: { 'implementer.raised': { effort, at: '$now', ...more } } } });
-  assert.ok(mine(1, raise('high')));
-  assert.equal(mine(2, raise('high', { refused: true })), undefined);
-  assert.equal(mine(3, raise('xhigh')), undefined);
+  assert.ok(on(fileOf(started))(1, raise('high')));
+  assert.equal(on(fileOf(started))(1, raise('high', { refused: true })), undefined);
+  assert.equal(on(fileOf(started))(1, raise('xhigh')), undefined);
   assert.throws(() => mine(4, { parts: { A: { 'implementer.raised': 'xhigh' } } }), (e) => /implementer\.raised: \{ "effort", "at": "\$now" \}/.test(e.errors.join('\n')));
-  // A replacement starts below its row again.
-  assert.ok(apply({ event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: 'high' }, trace: { origin: 'person', turn: '2026-12-03T12:00:03Z' } }, '2026-12-03T12:00:05Z').raiseDue);
+  assert.throws(() => mine(4, { parts: { A: { 'implementer.raiseOffered': true } } }), (e) => /implementer\.raiseOffered: when the raise/.test(e.errors.join('\n')));
+});
+
+test('a part started by message says what it runs on and what this chat runs at (D-109)', () => {
+  // per-plan: B goes to the plan's session with its `next`, which has no `session` event after it.
+  const s = { ...launchedState(), sessions: 'per-plan' };
+  for (const p of s.parts) p.session = { id: 'local_a', name: 'baton-demo', archived: false, archiveTries: 0 };
+  s.openAhead = 0;
+  const a = applyEvent(applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo' } }, { now: NOW }), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: 'r1 ?' }, { now: LATER });
+  const next = (more = {}) => ({ event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, coordinator: { ...COORD, effort: 'medium' }, trace: { origin: 'session', start: 'message' }, ...more });
+  const file = fileOf(a);
+  // B's row is high and the chat dropped to medium: said, though B is no longer pending.
+  assert.deepEqual(applyFile(file, next({ actual: { model: 'claude-opus-5-6', effort: 'medium' } }), { now: new Date(LATER) }).chatBelow.rows, [{ part: 'B', row: 'high' }]);
+  assert.equal(partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B').implementer.actual.effort, 'medium');
+  assert.equal(applyFile(file, { event: 'update', person: 'x', trace: { origin: 'person', turn: LATER } }, { now: new Date(LATER) }).raiseDue.runs, 'medium');
+  assert.throws(() => applyTo(a, next({ actual: 'medium' }), LATER), /"actual" needs/);
 });
 
 test('monitorWait: a turn end with the session\'s own Monitor is silent up to three in a row or 30 minutes, then one message (8b, D-109)', () => {
@@ -3058,4 +3078,11 @@ test('outside a phase, a "session" event does not give a done part another sessi
   const last = closingStates().review;
   last.closing.phase = null;
   assert.equal(applyTo(last, { event: 'session', part: 'B', session: { id: 'local_x', name: 'baton-demo-final' }, set: { status: 'closing', 'closing.phase': 'review' } }, LATER2).status, 'closing');
+});
+
+test('an upgrade may bring the `next-part` row of words an earlier version kept as `plan-pause` alone (D-109)', () => {
+  const row = { row: 'next-part', scope: 'every phase', at: '$now', words: 'sin parar, no me preguntes cada fase' };
+  applyTo({ ...runningState(), pluginVersion: '0.6.1' }, { event: 'upgrade', by: 'version', applied: [], pending: [], push: { 'authority.delegated': row } });
+  assert.deepEqual(readBack().authority.delegated.at(-1).words, row.words);
+  assert.ok(nextPartDelegated(readBack()));
 });

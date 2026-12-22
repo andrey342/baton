@@ -126,7 +126,7 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
 
 - **Los arranques, el esfuerzo y los despertares** (D-109). Un turno que nadie ha abierto no pide nada que la app haga aprobar a la persona, porque nadie lo aprobará:
   - **La palabra de no parar** es la fila `next-part` de `supervisor.md`. La propuesta la ofrece y `authority.delegated` la guarda, así que una compactación no la pierde. Con ella, un arranque rechazado en un turno automático va antes a una sesión viva que a la tarjeta. Sin ella sigue el orden de D-81.
-  - **Una subida por encima del chat** se hace solo en un turno de la persona. En el lanzamiento, las partes con esa fila ocupan primero las plazas de `openAhead`, también cuando el perfil no trae la clave. Las demás corren al esfuerzo del chat hasta su siguiente palabra, y entonces el script recuerda la subida pendiente (`raiseDue`).
+  - **Una subida por encima del chat** se hace solo cuando la persona está. En el lanzamiento, las partes con esa fila ocupan primero las plazas de `openAhead`, también cuando el perfil no trae la clave, y se suben salvo que su sí diga que se va. Las demás corren al esfuerzo del chat. En su siguiente turno la subida se ofrece, una vez por parte (`raiseDue`), y se hace solo si la pide: el mensaje que traería la llamada puede ser el de «me voy a dormir».
   - **Un chat que baja de esfuerzo** a mitad del run se dice en el siguiente arranque (`chatBelow`).
   - **Un arranque rechazado se escribe con lo que vino después.** Solo, un estado de la 0.7.0 lo rechaza: dejaba una parte trabajando sin sesión.
   - **Un final de turno con un `Monitor` propio** no se contesta, hasta tres seguidos o 30 minutos (`monitorWait`). Entonces la sesión recibe un mensaje: sigue, en primer plano.
