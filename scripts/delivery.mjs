@@ -29,7 +29,7 @@
 // true (exit 0).
 //
 //
-//   node delivery.mjs checks --pr <name>=<path>@<number> [--pr ...] [--wait <s>] [--fast <s>] [--gh <path>]
+//   node delivery.mjs checks --pr <name>=<path>@<number> [--pr ...] [--replica <name>]... [--wait <s>] [--fast <s>] [--gh <path>]
 //   node delivery.mjs leftovers --repo <name>=<path>@<base> [--repo ...] --head <branch>
 //
 // `checks` (D13 of 0.3, D-93) runs `gh pr checks <number> --json …` from each repo's folder, after
@@ -37,7 +37,8 @@
 // workflow) that failed without starting, or in `--fast` seconds or less (5 by default), or a
 // failed, cancelled or pending check whose text names billing, a spending limit or a missing
 // runner, **did not run**, and a repo with one such check is `unavailable` (`ciUnavailable`),
-// which is when `localCi` replicates the workflows. Otherwise `pass`, `fail`, `pending` or `none`
+// which is when `localCi` replicates the workflows. The seconds alone count so only for a repo named by
+// `--replica`, whose workflows can be run here to settle it; else that job is red, said with its doubt. Otherwise `pass`, `fail`, `pending` or `none`
 // (no checks reported), the last two asked again every 10 s up to `--wait` seconds for the whole
 // call (60 by default), or `error` (gh could not answer; exit 2). `--gh`, or else the
 // environment's `BATON_GH`, names another gh (a `.mjs` or `.js` file runs with node), for the labs.
@@ -334,8 +335,12 @@ export function notRunWhy(check, fast = FAST_SECONDS) {
   return seconds <= fast ? `failed in ${seconds} s` : null;
 }
 
-/** One `gh pr checks --json` answer, its exit code and stderr, read into the repo's CI state. */
-export function classifyChecks({ status, stdout, stderr }, fast = FAST_SECONDS) {
+/**
+ * One `gh pr checks --json` answer, its exit code and stderr, read into the repo's CI state. A failure of a few
+ * seconds is a job that did not run, or a quick one that is red (a linter of titles). A `replica` of the workflows
+ * tells which; without one it counts as red and its reason says both (D-111).
+ */
+export function classifyChecks({ status, stdout, stderr }, fast = FAST_SECONDS, replica = true) {
   let list = null;
   try { list = JSON.parse(stdout || ''); } catch { list = null; }
   const words = String(stderr || '').trim().split(/\r?\n/)[0] || '';
@@ -346,20 +351,22 @@ export function classifyChecks({ status, stdout, stderr }, fast = FAST_SECONDS) 
   }
   const checks = list.map((c) => {
     const why = notRunWhy(c, fast);
-    return { name: c.name, workflow: c.workflow || null, bucket: c.bucket, notRun: why !== null, ...(why ? { why } : {}) };
+    const quick = !replica && c.bucket === 'fail' && /^failed in /.test(why ?? '');
+    return { name: c.name, workflow: c.workflow || null, bucket: c.bucket, notRun: why !== null && !quick, ...(why ? { why: quick ? `${why}: red, or it did not run` : why } : {}) };
   });
   if (!checks.length) return { state: 'none', reason: 'no checks reported', checks };
   // What ran and failed is red whatever the others did, and then a cancelled one is what that failure
   // stopped (a matrix's fail-fast), not a job that did not run (D-111).
   const real = checks.filter((c) => c.bucket === 'fail' && !c.notRun);
   if (real.length) for (const c of checks) if (c.bucket === 'cancel') { c.notRun = false; delete c.why; }
-  const found = { failed: real.map((c) => c.name), pending: checks.filter((c) => c.bucket === 'pending' && !c.notRun).map((c) => c.name) };
+  const named = (c) => (c.why ? `${c.name} (${c.why})` : c.name);
+  const found = { failed: real.map(named), pending: checks.filter((c) => c.bucket === 'pending' && !c.notRun).map((c) => c.name) };
   const also = real.length ? `; failed: ${found.failed.join(', ')}` : '';
   const notRun = checks.filter((c) => c.notRun);
   if (notRun.length) return { state: 'unavailable', reason: `${notRun.length} of ${checks.length} checks did not run: ${notRun.map((c) => `${c.name} (${c.why})`).join(', ')}${also}`, ...found, checks };
   const failed = checks.filter((c) => c.bucket === 'fail' || c.bucket === 'cancel');
   if (failed.length) {
-    const names = (real.length ? real : failed).map((c) => c.name);
+    const names = (real.length ? real : failed).map(named);
     return { state: 'fail', reason: `failed: ${names.join(', ')}`, ...found, failed: names, checks };
   }
   if (found.pending.length) return { state: 'pending', reason: 'still running', ...found, checks };
@@ -382,15 +389,16 @@ const sleep = (s) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0
  * asks every repo with a check still running (and none red yet), or still `none` (a push of seconds ago whose workflows GitHub has not
  * queued yet: critic-8-r1 F-03), and the next round comes after `interval` while time is left.
  */
-export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_SECONDS } = {}) {
+export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_SECONDS, replica = [] } = {}) {
   for (const pr of prs) {
     if (!/^\d+$/.test(pr.ref)) throw new UsageError(`--pr ${pr.name}: the pull request is a number, not "${pr.ref}"`);
   }
+  for (const n of replica) if (!prs.some((pr) => pr.name === n)) throw new UsageError(`--replica ${n}: not one of the --pr repos`);
   const started = Date.now();
   const repos = {};
   let open = prs;
   for (;;) {
-    for (const pr of open) repos[pr.name] = { pr: Number(pr.ref), ...classifyChecks(runGh(gh, pr.path, ['pr', 'checks', pr.ref, '--json', CHECK_FIELDS]), fast) };
+    for (const pr of open) repos[pr.name] = { pr: Number(pr.ref), ...classifyChecks(runGh(gh, pr.path, ['pr', 'checks', pr.ref, '--json', CHECK_FIELDS]), fast, replica.includes(pr.name)) };
     open = open.filter((pr) => { const r = repos[pr.name]; return r.state === 'none' || (r.pending?.length > 0 && !r.failed.length); });
     if (!open.length || (Date.now() - started) / 1000 + interval > wait) break;
     sleep(interval);
@@ -399,7 +407,11 @@ export function checks(prs, { gh = 'gh', wait = 60, interval = 10, fast = FAST_S
   const unavailable = those((r) => r.state === 'unavailable');
   // `red` and `pending` are what the delivery's line says and proposes (step 4b of deliver.md, D-111), by the
   // checks themselves: a repo with one that did not run may have one red and one still running too.
-  return { ciUnavailable: unavailable.length > 0, unavailable, red: those((r) => r.failed?.length > 0), pending: those((r) => r.pending?.length > 0 && !r.failed.length), repos };
+  const red = those((r) => r.failed?.length > 0);
+  const pending = those((r) => r.pending?.length > 0 && !r.failed.length);
+  // `look` is STATE's `ciLook` as it is. A repo gh could not answer for says nothing of red or pending, so STATE keeps what it had.
+  const look = Object.fromEntries(Object.entries(repos).map(([n, { state }]) => [n, { state, ...(state === 'error' ? {} : { red: red.includes(n), pending: pending.includes(n) }) }]));
+  return { ciUnavailable: unavailable.length > 0, unavailable, red, pending, look, repos };
 }
 
 /** The folders `head` deleted from `base`, each under no other one. */
@@ -453,7 +465,7 @@ export function leftovers(repos, { head }) {
 const USAGE = `usage:
   node delivery.mjs size --repo <name>=<path>@<base> [--repo ...] [--head <ref>] [--state <state.json>]... [--profile <baton.json>] [--kind final|partial]
   node delivery.mjs emails --repo <name>=<path>@<base> [--repo ...] [--head <ref>] [--profile <baton.json> | --domains <a,b>]
-  node delivery.mjs checks --pr <name>=<path>@<number> [--pr ...] [--wait <s>] [--fast <s>] [--gh <path>]
+  node delivery.mjs checks --pr <name>=<path>@<number> [--pr ...] [--replica <name>]... [--wait <s>] [--fast <s>] [--gh <path>]
   node delivery.mjs leftovers --repo <name>=<path>@<base> [--repo ...] --head <branch>`;
 
 /** `<name>=<path>@<ref>`; the ref after the last `@`. */
@@ -464,8 +476,8 @@ export function parseRepo(spec) {
   return { name: spec.slice(0, eq), path: spec.slice(eq + 1, at), ref: spec.slice(at + 1) };
 }
 
-const VALUED = new Set(['--repo', '--head', '--state', '--profile', '--domains', '--kind', '--pr', '--wait', '--fast', '--gh']);
-const LISTS = new Set(['--repo', '--state', '--pr']);
+const VALUED = new Set(['--repo', '--head', '--state', '--profile', '--domains', '--kind', '--pr', '--replica', '--wait', '--fast', '--gh']);
+const LISTS = new Set(['--repo', '--state', '--pr', '--replica']);
 
 const seconds = (v, flag) => {
   if (v === undefined) return undefined;
@@ -475,7 +487,7 @@ const seconds = (v, flag) => {
 
 export function main(argv) {
   const [cmd, ...rest] = argv;
-  const opts = { repo: [], state: [], pr: [] };
+  const opts = { repo: [], state: [], pr: [], replica: [] };
   try {
     for (let n = 0; n < rest.length; n += 1) {
       const a = rest[n];
@@ -486,7 +498,7 @@ export function main(argv) {
     }
     if (cmd === 'checks') {
       if (!opts.pr.length) throw new UsageError('--pr is needed');
-      const out = checks(opts.pr.map(parseRepo), { gh: opts.gh || process.env.BATON_GH || 'gh', wait: seconds(opts.wait, '--wait') ?? 60, fast: seconds(opts.fast, '--fast') ?? FAST_SECONDS });
+      const out = checks(opts.pr.map(parseRepo), { gh: opts.gh || process.env.BATON_GH || 'gh', wait: seconds(opts.wait, '--wait') ?? 60, fast: seconds(opts.fast, '--fast') ?? FAST_SECONDS, replica: opts.replica });
       process.stdout.write(`${JSON.stringify(out)}\n`);
       return Object.values(out.repos).some((r) => r.state === 'error') ? 2 : 0;
     }

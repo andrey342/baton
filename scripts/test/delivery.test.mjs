@@ -242,9 +242,30 @@ test('checks: what ran and failed is red beside one that did not run, and a canc
   // One that did not run beside one still running: both are said, and the call goes on asking.
   const dirs = [tmpDir(), tmpDir()];
   const { stub, calls } = ghStub({ 7: [{ status: 8, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'pending', null)]) }, { status: 1, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'fail', 90)]) }], 9: { status: 8, stdout: JSON.stringify([check('lint', 'fail', 4), check('test', 'pending', null)]) } });
-  const r = checks([{ name: 'a', path: dirs[0], ref: '7' }, { name: 'b', path: dirs[1], ref: '9' }], { gh: stub, wait: 0.6, interval: 0.3 });
+  const r = checks([{ name: 'a', path: dirs[0], ref: '7' }, { name: 'b', path: dirs[1], ref: '9' }], { gh: stub, wait: 0.6, interval: 0.3, replica: ['a', 'b'] });
   assert.deepEqual([r.unavailable, r.red, r.pending], [['a', 'b'], ['a'], ['b']]);
   assert.equal(calls().filter((c) => c.args[2] === '7').length, 2);
+});
+
+test('checks: with no replica to settle it, a job that failed in seconds is red, said with its doubt; and the look STATE joins (F-5 and F-8 of round 2 of part 9, D-111)', () => {
+  const dirs = [tmpDir(), tmpDir(), tmpDir(), tmpDir()];
+  const { stub } = ghStub({
+    1: { status: 1, stdout: JSON.stringify([check('title', 'fail', 4), check('test', 'pass', 80)]) },
+    2: { status: 1, stdout: JSON.stringify([check('build', 'fail', null), check('test', 'cancel', 2)]) },
+    3: { status: 4, stderr: 'gh auth login\n' },
+    4: { status: 8, stdout: JSON.stringify([check('test', 'pending', null)]) },
+  });
+  const prs = ['a', 'b', 'c', 'd'].map((name, n) => ({ name, path: dirs[n], ref: String(n + 1) }));
+  const r = checks(prs, { gh: stub, wait: 0 });
+  assert.deepEqual([r.repos.a.state, r.repos.a.reason], ['fail', 'failed: title (failed in 4 s: red, or it did not run)']);
+  // One that never started, or was cancelled with nothing failed, did not run whoever looks.
+  assert.deepEqual([r.red, r.unavailable, r.pending], [['a'], ['b'], ['d']]);
+  // A repo gh could not answer for says nothing of red or pending.
+  assert.deepEqual(r.look, { a: { state: 'fail', red: true, pending: false }, b: { state: 'unavailable', red: false, pending: false }, c: { state: 'error' }, d: { state: 'pending', red: false, pending: true } });
+  assert.equal(classifyChecks({ status: 1, stdout: JSON.stringify([check('test', 'cancel', 2)]) }, 5, false).state, 'unavailable');
+  // The replica settles it where there is one.
+  assert.deepEqual(checks(prs, { gh: stub, wait: 0, replica: ['a'] }).look.a, { state: 'unavailable', red: false, pending: false });
+  assert.equal(run('checks', '--pr', `a=${dirs[0]}@1`, '--replica', 'z', '--gh', stub, '--wait', '0').code, 2);
 });
 
 /** A gh that answers `pr checks <n>` from answers.json next to it, and logs each call. */
@@ -272,7 +293,7 @@ test('checks: each pull request from its repo folder, ciUnavailable for the repo
     7: { status: 1, stdout: JSON.stringify([check('build', 'fail', 1), check('test', 'fail', 2)]) },
     9: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) },
   });
-  const r = run('checks', '--pr', `backend=${backend}@7`, '--pr', `root=${root}@9`, '--gh', stub, '--wait', '0');
+  const r = run('checks', '--pr', `backend=${backend}@7`, '--pr', `root=${root}@9`, '--replica', 'backend', '--gh', stub, '--wait', '0');
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out.ciUnavailable, true);
   assert.deepEqual(r.out.unavailable, ['backend']);
@@ -322,7 +343,7 @@ test('checks: one deadline for the whole call, and none or pending asked again w
   assert.deepEqual(slow.calls().slice(0, 3).map((x) => x.args[2]), ['1', '2', '3']);
   // No checks yet, then failed in 1 s: unavailable, once GitHub has queued them.
   const late = ghStub({ 1: [none, { status: 1, stdout: JSON.stringify([check('build', 'fail', 1)]) }], 2: { status: 0, stdout: JSON.stringify([check('build', 'pass', 70)]) } });
-  const l = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }], { gh: late.stub, wait: 5, interval: 0.2 });
+  const l = checks([{ name: 'a', path: a, ref: '1' }, { name: 'b', path: b, ref: '2' }], { gh: late.stub, wait: 5, interval: 0.2, replica: ['a'] });
   assert.equal(l.repos.a.state, 'unavailable');
   assert.deepEqual(l.unavailable, ['a']);
   // A repo settled in the first round is not asked again.
