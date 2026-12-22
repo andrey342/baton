@@ -2067,7 +2067,7 @@ function startsPartOf(ev, partId) {
 }
 
 // The live session emptied before it takes a part (L10, D-100), said only with its row delegated by name.
-const CLEAR_FIRST = ' The row "live-session-clear" is delegated: with the session taking the part, clear_session on it, alone in its message, before the start message, which is then the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md). A decisions.md row either way; refused, or in a chat without that tool, the part goes without emptying, by a message that names its brief.';
+const CLEAR_FIRST = ' The row "live-session-clear" is delegated: with the session taking the part, clear_session on it, alone in its message, before the start message, which is then the part\'s complete start (the prompt a start_session of the part would carry: implementer.md, the brief, the parts done and their results, settled.md, and, when that session\'s folder is not the part\'s, the folder\'s sentences of "The cwd"). A decisions.md row either way; refused, or in a chat without that tool, the part goes without emptying, by a message that names its brief.';
 
 // The chain of a start the app refused (D-81), in the order its section gives it.
 const startChainSteps = (state) => [
