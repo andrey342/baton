@@ -279,8 +279,11 @@ function checkRow(row, at, errors) {
   if (!isObj(row)) { errors.push(`${at}: missing (model, effort)`); return; }
   if (typeof row.model !== 'string' || !row.model) errors.push(`${at}.model: missing`);
   if (typeof row.effort !== 'string' || !row.effort) errors.push(`${at}.effort: missing`);
-  // The row that takes its place when Fable's meter is at 100 % (D-108): approved with it, with no reserve of its own.
-  if (row.reserve !== undefined && row.reserve !== null) {
+  // What takes its place at Fable's limit (D-108): a row approved with it, with no reserve of its own, or false, the
+  // person's refusal of a substitute, which says something only of a row on Fable.
+  if (row.reserve === false) {
+    if (typeof row.model === 'string' && !/fable/i.test(row.model)) errors.push(`${at}.reserve: false refuses a substitute for Fable, and this row is on ${row.model}`);
+  } else if (row.reserve !== undefined && row.reserve !== null) {
     if (isObj(row.reserve) && row.reserve.reserve) errors.push(`${at}.reserve.reserve: a reserve has none of its own`);
     else checkRow(row.reserve, `${at}.reserve`, errors);
   }
