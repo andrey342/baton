@@ -135,13 +135,13 @@ E-mail addresses outside the test domains: <none | the hits that stopped a deliv
 
 | Role | USD | % | Messages | Models |
 |---|---|---|---|---|
-| Coordinator (this chat) | 12.40 | 9 % | 310 | Opus 5.5 |
-| Coordinator's subagents | 3.10 | 2 % | 60 | Opus 5.5 |
-| Implementer sessions | 61.20 | 45 % | 1 420 | Opus 5.5, Sonnet 5.5 |
-| Implementers' work subagents | 30.05 | 22 % | 640 | Opus 5.5 |
+| Coordinator (this chat) | 12.40 | 9 % | 310 | Opus 5.6 |
+| Coordinator's subagents | 3.10 | 2 % | 60 | Opus 5.6 |
+| Implementer sessions | 61.20 | 45 % | 1 420 | Opus 5.6, Sonnet 5.6 |
+| Implementers' work subagents | 30.05 | 22 % | 640 | Opus 5.6 |
 | Explorer (`baton:explorer`) | 0.40 | 0.3 % | 120 | Haiku 5.5 |
-| Reviewers | 22.60 | 17 % | 700 | Opus 5.5 |
-| Critics | 6.30 | 5 % | 130 | Opus 5.5 |
+| Reviewers | 22.60 | 17 % | 700 | Opus 5.6 |
+| Critics | 6.30 | 5 % | 130 | Opus 5.6 |
 | **Total** | **136.05** | | | |
 
 - **Per part:** B 48.20 (implementer 30.10, work 9.40, reviewer 6.20, Critic 2.50) · A 12.30 · … ; not measured: <parts>

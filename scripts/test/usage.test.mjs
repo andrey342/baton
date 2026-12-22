@@ -17,12 +17,15 @@ const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
 // usage() rounds each sum to the cent.
 const cents = (a, b) => assert.ok(Math.abs(a - b) <= 0.005 + 1e-9, `${a} ≈ ${b} to the cent`);
 
-test('each model is priced from prompts/models.md: Fable 5.2 and 5.1 apart, Haiku 5.5 with its tier above 100K', () => {
+test('each model is priced from prompts/models.md: Fable 5.2, 5.1 and 5 apart, Haiku 5.5 with its tier above 100K', () => {
   const M = { input_tokens: 1e6, output_tokens: 1e6 };
+  close(messageCost(M, 'claude-opus-5-6'), 24);
+  close(messageCost(M, 'claude-sonnet-5-6'), 12);
   close(messageCost(M, 'claude-opus-5-5'), 24);
   close(messageCost(M, 'claude-sonnet-5-5'), 12);
   close(messageCost(M, 'claude-fable-5-2'), 48);
   close(messageCost(M, 'claude-fable-5-1'), 60);
+  close(messageCost(M, 'claude-fable-5'), 60);
   close(messageCost(M, 'claude-haiku-4-5'), 6);
   // Haiku 5.5: the prompt of this request passes 100K tokens, so it costs 0.50/2.50.
   close(messageCost(M, 'claude-haiku-5-5'), 3);
@@ -32,6 +35,15 @@ test('each model is priced from prompts/models.md: Fable 5.2 and 5.1 apart, Haik
   // A one-hour write costs twice the input; the app writes them, and splits them in cache_creation.
   close(messageCost({ cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_1h_input_tokens: 750_000, ephemeral_5m_input_tokens: 250_000 } }, 'claude-opus-5-5'), 0.75 * 8 + 0.25 * 5);
   assert.equal(messageCost(M, '<synthetic>'), 0);
+});
+
+test("a cache read is priced at each model's own price on the Pricing page (D-105)", () => {
+  const read = (n) => ({ cache_read_input_tokens: n });
+  const perMillion = { 'claude-opus-5-6': 0.2, 'claude-sonnet-5-6': 0.1, 'claude-fable-5-2': 0.2, 'claude-mythos-5-2': 0.2, 'claude-fable-5-1': 0.25, 'claude-mythos-5-1': 0.25, 'claude-fable-5': 1, 'claude-mythos-5': 1, 'claude-haiku-4-5': 0.1 };
+  for (const [model, usd] of Object.entries(perMillion)) close(messageCost(read(1e6), model), usd);
+  // Haiku 5.5: 0.01 up to 100K tokens of prompt, 0.05 above.
+  close(messageCost(read(100_000), 'claude-haiku-5-5'), 0.001);
+  close(messageCost(read(1e6), 'claude-haiku-5-5'), 0.05);
 });
 
 test('a subagent is a reviewer, a Critic, the explorer or work, from its meta', () => {

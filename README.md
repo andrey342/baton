@@ -24,6 +24,7 @@ you ──«Sí, lanza cada parte…»───────▶ │ 2. launch: br
 - The chat in **auto** permission mode (the sessions inherit it).
 - **Node 18 or later** on the `PATH`: the chat writes the run's state through `scripts/state.mjs` (D-73). Without it, `/baton:run` shows its proposal but does not launch.
 - For pull requests: an `origin` remote and `gh` signed in, in each repo.
+- **Claude Code 2.1.354 or later** on the `PATH` (`claude --version`). With 2.1.341, `claude -p` still ran `opus` and `sonnet` on 5.5 (measured 2026-12-21), so a review whose alias is of another family than its session would run on 5.5 while the table says 5.6 (D-105).
 
 Tested on Windows 10: in the Claude desktop app for 0.2, and with the Claude Code CLI for 0.3 (2.1.296), 0.4 (2.1.334), 0.5 (2.1.341) and 0.6 (2.1.341). See "Results of the 0.6 round", "Results of the 0.5 round", "Results of the 0.4 round" and "Results of the 0.3 round". 0.5.0 also coordinated the run that built 0.6, in the app ("Limits of the app").
 
