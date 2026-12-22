@@ -1278,18 +1278,18 @@ D-59, D-60 and D-62 stay open.
 - **`waiting.push`** is `"$now"` or `"no tool"`, in the `set` that escalates, so it costs no write; or `"delegated"`, with no push, so a stop the person delegated does not wake them. A second machine check still below is escalated, with `"$now"` over it. When a `set` by path changes the `kind`, `part`, `step` or `file` of a `waiting` and gives no push, the script drops the earlier one: the next step of a `prep` pause is another question. An event that leaves in it anything but a string is refused: the event's own `push` appends to a list, and `"push": { "waiting.push": "$now" }` stored one. A value already stored is not looked at, so no run stops for it.
 - **`startEffort` refuses nothing**, whatever it holds: it is new and optional, and its only use is a warning.
 - **`logged` is no longer written** (14b): no one kept it (0 in r1, 20 by hand in r0), and the register answers it. A run that has it keeps it.
-- **Where each field is taught** (lines as of this entry; what a state of 0.6.1 demands is in bold):
+- **Where each field is taught**, by section, since lines move (what a state of 0.6.1 demands is in bold):
 
-| Field | The line that orders the event | The field's table and the rest |
+| Field | The place that orders the event | The field's table and the rest |
 |---|---|---|
-| **`coordinator`** | `skills/event/SKILL.md:288` ("Started", which `create_session`, step 1 of the chain, a replacement, a held start and a FIX's new session go through), `skills/run/SKILL.md:291` (the first part and each session opened ahead) | `skills/run/SKILL.md:81`, `:92` |
-| `startEffort` | the same two | `skills/run/SKILL.md:81` |
-| **`inventory`** | `skills/event/SKILL.md:151`, with `counted` and `accepted` in `:140` | `skills/run/SKILL.md:64`, `:82`; `templates/state.json` |
-| `batches` | `skills/event/SKILL.md:151`, with its exit 2 in `:141` | `skills/run/SKILL.md:82` |
-| `waiting.push` | `skills/event/SKILL.md:13` (every STATE, so `deliver.md`, `close.md` and `hooks.md` too), `:296`, `:302`, `:306` to `:308` (`"delegated"`), `:314`, `:315`, `:335`, `:361`; `skills/run/SKILL.md:285`; `skills/run/hooks.md:71` | |
-| **`status: waiting` with a wait for a start** | `skills/event/SKILL.md:296`, `:302`, `:335`, `:361` (the `taskId` kept); `skills/event/deliver.md:45`, `:149` and `skills/event/close.md:18` (a card in a `closing` run, set back by its session's first event: a `session` event for the last part, already `done`, whose `set` writes `closing`. Part 1 first said no `session` was written for it; corrected in D-104) | |
-| `archiveDue` | `skills/event/SKILL.md:194`; `skills/status/SKILL.md:67` | |
-| what STATE prints | `skills/run/SKILL.md:71` | |
+| **`coordinator`** | `skills/event/SKILL.md`, "The next part's session", "Started" (which `create_session`, step 1 of the chain, a replacement, a held start and a FIX's new session go through); `skills/run/SKILL.md`, "The launch", batch 9 (the first part and each session opened ahead) | `skills/run/SKILL.md`, "Writing the state": the row of `session` and the bullet `coordinator` |
+| `startEffort` | the same two | the same row of `session` |
+| **`inventory`** | `skills/event/SKILL.md`, "2. Decide", "All checks pass", with `counted` and `accepted` in check 3b | `skills/run/SKILL.md`, "Writing the state": its example of a `done` and the row of `done`; `templates/state.json` |
+| `batches` | the same "All checks pass", with its exit 2 in check 3c | the same row of `done` |
+| `waiting.push` | `skills/event/SKILL.md`: the opening's "The state is written only by STATE" (every STATE, so `deliver.md`, `close.md` and `hooks.md` too), "When the app will not start it" (the card, and no live session), "The machine check before a part" (`"delegated"`), "A `prep` pause", "Escalating", and a card still waiting in "The person's answer"; `skills/run/SKILL.md`, "The launch", batch 7; `skills/run/hooks.md`, "The machine check" | |
+| **`status: waiting` with a wait for a start** | `skills/event/SKILL.md`: the card and no live session, "Escalating", and a card still waiting (the `taskId` kept); `skills/event/deliver.md`, steps 0 and 4b, and `skills/event/close.md`, "The state, the session and the messages" (a card in a `closing` run, set back by its session's first event: a `session` event for the last part, already `done`, whose `set` writes `closing`. Part 1 first said no `session` was written for it; corrected in D-104) | |
+| `archiveDue` | `skills/event/SKILL.md`, "Archiving sessions"; `skills/status/SKILL.md`, "close" | |
+| what STATE prints | `skills/run/SKILL.md`, "Writing the state", "It prints" | |
 
 - **What changes, by decision:** D-53 and D-74 (`logged` goes), D-77 (the inventory's answer goes in the `done`), D-81 (its chain reminded, its last step's status enforced), D-86 (`done` and `session` need one more field each), D-100 (the due archives printed), D-101 (`pluginVersion` decides what is demanded).
 - **Tests.** `scripts/test/state.test.mjs`: r1's write of 2026-12-21T00:09:00Z refused with the chain and FIX-1's session, and taken with `status: waiting`; r0's list of 2026-12-16T22:07:35Z taken with no chain; the writes of the card, the wait with no live session, the usage limit's pause, a refused start message, a `pull` that failed and the local CI's comment, each as its skill orders it; each demand in a state of 0.6.1, of 0.6.0 and of no version; and each exclusion of `archiveDue`.

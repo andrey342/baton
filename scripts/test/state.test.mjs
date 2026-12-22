@@ -2141,11 +2141,11 @@ test('the skills say the rule for loading /baton:event in the words the script p
   for (const name of ['event', 'run']) assert.equal(times(skill(name).slice(0, 60000)), 1, name);
 });
 
-test('the reviewer, the implementer and the brief say how a gate of another folder runs in the same words (10a, D-104)', () => {
-  const said = ['agents/reviewer.md', 'prompts/implementer.md', 'templates/brief.md'].map((f) => {
-    const found = fs.readFileSync(path.join(here, '..', '..', f), 'utf8').match(/A gate with no variable in front and no expansion runs as .*? too \(D-104\)\./g);
+test('the reviewer, the implementer, the brief and the list for a 0.6.0 run say how a gate of another folder runs in the same words (10a, D-104)', () => {
+  const said = ['agents/reviewer.md', 'prompts/implementer.md', 'templates/brief.md', 'README.md'].map((f) => {
+    const found = fs.readFileSync(path.join(here, '..', '..', f), 'utf8').match(/A gate with no variable in front and no expansion runs as .*? too(?: \(D-104\))?\./g);
     assert.equal(found?.length, 1, f);
-    return found[0];
+    return found[0].replace(' (D-104)', '');
   });
   assert.equal(new Set(said).size, 1);
 });
