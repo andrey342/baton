@@ -122,6 +122,15 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
   - **El coste.** El coordinador costó el 77 % de 5,32 USD. No encontró ningún fallo.
 - **De quién es un final de turno durante la entrega y el cierre** (D-107, 0.7.0): lo dice `closing.phase`, con la parte actual ya `done`, y no el estado del run, que puede estar `waiting` o `running`. El script la deja en null donde ninguna fase puede estar activa.
 
+## La 0.7: ningún turno automático espera a la app
+
+- **Los arranques, el esfuerzo y los despertares** (D-109). Un turno que nadie ha abierto no pide nada que la app haga aprobar a la persona, porque nadie lo aprobará:
+  - **La palabra de no parar** es la fila `next-part` de `supervisor.md`. La propuesta la ofrece y `authority.delegated` la guarda, así que una compactación no la pierde. Con ella, un arranque rechazado en un turno automático va antes a una sesión viva que a la tarjeta. Sin ella sigue el orden de D-81.
+  - **Una subida por encima del chat** se hace solo en un turno de la persona. En el lanzamiento, las partes con esa fila ocupan primero las plazas de `openAhead`, también cuando el perfil no trae la clave. Las demás corren al esfuerzo del chat hasta su siguiente palabra, y entonces el script recuerda la subida pendiente (`raiseDue`).
+  - **Un chat que baja de esfuerzo** a mitad del run se dice en el siguiente arranque (`chatBelow`).
+  - **Un arranque rechazado se escribe con lo que vino después.** Solo, un estado de la 0.7.0 lo rechaza: dejaba una parte trabajando sin sesión.
+  - **Un final de turno con un `Monitor` propio** no se contesta, hasta tres seguidos o 30 minutos (`monitorWait`). Entonces la sesión recibe un mensaje: sigue, en primer plano.
+
 ## El estado de una pausa
 
 `state.paused` existe solo mientras el run está `paused` y tiene esta forma:
@@ -203,7 +212,7 @@ En las pruebas de v0.1 el chat coordinador se llevó el 73 % del coste de cada p
 
 - El lanzamiento lo teclea el usuario; otra sesión no puede lanzarlo.
 - Un plan muy largo sin pausas ni preguntas pide una palabra cada 9 mensajes o despertares, con un aviso a los 8; con la fila `wake-cap` (0.6, D-99), solo cada 9 mensajes, y si la app deja de entregar fines de turno (D-56), «sigue» lo retoma.
-- Una sesión que la app no deja arrancar en un turno automático queda como tarjeta: hace falta un clic.
+- Una sesión que la app no deja arrancar en un turno automático queda como tarjeta: hace falta un clic. Con `next-part` delegada (0.7, D-109), una sesión viva del run toma la parte antes que la tarjeta.
 - Nada de la app se vio en vivo en la 0.3, la 0.4 ni la 0.5: sus rondas (la parte 9, D-70; la parte 15, D-85; y la parte 11, D-96) corrieron en el laboratorio con sesiones `claude -p` reales y las herramientas de sesión de la app simuladas, como las de la 0.6 (D-102) y la 0.6.1 (D-106). Lo que los runs de MSG con la 0.6.0 han enseñado de la app desde entonces está en `docs/probes/0.6-app-results.md`. Al salir la 0.5 seguían sin verse los textos de rechazo de la propia app, una tarjeta que despierta el chat por sí sola, los límites de 8 y 9, `stop_session` sobre un turno en marcha, un `gh` real con `bind_pr` y lo que libera archivar; de la 0.5, una sesión abierta por adelantado que espera horas y la despierta el mensaje de un turno automático (la sonda S4), la respuesta real de `archive_session` y cómo cuenta la app `send_message` en su cupo. D-59, D-60 y D-62 siguen abiertas.
 - La comprobación de `stack` en la máquina, un pool de recursos, `localCi`, un paso del cierre que falla y su `FIX-<n>`, y una Critic en un modelo exacto solo se han probado con sondas (D-90, D-93, D-94, D-95, D-91), no en una ronda.
 - Las carpetas vacías de los worktrees se quedan mientras vive su sesión implementadora (D-35). Desde la 0.6 (D-100), el cierre la quita con una llamada que no borra una carpeta con contenido (`rmdir` en Bash, `[System.IO.Directory]::Delete` en PowerShell, donde `rmdir` es `Remove-Item`), solo si está vacía, justo después de archivar la sesión de la última parte; si sigue ocupada, una fila lo dice y `state.delivery.worktree` lo recoge.
