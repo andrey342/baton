@@ -2132,6 +2132,15 @@ test('launch, next, reopen and a session event that starts a part print the rule
   assert.equal(applyTo(runningState(), { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a', transcript: 't.jsonl' } }).eventSkill, undefined);
 });
 
+test('the skills say the rule for loading /baton:event in the words the script prints (0a, D-104)', () => {
+  const rule = applyTo(launchedState(), { event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' } }).eventSkill;
+  const skill = (name) => fs.readFileSync(path.join(here, '..', '..', 'skills', name, 'SKILL.md'), 'utf8');
+  const times = (text) => text.split(rule).length - 1;
+  assert.deepEqual([times(skill('event')), times(skill('run')), times(skill('status'))], [1, 2, 3]);
+  // A skill comes back from a compaction cut at about 60,000 characters: the order is in what comes back.
+  for (const name of ['event', 'run']) assert.equal(times(skill(name).slice(0, 60000)), 1, name);
+});
+
 // r1 as it stood at 2026-12-21T00:08:40Z: delivered, reopened, FIX-1 done in its own session, FIX-2 next.
 function r1State() {
   const T = (m) => `2026-12-04T09:${String(m).padStart(2, '0')}:00Z`;

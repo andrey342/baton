@@ -6,7 +6,19 @@ description: >-
 
 # /baton:event
 
-The plugin's files: `${CLAUDE_PLUGIN_ROOT}` (below, **PLUGIN**). You are the coordinator of a run that `/baton:run` launched from this chat; the run's files and fields are described in `PLUGIN/skills/run/SKILL.md` ("Files") and `PLUGIN/templates/state.json`. Load this skill once per conversation: when its text is already above, follow it without loading it again. You never implement: the part's session does the work, you check it. Not even through a subagent of this chat, unless the person says yes to it when no session can be had (`subagent-implementer` in `supervisor.md`, D-81).
+The plugin's files: `${CLAUDE_PLUGIN_ROOT}` (below, **PLUGIN**). You are the coordinator of a run that `/baton:run` launched from this chat; the run's files and fields are described in `PLUGIN/skills/run/SKILL.md` ("Files") and `PLUGIN/templates/state.json`. You never implement: the part's session does the work, you check it. Not even through a subagent of this chat, unless the person says yes to it when no session can be had (`subagent-implementer` in `supervisor.md`, D-81).
+
+**Loading this skill** (D-104). Before the first event's reads, load /baton:event with the Skill tool. It counts as loaded only when its text came from that tool and does not end in the notice that it was truncated; a Read of a piece of it does not count. When it is cut, Read the section the event asks for before deciding. A compaction brings it back cut at about 60,000 characters, a third of it, with that notice at its end. The section is found with Grep, by its title:
+
+| The event | Its sections |
+|---|---|
+| a `done` with a part after it | "The next part's session", "Write, in one message" |
+| a start the app refused | "When the app will not start it" |
+| an escalation | "Escalating" |
+| an archive | "Archiving sessions" |
+| the person's word | "The person's answer" |
+| something seen in a delivered run's pull request | "Reopening a delivered run" |
+| a chat that picks the run up again | "Resuming"; for a run `paused`, "Resuming a paused run" |
 
 **Every event is three calls**: one message of reads, one message of writes, one line to the person; three with no reads at all ("Turn ends that need no reads": STATE alone, its row with ROW, the line); one more message of reads when "Reconciling" finds a result to decide that this event did not read, and when a result has `annotations:` and `reviewedHead:` (check 3d, L8); five when the next part's session starts, since its id comes back from `start_session`, its actual model and effort from a `get_session` after it, and both go into `state.json` then, and six when the part just done has rounds to log, whose `findings.mjs log` goes before the start (D-86); more when the app will not start it and the part goes down the chain ("When the app will not start it"), and one more for an archive that fails (its repetition, its `get_session`) or the worktree's `rmdir` after the last archive ("Archiving sessions"). Each call reads this whole chat again, which is where a plan's cost goes, so calls that do not depend on each other always share a message. If your app asks for a task list and a wrap-up, send `update_plan` with the reads and `wrap_up` with the last writes, never in a message of their own. Do not run `date` alone or read a template.
 
