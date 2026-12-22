@@ -2359,6 +2359,13 @@ test('the usage limit in a phase pauses the phase and not the part, and «contin
     refused({ set: limitOf('closing', ['B']) });
     refused({ parts: { B: { status: 'working' } } });
   }
+  // A partial delivery whose limit falls while a session opened ahead for B asks: its question waits in the pause, and stands again beside the phase.
+  const asks = { kind: 'blocked', part: 'B', question: 'q', push: LATER };
+  const partial = applyEvent(applyEvent(doneA(), { event: 'update', set: { status: 'closing', 'closing.phase': 'deliver' } }, { now: LATER }), { event: 'update', set: { status: 'waiting', waiting: asks } }, { now: LATER });
+  applyTo(partial, { event: 'update', wake: true, set: limitOf('closing', [], partial.waiting) }, LATER2);
+  assert.deepEqual([readBack().status, readBack().waiting, readBack().paused.waiting.part, readBack().closing.phase], ['paused', null, 'B', 'deliver']);
+  applyTo(readBack(), { event: 'update', person: 'continúa', sent: 1, set: { status: 'waiting', waiting: { ...partial.waiting, push: '$now' }, paused: null } }, AFTER_LIMIT);
+  assert.deepEqual([readBack().status, readBack().waiting.part, readBack().current, readBack().closing.phase], ['waiting', 'B', 'A', 'deliver']);
   // A part that has not ended is paused and goes on as ever.
   applyTo(runningState(), { event: 'update', set: limitOf('running', ['A']), parts: { A: { status: 'paused' } } }, LATER2);
   assert.equal(partOf(readBack(), 'A').status, 'paused');
@@ -2382,6 +2389,8 @@ test('a part ended that 0.6 left "paused" or "working" in a phase is done again 
     // Continued already under 0.6.1: the part "working" under a phase; a quiet wake, or the `upgrade`, is its first event.
     const gone = { ...structuredClone(s), status: 'closing', waiting: null };
     partOf(gone, 'B').status = 'working';
+    // It is mended before the event is read: a second `done` of it is refused, as of any part done.
+    assert.throws(() => applyTo(gone, { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('f') }, rounds: 1, reviewerUsage: USAGE(1) }, AFTER_LIMIT), /part B is "done": only a part at work is done/, what);
     for (const first of [{ event: 'update', wake: true }, { event: 'upgrade', by: 'version', applied: [], pending: [] }]) {
       assert.ok(applyTo(gone, first, AFTER_LIMIT).repaired, what);
       assert.deepEqual([readBack().status, readBack().closing.phase, partOf(readBack(), 'B').status], ['closing', phase, 'done'], `${what}, ${first.event}`);
