@@ -2220,9 +2220,9 @@ test('the skills say the rule for loading /baton:event in the words the script p
 
 test('the reviewer, the implementer, the brief and the list for a 0.6.0 run say how a gate of another folder runs in the same words (10a, D-104)', () => {
   const said = ['agents/reviewer.md', 'prompts/implementer.md', 'templates/brief.md', 'README.md'].map((f) => {
-    const found = fs.readFileSync(path.join(here, '..', '..', f), 'utf8').match(/A gate with no variable in front and no expansion runs as .*? too(?: \(D-104\))?\./g);
+    const found = fs.readFileSync(path.join(here, '..', '..', f), 'utf8').match(/A gate with no expansion, a variable set in front .*? too(?: \(D-104, D-110\))?\./g);
     assert.equal(found?.length, 1, f);
-    return found[0].replace(' (D-104)', '');
+    return found[0].replace(' (D-104, D-110)', '');
   });
   assert.equal(new Set(said).size, 1);
 });

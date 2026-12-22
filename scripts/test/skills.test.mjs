@@ -214,7 +214,7 @@ const ROWS = [
   ['`question` of a part', 'below'], ['`question` with `finalReview`', 'deliver.md'],
   ['a row of it on Fable', 'start.md'],
   ['`pause` before a part', 'below'], ['`pause` with `inside`', 'below'],
-  ['stopped twice or gone', 'stops.md'], ['the run folder not writable', 'stops.md'], ['a part whose own result is', 'stops.md'],
+  ['stopped twice or gone', 'stops.md'], ['the run folder not writable', 'stops.md'], ['a part whose own result is', 'stops.md'], ['a part whose Critic rounds ran out', 'stops.md'],
   ['a start the app refused', 'start.md'], ["a check of a part's `done`", 'done.md'], ['a message the app refused', '/baton:event'],
   ['something lost after a wait', 'resume.md'], ['`blocked` with `findings`', 'below'], ['in the final review', 'deliver.md'],
   ['in a step of the close', 'close.md'], ['by a hook', 'start.md'], ['a branch that diverged', 'reopen.md'],
