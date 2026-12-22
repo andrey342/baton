@@ -47,6 +47,8 @@ export const CLOSE_STEPS = ['freshReviewPerRepo', 'userReview', 'clientTests', '
 export const CLOSE_STEP_STATUSES = ['pending', 'working', 'done', 'skipped'];
 // What came of the local CI's replica (D-93): none asked, sent, every job green, a job red, or it failed.
 export const REPLICA_STATES = ['none', 'sent', 'green', 'red', 'failed'];
+// What `delivery.mjs checks` says of a pull request's CI (its CHECK_STATES).
+const CHECK_STATES = ['unavailable', 'fail', 'pending', 'pass', 'none', 'error'];
 // A resource's holder that is not a part: the pause worker, in the foreground of the coordinator's turn (D-95).
 export const WORKER = 'worker';
 // What the event field `lock` does with a resource (D-95): the worker takes and releases its own; a part
@@ -1589,8 +1591,16 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       else throw new StateError(`"push" needs a list at "${k}"`);
     }
   }
+  applyCi(state, s, ev, now);
   // After `set`, so one event can put the run in `closing` with phase "steps" and start a step (D-94).
   if (ev.closeStep !== undefined) applyCloseStep(s, ev.closeStep, now);
+  // What the person's merge leaves without an answer is said, not closed over (D-111).
+  if (s.closedAt && !state?.closedAt && s.status === 'delivered') {
+    const ci = [...new Set(['red', 'pending'].flatMap((k) => ciList(s, k)))];
+    if (ci.length) throw new StateError(`the CI of ${ci.join(', ')} was red or running and nobody answered: say it, with a row, and put "ciAnswered": ${JSON.stringify(ci)} in this event ("The close" in hooks.md)`);
+    const left = (Array.isArray(s.closing?.steps) ? s.closing.steps : []).filter((x) => isObj(x) && !['done', 'skipped'].includes(x.status)).map((x) => x.step);
+    if (left.length) throw new StateError(`the close's steps are not over (${left.join(', ')}): "Merged before the close ended" in close.md says which run and which are skipped`);
+  }
   if (s.version === 2 && Array.isArray(s.parts)) s.parts.forEach(newPartFields);
   // A message to a session goes out with nothing lent to the worker: the part recovers what it lent
   // before «Go on past» reaches it, in this event at the latest (D-95).
@@ -1931,7 +1941,7 @@ function applyLock(s, ops, now) {
 }
 
 function refuseExtras(ev, what) {
-  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep', 'closeStep']) {
+  for (const k of ['set', 'parts', 'push', 'sent', 'rows', 'supervisorDecisions', 'person', 'wake', 'retry', 'answers', 'prepStep', 'closeStep', 'ciLook', 'ciAnswered']) {
     if (ev[k] !== undefined) throw new StateError(`${what} is written alone (47): "${k}" goes in the next event`);
   }
 }
@@ -2150,10 +2160,54 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     ...(current?.status === 'working' && isObj(current.monitorWait) ? { monitorWait: monitorWaitOf(current, at) } : {}),
     // Checks still running at the last look, and red ones the person has not answered (3, D-111).
     ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
-    ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer "set"s delivery.localCi.red to []' } } : {}),
+    ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer goes in "ciAnswered", the repos it is for' } } : {}),
     // A wait with no push said (15a, D-103).
     ...(isObj(state.waiting) && !(typeof state.waiting.push === 'string' && state.waiting.push) ? { pushDue: `"waiting" (kind "${state.waiting.kind ?? '?'}") has no "push": ${PUSH_DUE}` } : {}),
   };
+}
+
+/** `delivery.localCi`'s list of repos, `red` or `pending`; a state from before the lists has the pending ones in `checks`. */
+function ciList(state, what) {
+  const l = state?.delivery?.localCi;
+  if (!isObj(l)) return [];
+  if (Array.isArray(l[what])) return l[what];
+  return what === 'pending' && isObj(l.checks) ? Object.keys(l.checks).filter((n) => l.checks[n] === 'pending') : [];
+}
+
+/**
+ * The pull requests' CI (D-111). `ciAnswered`, the repos the person answered for, leave `red` and `pending`; then
+ * `ciLook`, `{ "<repo>": { state, red, pending } }` as `delivery.mjs checks` prints it, moves the repos it names and
+ * no other. A list written by hand over the one stored lost another repo's red, so `set` may not drop one.
+ */
+function applyCi(before, s, ev, now) {
+  const kept = [...new Set(['red', 'pending'].flatMap((k) => ciList(s, k)))];
+  const lost = ['red', 'pending'].flatMap((k) => ciList(before, k)).filter((n) => !kept.includes(n));
+  if (lost.length) throw new StateError(`delivery.localCi: ${[...new Set(lost)].join(', ')} was red or pending and "set" may not drop it: "ciLook" joins a look at the checks, "ciAnswered" takes out the repos the person answered for`);
+  if (ev.ciAnswered === undefined && ev.ciLook === undefined) return;
+  const known = (n) => isObj(s.repos) && Object.prototype.hasOwnProperty.call(s.repos, n);
+  const answered = ev.ciAnswered ?? [];
+  if (!Array.isArray(answered) || !answered.every(known)) throw new StateError('"ciAnswered" is a list of the run\'s repos');
+  const look = ev.ciLook ?? {};
+  if (!isObj(look) || !Object.entries(look).every(([n, r]) => known(n) && isObj(r))) throw new StateError('"ciLook" is { "<repo>": { "state", "red", "pending" } }, the "look" that delivery.mjs checks prints');
+  const lists = Object.fromEntries(['red', 'pending'].map((k) => [k, ciList(s, k).filter((n) => !answered.includes(n))]));
+  if (!isObj(s.delivery)) s.delivery = {};
+  const l = isObj(s.delivery.localCi) ? s.delivery.localCi : {};
+  const checks = { ...(isObj(l.checks) ? l.checks : {}) };
+  let unavailable = Array.isArray(l.unavailable) ? l.unavailable : [];
+  const move = (list, n, on) => (on ? [...list.filter((x) => x !== n), n] : list.filter((x) => x !== n));
+  for (const [n, r] of Object.entries(look)) {
+    if (r.state !== undefined) {
+      if (!CHECK_STATES.includes(r.state)) throw new StateError(`"ciLook.${n}.state": "${r.state}" is not one of ${CHECK_STATES.join(', ')}`);
+      checks[n] = r.state;
+      unavailable = move(unavailable, n, r.state === 'unavailable');
+    }
+    for (const k of ['red', 'pending']) {
+      if (r[k] === undefined) continue;
+      if (typeof r[k] !== 'boolean') throw new StateError(`"ciLook.${n}.${k}" is true or false`);
+      lists[k] = move(lists[k], n, r[k]);
+    }
+  }
+  s.delivery.localCi = { replica: 'none', ...l, at: ev.ciLook === undefined ? l.at ?? now : now, checks, unavailable, ...lists };
 }
 
 /** The repos the last look at the checks left `red` or `pending`, once delivered: also during the close's steps, and never while a FIX works. A red one waits for step 5 while the replica runs, and opens nothing once merged (phase "close"). */
@@ -2161,8 +2215,7 @@ function ciOf(state, what) {
   const l = state.delivery?.localCi;
   if (!isObj(l) || state.closedAt || openReopening(state) || !['delivered', 'closing', 'waiting'].includes(state.status)) return [];
   if (what === 'red' && ['local-ci', 'close'].includes(state.closing?.phase)) return [];
-  if (Array.isArray(l[what])) return l[what];
-  return what === 'pending' && isObj(l.checks) ? Object.keys(l.checks).filter((n) => l.checks[n] === 'pending') : [];
+  return ciList(state, what);
 }
 
 /** What the count of a part's `monitorWait` asks of this turn, read by a route that reads nothing else (8, D-109). */

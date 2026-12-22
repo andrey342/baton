@@ -698,14 +698,14 @@ test('a red CI is printed as ciRed until the person answers it, in the close too
   const ci = (s, l) => applyEvent(s, { event: 'update', set: { 'delivery.localCi': { at: '$now', checks: { root: 'fail' }, unavailable: [], red: [], pending: [], replica: 'none', ...l } } }, { now: LATER });
   const red = ci(deliveredState(), { red: ['root'] });
   assert.deepEqual(summary(red).ciRed.repos, ['root']);
-  assert.match(summary(red).ciRed.next, /delivery\.localCi\.red to \[\]/);
-  assert.equal(summary(applyEvent(red, { event: 'update', set: { 'delivery.localCi.red': [] } }, { now: LATER })).ciRed, undefined);
+  assert.match(summary(red).ciRed.next, /"ciAnswered"/);
+  assert.equal(summary(applyEvent(red, { event: 'update', ciAnswered: ['root'] }, { now: LATER })).ciRed, undefined);
   // While the replica runs, the line that says it is step 5's.
   assert.equal(summary(applyEvent(red, { event: 'update', set: { status: 'closing', 'closing.phase': 'local-ci', 'delivery.localCi.replica': 'sent', 'delivery.localCi.heads': { root: SHA('c') } } }, { now: LATER })).ciRed, undefined);
   // During the close: the pending ones are still looked at, and one that turned red is kept.
   const step = closeOn(ci(deliveredState(), { checks: { root: 'pending' }, pending: ['root'] }), ['userReview', 'qaMatrix']);
   assert.deepEqual([step.status, summary(step).ciPending.repos], ['closing', ['root']]);
-  const turned = applyEvent(step, { event: 'update', set: { 'delivery.localCi.checks.root': 'fail', 'delivery.localCi.red': ['root'], 'delivery.localCi.pending': [] } }, { now: LATER });
+  const turned = applyEvent(step, { event: 'update', ciLook: { root: { state: 'fail', red: true, pending: false } } }, { now: LATER });
   assert.deepEqual([summary(turned).ciRed.repos, summary(turned).ciPending], [['root'], undefined]);
   const reopen = { event: 'reopen', kind: 'fix', words: 'Open FIX-1', startSha: { root: SHA('c') }, addParts: [fixPart(1)] };
   assert.throws(() => applyEvent(turned, reopen, { now: LATER }), StateError);
@@ -716,7 +716,7 @@ test('a red CI is printed as ciRed until the person answers it, in the close too
   // The FIX that waits on a question is already the answer: the red is not asked again.
   assert.equal(summary(applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'question', part: 'FIX-1', question: 'q', push: '$now' } } }, { now: LATER })).ciRed, undefined);
   s = applyEvent(s, { event: 'done', part: 'FIX-1', inventory: INVENTORY, endSha: { root: SHA('d') }, rounds: 1, reviewerUsage: USAGE(1) }, { now: LATER });
-  s = ci(applyEvent(s, { event: 'update', set: { status: 'delivered' } }, { now: LATER }), { checks: { root: 'pass' } });
+  s = applyEvent(s, { event: 'update', set: { status: 'delivered' }, ciLook: { root: { state: 'pass', red: false, pending: false } } }, { now: LATER });
   s = applyEvent(s, { event: 'update', set: { status: 'closing', 'closing.phase': 'steps' } }, { now: LATER });
   assert.deepEqual(stepsOf(s), ['userReview:working', 'qaMatrix:pending']);
   assert.deepEqual(validateState(s), []);
@@ -731,8 +731,58 @@ test('checks left running at the delivery are printed as ciPending until a look 
   assert.deepEqual(look({ root: 'pending' }).repos, ['root']);
   assert.match(look({ root: 'pending' }).next, /step 4b of deliver\.md/);
   assert.equal(look({ root: 'pass' }), undefined);
-  assert.equal(look({ root: 'pending' }, { closedAt: '$now' }), undefined);
+  assert.throws(() => look({ root: 'pending' }, { closedAt: '$now' }), /"ciAnswered": \["root"\]/);
   assert.equal(summary(deliveredState()).ciPending, undefined);
+});
+
+/** A delivered run of three repos, with the last look at their checks. */
+function threeRepos(look) {
+  const s = deliveredState();
+  for (const n of ['backend', 'web']) s.repos[n] = { ...s.repos.root, path: `${s.repos.root.path}/${n}` };
+  return applyEvent(s, { event: 'update', ciLook: look }, { now: LATER });
+}
+const RED = { state: 'fail', red: true, pending: false };
+const RUNS = { state: 'pending', red: false, pending: true };
+const PASS = { state: 'pass', red: false, pending: false };
+
+test('a look at some repos\' checks moves those alone, and an answer takes out the repos it is for (F-2 and F-5 of round 2 of part 9, D-111)', () => {
+  const lists = (s) => [s.delivery.localCi.red, s.delivery.localCi.pending, s.delivery.localCi.unavailable];
+  const upd = (s, more) => applyEvent(s, { event: 'update', ...more }, { now: LATER });
+  const s = threeRepos({ root: RED, backend: RUNS, web: { state: 'unavailable', red: false, pending: true } });
+  assert.deepEqual(validateState(s), []);
+  assert.deepEqual([lists(s), s.delivery.localCi.at, s.delivery.localCi.replica], [[['root'], ['backend', 'web'], ['web']], LATER, 'none']);
+  // backend's checks end: root's red, unanswered, stays.
+  assert.deepEqual(lists(upd(s, { ciLook: { backend: PASS } })), [['root'], ['web'], ['web']]);
+  assert.deepEqual(lists(upd(s, { ciLook: { backend: RED, web: PASS } })), [['root', 'backend'], [], []]);
+  assert.deepEqual(upd(s, { ciLook: { backend: PASS } }).delivery.localCi.checks, { root: 'fail', backend: 'pass', web: 'unavailable' });
+  // A look that could not answer keeps the repo pending.
+  assert.deepEqual(lists(upd(s, { ciLook: { backend: { state: 'error' } } })), [['root'], ['backend', 'web'], ['web']]);
+  // The word about root comes in the turn whose reads found backend red: root alone is answered.
+  const turn = upd(s, { person: 'Leave it red', ciAnswered: ['root'], ciLook: { backend: RED } });
+  assert.deepEqual([lists(turn), summary(turn).ciRed.repos], [[['backend'], ['web'], ['web']], ['backend']]);
+  // What a replica found: nothing said of the pull request's own checks.
+  assert.deepEqual([upd(s, { ciLook: { web: { red: true } } }).delivery.localCi.red, upd(s, { ciLook: { web: { red: true } } }).delivery.localCi.checks.web], [['root', 'web'], 'unavailable']);
+  // By hand, a list that loses one is refused, whole or by its path.
+  for (const set of [{ 'delivery.localCi.red': [] }, { 'delivery.localCi': { at: '$now', checks: { backend: 'pass' }, unavailable: [], red: [], pending: [], replica: 'none' } }, { 'delivery.localCi': null }]) assert.throws(() => upd(s, { set }), /root.* was red or pending/);
+  for (const bad of [{ ciLook: { other: PASS } }, { ciLook: { root: { state: 'red' } } }, { ciLook: { root: { red: 'yes' } } }, { ciLook: [] }, { ciAnswered: 'root' }, { ciAnswered: ['other'] }]) assert.throws(() => upd(s, bad), StateError);
+});
+
+test('a run whose merge left a red CI or the close\'s steps without an answer is not closed in silence (F-3 of round 2 of part 9, D-111)', () => {
+  const close = (s, more = {}) => applyEvent(s, { event: 'update', set: { closedAt: '$now', status: 'delivered', 'closing.phase': null }, ...more }, { now: LATER });
+  const s = threeRepos({ root: RED, backend: RUNS, web: PASS });
+  assert.throws(() => close(s), /root, backend was red or running/);
+  assert.throws(() => close(s, { ciAnswered: ['root'] }), /backend was red or running/);
+  assert.equal(close(s, { ciAnswered: ['root', 'backend'] }).closedAt, LATER);
+  // Merged with the first step at work: the steps that look for what to fix are skipped, the short report runs.
+  const step = closeOn(deliveredState(), ['userReview', 'qaMatrix', 'shortReport']);
+  assert.throws(() => close(step), /not over \(userReview, qaMatrix, shortReport\)/);
+  const why = 'not run: merged first';
+  let m = step;
+  for (const closeStep of [{ step: 'userReview', status: 'skipped', why }, { step: 'qaMatrix', status: 'skipped', why }, { step: 'shortReport', status: 'working' }, { step: 'shortReport', status: 'done' }]) m = applyEvent(m, { event: 'update', closeStep }, { now: LATER });
+  assert.deepEqual(validateState(close(m)), []);
+  // A stopped run merged nothing: it closes as before.
+  const stopped = applyEvent(s, { event: 'update', set: { status: 'stopped' } }, { now: LATER });
+  assert.equal(applyEvent(stopped, { event: 'update', set: { closedAt: '$now' } }, { now: LATER }).closedAt, LATER);
 });
 
 test('the example of a reopened run is valid, with its FIX part', () => {
