@@ -330,6 +330,19 @@ test('a usage limit in a phase pauses the phase, not the part, and its own messa
   for (const message of ['final review', 'entrega', 'local ci', 'close step', 'close:', 'after merge:']) assert.ok(texts['SKILL.md'].split('has sent that session nothing since')[1].split('\n')[0].includes(`\`${message}\``), message);
 });
 
+test('a question asked in a pause, the words kept for a phase, and the words held for a close step each say what holds (the join, D-111)', () => {
+  assert.match(texts['SKILL.md'], /\*\*In a run `paused`\*\*, whatever this skill writes as `waiting` goes in `paused\.waiting`, with no `status`/);
+  assert.match(texts['stops.md'], /In a run `paused` it is `paused\.waiting` with no `status`[^\n]*starts nothing/);
+  assert.match(texts['stops.md'], /«I'll look at it»: [^\n]*In a run `paused`: `set` `paused\.waiting: null` alone/);
+  const resume = texts['resume.md'].split('## Resuming a paused run')[1];
+  assert.match(resume, /The first that applies: `paused\.answered`, before the result it came with/);
+  const words = resume.split('**Their words on a phase**')[1].split('Then, after that loop')[0];
+  for (const phase of ['review', 'local-ci', 'steps', 'deliver', 'close']) assert.match(words, new RegExp(`\\*\\*[^\\n]*\`${phase}\`[^\\n]*:\\*\\*`), phase);
+  // The person's own arrow is no mark of a line already handled.
+  assert.match(texts['close.md'], /a line without `→ FIX-` or `→ a new plan`/);
+  for (const [f, text] of Object.entries(texts)) assert.doesNotMatch(text, /without a `→`/, f);
+});
+
 test('a file read once is read again after a compaction: one phrase says it (the Critic of part 5, F-2, D-107)', () => {
   for (const [f, text] of Object.entries(texts)) assert.doesNotMatch(text, /(?:not yet|already) in this conversation(?!, as the last STATE printed)/, f);
   assert.match(texts['SKILL.md'], /`supervisor\.md`, `models\.md`[^\n]*«whole in this conversation» means this/);
