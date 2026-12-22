@@ -2220,17 +2220,16 @@ function closingStates() {
   };
 }
 
-test('the chain of a -final, -ci, -steps or -close session orders no "session" event for the part already done (D-104)', () => {
+test('the chain of a -final, -ci, -steps or -close session gives it to the part already done, with the run closing (D-104)', () => {
   const refused = { event: 'update', trace: { origin: 'session', start: 'refused' } };
-  // What the chain orders in place of the `session` event: back to closing, the message counted, the id kept with the close.
-  const sent = { event: 'update', set: { status: 'closing', waiting: null }, push: { 'closing.sessions': 'local_a' }, sent: 1, trace: { origin: 'session', start: 'message' } };
+  // What the chain orders: the live session becomes part B's, the message counted, the run back to closing and not "running".
+  const sent = { event: 'session', part: 'B', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'opus', effort: 'low' }, set: { status: 'closing', waiting: null }, push: { 'closing.sessions': 'local_a' }, sent: 1, trace: { origin: 'session', start: 'message' } };
   for (const [phase, s] of Object.entries(closingStates())) {
     const said = applyTo(s, refused, LATER2).startChain;
     const [head, card, live, alone] = said.steps;
-    assert.match(head, new RegExp(`"closing.phase": "${phase}", not a part's. Part B is done and keeps its own session: write no "session" event for it`), phase);
+    assert.match(head, new RegExp(`the work of "closing.phase": "${phase}" \\("A session for the close's work" in /baton:event\\). Part B stays "done"`), phase);
     for (const step of [card, alone]) assert.match(step, /"kind": "start", "part": "B"/);
-    assert.match(live, /part B's approved implementer row.*under part B's id.*"status": "closing", "waiting": null \}, "push" \{ "closing\.sessions".*"sent": 1/);
-    assert.ok(!/a "session" event for the part/.test(live), phase);
+    assert.match(live, /part B's approved implementer row.*under part B's id, and a "session" event for part B.*"sent": 1.*"status": "closing", "waiting": null \}, never "running", and "push" \{ "closing\.sessions"/, phase);
     assert.ok(said.sessions.some((x) => x.id === 'local_a'), phase);
     // The wait of (4), and the message that ends it.
     const waits = applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'B', taskId: null, push: '$now' } } }, { now: LATER2 });
@@ -2239,12 +2238,11 @@ test('the chain of a -final, -ci, -steps or -close session orders no "session" e
     const took = applyFile(file, [refused, sent], { now: new Date(LATER2) });
     assert.deepEqual([took.status, took.startChain], ['closing', undefined], phase);
     const after = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.deepEqual([after.closing.phase, after.closing.sessions, partOf(after, 'B').session.id, partOf(after, 'B').startedAt], [phase, ['local_a'], 'local_b', partOf(s, 'B').startedAt], phase);
-    // A message not counted, or the refusal after it, leaves the chain.
-    assert.ok(applyTo(waits, [refused, { ...sent, sent: undefined }], LATER2).startChain, phase);
+    assert.deepEqual([after.closing.phase, after.closing.sessions, partOf(after, 'B').session.id, partOf(after, 'B').status], [phase, ['local_a'], 'local_a', 'done'], phase);
+    // The refusal after it leaves the chain.
     assert.ok(applyTo(waits, [sent, refused], LATER2).startChain, phase);
     // A silent wait is refused with the same words.
-    assert.throws(() => applyTo(s, { event: 'update', set: { waiting: { kind: 'start', part: 'B', taskId: null } } }, LATER2), (e) => /write no "session" event for it/.test(e.errors.join('\n')), phase);
+    assert.throws(() => applyTo(s, { event: 'update', set: { waiting: { kind: 'start', part: 'B', taskId: null } } }, LATER2), (e) => /Part B stays "done"/.test(e.errors.join('\n')), phase);
   }
   // A part's own start keeps the chain of a part, and so does a delivered run's with no phase on.
   assert.match(applyTo(r1State(), { event: 'update', part: 'FIX-2', trace: { start: 'refused' } }, R1_AT).startChain.steps[2], /a "session" event for the part/);
@@ -2252,48 +2250,59 @@ test('the chain of a -final, -ci, -steps or -close session orders no "session" e
   assert.match(applyTo(delegate(closingStates().review, 'live-session-clear'), refused, LATER2).startChain.steps[2], /clear_session on it.*the whole prompt the refused session would have had.*without emptying\. Then the message/);
 });
 
-test('a part already done keeps its session while closing.phase is on: "session" and "parts" with another id are refused (D-104)', () => {
-  const other = (id, part = 'B') => ({ event: 'session', part, session: { id, name: 'baton-demo-close' }, trace: { start: 'card' } });
-  for (const [phase, s] of Object.entries(closingStates())) {
-    const waits = applyEvent(s, { event: 'update', set: { status: 'waiting', waiting: { kind: 'start', part: 'B', taskId: 'task_1', push: '$now' } } }, { now: LATER2 });
-    const says = new RegExp(`part B another session, .*done and keeps its own \\(local_b\\) while "closing.phase" is "${phase}".*"push" \\{ "closing.sessions": "<its id>" \\}.*"When the session is not a part's"`);
-    for (const st of [s, waits]) {
-      // A new session, and the null a replacement writes first; by `parts`, what a part's card writes.
-      for (const id of ['local_close', null]) {
-        assert.throws(() => applyEvent(st, other(id), { now: LATER2 }), says, `${phase} ${id}`);
-        assert.throws(() => applyEvent(st, { event: 'update', parts: { B: { session: { name: 'baton-demo-close', id } } } }, { now: LATER2 }), says, `${phase} ${id}`);
-      }
-      assert.throws(() => applyEvent(st, { event: 'update', parts: { B: { 'session.id': 'local_close' } } }, { now: LATER2 }), says, phase);
-      assert.throws(() => applyEvent(st, other('local_close', 'A'), { now: LATER2 }), /gives part A another session/, phase);
-    }
-    // Its own id passes: the `actual` a lost get_session left null, and the archive of an earlier part.
-    const own = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, actual: { model: 'opus', effort: 'high' } }, { now: LATER2 });
-    assert.deepEqual([partOf(own, 'B').session.id, partOf(own, 'B').implementer.actual.effort, own.closing.phase], ['local_b', 'high', phase]);
-    assert.equal(partOf(applyEvent(s, { event: 'update', parts: { A: { 'session.archived': true } } }, { now: LATER2 }), 'A').session.archived, true, phase);
-  }
-  // A close step's FIX gets its session, and a new one when that is lost: its reopening ends the phase and it is at work.
-  const fix = { id: 'FIX-1', title: 'QA', repos: ['root'], implementer: { model: 'opus', effort: 'high' }, reviewer: { model: 'opus', effort: 'high' }, critic: null };
-  let f = applyEvent(closingStates().steps, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fix] }, { now: LATER2 });
-  assert.deepEqual([f.closing.phase, partOf(f, 'FIX-1').status], [null, 'working']);
-  for (const id of ['local_f1', null, 'local_f1b']) f = applyEvent(f, { event: 'session', part: 'FIX-1', session: { id, name: 'baton-demo-f1' } }, { now: LATER2 });
-  assert.deepEqual([partOf(f, 'FIX-1').session.id, partOf(f, 'FIX-1').replacedSessions], ['local_f1b', ['local_f1']]);
+// The phase first: no `sent`, and the session the last part lost gives way, as a replacement's does (D-104).
+const phaseFirst = (set, name) => ({ event: 'update', set: { status: 'closing', ...set }, parts: { B: { session: { name, id: null } } } });
+const closeStart = (id, name, trace = { start: 'start_session' }) => ({
+  event: 'session', part: 'B', session: { id, name }, actual: { model: 'claude-opus-5-6', effort: 'low' }, coordinator: COORD, sent: 1,
+  set: { status: 'closing', waiting: null }, push: { 'closing.sessions': id }, trace,
 });
 
-test('/baton:event names the four sessions that are not a part\'s in every list of them (D-104)', () => {
+test('a session for the close\'s work becomes the done part\'s, which stays as it ended (D-104)', () => {
+  const kept = (p) => [p.status, p.startedAt, p.doneAt, p.endSha, p.implementer, p.reviewer, p.stalled ?? null];
+  for (const [phase, s] of Object.entries(closingStates())) {
+    partOf(s, 'B').implementer.actual = { model: 'claude-opus-5-6', effort: 'high', at: NOW };
+    const name = `baton-demo-${phase}`;
+    const first = applyEvent(s, phaseFirst({}, name), { now: LATER });
+    assert.deepEqual([partOf(first, 'B').session.id, partOf(first, 'B').replacedSessions, first.messagesSinceUser], [null, ['local_b'], s.messagesSinceUser], phase);
+    const on = applyEvent(first, closeStart('local_x', name), { now: LATER2 });
+    const b = partOf(on, 'B');
+    assert.deepEqual(kept(b), kept(partOf(s, 'B')), `${phase}: the part keeps its times, its commits and the model it ran on`);
+    assert.deepEqual([b.session.id, b.session.name, b.session.actual.effort, b.replacedSessions], ['local_x', name, 'low', ['local_b']], phase);
+    assert.deepEqual([on.status, on.closing.phase, on.closing.sessions, on.messagesSinceUser, on.lastSentAt, on.current], ['closing', phase, ['local_x'], s.messagesSinceUser + 1, LATER2, 'B'], phase);
+  }
+  // A part's start is offered the earlier parts' sessions, and not the one that started for the close.
+  const fixed = applyEvent(applyEvent(closingStates().steps, phaseFirst({}, 'baton-demo-steps'), { now: LATER }), closeStart('local_x', 'baton-demo-steps'), { now: LATER });
+  const fix = applyEvent(fixed, { event: 'reopen', kind: 'fix', step: 'qaMatrix', startSha: { root: SHA('c') }, addParts: [fixPart(1)] }, { now: LATER2 });
+  assert.deepEqual(applyTo(fix, { event: 'update', trace: { start: 'refused' } }, LATER2).startChain.sessions.map((x) => x.id), ['local_a']);
+  // The part's `actual` a start lost is read from its own session, never from the close's.
+  const lost = closingStates().review;
+  delete partOf(lost, 'B').implementer.actual;
+  const read = (st, id) => partOf(applyEvent(st, { event: 'session', part: 'B', session: { id, name: 'n' }, actual: { model: 'opus', effort: 'max' } }, { now: LATER2 }), 'B');
+  assert.equal(read(lost, 'local_b').implementer.actual.effort, 'max');
+  const taken = applyEvent(applyEvent(lost, phaseFirst({}, 'n'), { now: LATER }), closeStart('local_x', 'n'), { now: LATER2 });
+  for (const p of [partOf(taken, 'B'), read(taken, 'local_x')]) assert.equal(p.implementer.actual, undefined);
+  assert.equal(read(taken, 'local_x').session.actual.effort, 'max');
+});
+
+test('/baton:event names the four sessions for the close\'s work in every list of them (D-104)', () => {
   const text = fs.readFileSync(path.join(here, '..', '..', 'skills', 'event', 'SKILL.md'), 'utf8');
   const lists = text.match(/`(?:baton-<run12>)?-(?:final|ci|steps|close)`(?:(?:, or |, | or )`(?:baton-<run12>)?-(?:final|ci|steps|close)`)+/g) ?? [];
   assert.ok(lists.length >= 6, `${lists.length} lists`);
   for (const list of lists) assert.deepEqual(list.match(/final|ci|steps|close/g).sort(), ['ci', 'close', 'final', 'steps'], list);
 });
 
-test('archiveDue leaves out the session that took the work of the close while its phase is on (D-104)', () => {
-  const s = closingStates().review;
+test('archiveDue: the session that took the close\'s work is due once, at the close, as the last part\'s (D-104)', () => {
+  const s = closingStates().close;
   s.archiveSessions = true;
-  const due = (st) => (applyTo(st, { event: 'update', rows: 1, part: 'B' }, LATER2).archiveDue?.sessions ?? []).map((x) => x.id);
-  assert.deepEqual(due(s), ['local_a']);
-  s.closing.sessions = ['local_a'];
-  assert.deepEqual(due(s), []);
-  assert.deepEqual(due({ ...s, status: 'delivered', closing: { ...s.closing, phase: null } }), ['local_a']);
+  const due = (st) => (applyTo(st, { event: 'update', rows: 1, part: 'B' }, LATER2).archiveDue?.sessions ?? []).map((x) => `${x.part} ${x.id}`);
+  assert.deepEqual(due(s), ['A local_a']);
+  const gone = applyEvent(s, phaseFirst({}, 'baton-demo-close'), { now: LATER });
+  assert.deepEqual(due(gone), ['A local_a']);
+  const shared = applyEvent(gone, closeStart('local_a', 'baton-demo-a', { start: 'message' }), { now: LATER });
+  assert.deepEqual(due(shared), [], 'part A\'s session holds the close\'s work: it waits for the close');
+  const own = applyEvent(gone, closeStart('local_x', 'baton-demo-close'), { now: LATER });
+  const end = (st) => applyEvent(st, { event: 'update', set: { status: 'delivered', 'closing.phase': null, closedAt: '$now' } }, { now: LATER2 });
+  assert.deepEqual([due(end(shared)), due(end(own))], [['B local_a'], ['A local_a', 'B local_x']]);
 });
 
 test('what the script says of a call on a session names its "session", the label of get_session (13, D-104)', () => {
@@ -2683,12 +2692,12 @@ test('the card of a -final, -ci, -steps or -close session: the run waits, and it
     const waiting = { kind: 'start', part: 'B', taskId: 'task_1', push: '$now' };
     assert.throws(() => applyTo(s, { event: 'update', set: { waiting } }, LATER2), /leaves the run "closing": write "status": "waiting"/, phase);
     const file = fileOf(s);
-    const asked = applyFile(file, { event: 'update', set: { status: 'waiting', waiting } }, at);
+    const asked = applyFile(file, { event: 'update', set: { status: 'waiting', waiting }, parts: { B: { session: { name: `baton-demo-${phase}`, id: null } } } }, at);
     assert.deepEqual([asked.status, asked.startChain, asked.pushDue], ['waiting', undefined, undefined], phase);
-    const back = applyFile(file, { event: 'update', set: { status: 'closing', waiting: null }, push: { 'closing.sessions': 'local_card' }, trace: { origin: 'session', start: 'card' } }, at);
+    const back = applyFile(file, { ...closeStart('local_card', `baton-demo-${phase}`, { origin: 'session', start: 'card' }), sent: undefined }, at);
     assert.deepEqual([back.status, back.startChain], ['closing', undefined], phase);
     const after = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.deepEqual([after.closing.phase, after.closing.sessions, after.messagesSinceUser], [phase, ['local_card'], s.messagesSinceUser]);
-    assert.equal(partOf(after, 'B').session.id, 'local_b', 'the last part keeps its session');
+    assert.deepEqual([partOf(after, 'B').session.id, partOf(after, 'B').status, partOf(after, 'B').startedAt], ['local_card', 'done', partOf(s, 'B').startedAt]);
   }
 });

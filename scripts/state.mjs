@@ -1117,15 +1117,6 @@ function retireSession(part, before) {
   if (!part.replacedSessions.includes(before)) part.replacedSessions.push(before);
 }
 
-// While the delivery or the close is under way (`closing.phase`), a part already done keeps the session it holds
-// (D-104): the one that starts then is the delivery's or the close's, and goes in `closing.sessions`. Its own id
-// passes, for the `actual` or the transcript a start lost.
-function keepsSession(state, part, own, id, what) {
-  const closing = closingStart(state, part.id);
-  if (!closing || (id ?? null) === own) return;
-  throw new StateError(`${what} gives part ${part.id} another session, and that part is done and keeps its own (${own ?? 'none'}) while "closing.phase" is "${closing.phase}": the session that starts now is the delivery's or the close's. Once it starts, or takes the message, write an "update" with "set" { "status": "closing", "waiting": null }, "push" { "closing.sessions": "<its id>" }, "sent": 1 (none for a card's) and "trace": { "start": "<how>" }, with no "session" event and no "parts" ("When the session is not a part's" in /baton:event, D-104)`);
-}
-
 function switchCoordinator(state, coordinator, now) {
   if (!isObj(coordinator) || typeof coordinator.sessionId !== 'string') throw new StateError('"coordinator" needs { sessionId, model, effort }');
   // `coordinators` marks a state that 0.3.1 started (it is asked for 0.3.1's fields): a state of 0.3.0
@@ -1384,7 +1375,6 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const part = findPart(s, ev.part, 'session');
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
-    keepsSession(s, part, sessionIdOf(part), given.id, 'this "session" event');
     // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
     // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
     const how = isObj(ev.trace) ? ev.trace.start : null;
@@ -1416,6 +1406,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       if (already + 1 > s.openAhead) throw new StateError(`openAhead is ${s.openAhead}: ${already} part(s) already hold a session opened ahead (D-92)`);
       opened = { openedBy: by, openedAt: now };
     }
+    // A part already done takes the session that does the delivery's or the close's work (D-104), and stays as it
+    // ended: its `startedAt`, and the model it ran on. That session's own model is written beside its id.
+    const ofPart = part.status !== 'done' || (sessionIdOf(part) === given.id && !part.implementer?.actual && !(s.closing?.sessions ?? []).includes(given.id));
     const targets = s.sessions === 'per-plan' ? s.parts : [part];
     for (const p of targets) {
       const before = sessionIdOf(p);
@@ -1425,7 +1418,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     }
     if (ev.actual !== undefined) {
       if (!isObj(ev.actual) || typeof ev.actual.model !== 'string') throw new StateError('"actual" needs { model, effort } as get_session gives them');
-      part.implementer = { ...(part.implementer || {}), actual: { model: ev.actual.model, effort: ev.actual.effort ?? null, at: now } };
+      const actual = { model: ev.actual.model, effort: ev.actual.effort ?? null, at: now };
+      if (ofPart) part.implementer = { ...(part.implementer || {}), actual };
+      else part.session.actual = actual;
     }
   }
 
@@ -1538,7 +1533,6 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
         guard(k, PART_PROTECTED, `"parts.${id}"`);
         setPath(part, k, v);
       }
-      keepsSession(s, part, before, sessionIdOf(part), `"parts.${id}"`);
       retireSession(part, before);
     }
   }
@@ -2090,9 +2084,6 @@ function startsPartOf(ev, partId) {
   return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
 }
 
-/** Whether an event sends the work of a `closingStart`: its message counted, by whichever way, and no part's `session` (D-104). */
-const sendsClosing = (ev) => isObj(ev) && ev.event === 'update' && isObj(ev.trace) && ['start_session', 'create_session', 'message'].includes(ev.trace.start) && Number.isInteger(ev.sent) && ev.sent > 0;
-
 // What an archive_session, a clear_session or a set_session_* call carries in `session`, from the first one (D-104).
 const LABEL = '"session": the "label" that session\'s get_session gave in this turn';
 
@@ -2102,8 +2093,8 @@ const CLEAR_FOR_PART = `${clearFirst('part', 'the part\'s complete start (the pr
 const CLEAR_FOR_CLOSING = `${clearFirst('work', 'the whole prompt the refused session would have had')}.`;
 
 /**
- * The start that is not a part's (D-104): a `-final`, `-ci`, `-steps` or `-close` session works under the id of the
- * last part, already done, with `closing.phase` set. A part's own start never has both. Null for a part's.
+ * The start of a session for the close's work (D-104): a `-final`, `-ci`, `-steps` or `-close` session becomes the
+ * session of the last part, already done, with `closing.phase` set. A part's own start never has both. Null for a part's.
  */
 function closingStart(state, partId) {
   const phase = isObj(state.closing) ? state.closing.phase : null;
@@ -2111,18 +2102,18 @@ function closingStart(state, partId) {
 }
 
 // The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the
-// start itself. With `closing` (closingStart) no part starts, so no step writes a part's `session`.
+// start itself. With `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing.
 function startChainSteps(state, closing = null) {
   const part = closing ? closing.part : '<part>';
   const what = closing ? 'work' : 'part';
   return [
-    (closing ? `The session has not started: it is the one of "closing.phase": "${closing.phase}", not a part's. Part ${part} is done and keeps its own session: write no "session" event for it, and leave "closing.phase" as it is.` : 'The part has not started.')
+    (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in /baton:event). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : 'The part has not started.')
       + ` What is left of "When the app will not start it" in /baton:event, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
     `(2) the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
     `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
       + (closing
-        ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and an "update" with "set" { "status": "closing", "waiting": null }, "push" { "closing.sessions": "<that session's id>" }, "sent": 1 and "trace": { "start": "message" };`
+        ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" };`
         : ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting, "set" { "status": "running", "waiting": null };'),
     `(4) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": null, "push": "$now" } }, with a push notification.`,
   ];
@@ -2130,15 +2121,17 @@ function startChainSteps(state, closing = null) {
 
 /**
  * The live sessions that may take a part (step 3 of the chain): the session of each part done, the
- * last done first, that the state does not know as archived or replaced. Its get_session decides.
+ * last done first, that the state does not know as archived or replaced, and never a `-final`, `-ci`, `-steps`
+ * or `-close` one, which started for the close's work and not for a part. Its get_session decides.
  */
 function liveCandidates(state) {
   const parts = (state.parts || []).filter(isObj);
   const gone = new Set(parts.flatMap((p) => [...(Array.isArray(p.replacedSessions) ? p.replacedSessions : []), ...(p.session?.archived === true ? [sessionIdOf(p)] : [])]));
+  const forClose = (p) => (state.closing?.sessions ?? []).includes(sessionIdOf(p)) && /-(final|ci|steps|close)$/.test(p.session.name ?? '');
   const seen = new Set();
   return parts
     .map((p, n) => ({ p, n }))
-    .filter(({ p }) => p.status === 'done' && sessionIdOf(p) !== null && !gone.has(sessionIdOf(p)))
+    .filter(({ p }) => p.status === 'done' && sessionIdOf(p) !== null && !gone.has(sessionIdOf(p)) && !forClose(p))
     .sort((a, b) => (Date.parse(b.p.doneAt) || 0) - (Date.parse(a.p.doneAt) || 0) || b.n - a.n)
     .filter(({ p }) => !seen.has(sessionIdOf(p)) && seen.add(sessionIdOf(p)))
     .map(({ p }) => ({ part: p.id, id: sessionIdOf(p), name: p.session.name ?? null }));
@@ -2164,7 +2157,7 @@ function startChainOf(state, events) {
   });
   const wrote = lastStartWait(state, events);
   if (wrote !== -1 && !waiting.taskId) stopped.push({ part: waiting.part ?? state.current, n: wrote });
-  const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => (closingStart(state, part) ? sendsClosing(ev) : startsPartOf(ev, part))));
+  const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)));
   if (!left) return null;
   return { steps: startChainSteps(state, closingStart(state, left.part)), sessions: liveCandidates(state) };
 }
@@ -2183,8 +2176,7 @@ const ARCHIVE_DUE = 'Due for archiving, and not archived in this state: archive_
  *
  * Before the close, a session is due once a part after its last one has started. Not yet: the last part's;
  * the approved plan's last part's, though FIX parts or an addendum's (`added`) come after it; the one of the
- * current part while the run is `closing`, a partial delivery included; one that took the work of the close or the
- * delivery (`closing.sessions`) while its phase is on (D-104); and every one of a `per-plan` run. At
+ * current part while the run is `closing`, a partial delivery included; and every one of a `per-plan` run. At
  * the close (`closedAt`) all of them are. Never: a session at work, one opened ahead whose part has not
  * started, one refused three times (`archiveTries`) or in use (`archiveInUse`), whose own rules say when they
  * are tried, and none with `archiveSessions` false or in a run of 0.2, which has one session outside its parts.
@@ -2208,7 +2200,6 @@ function archiveDueOf(state) {
     if (!closed) {
       if (last === planLast || !parts.slice(last + 1).some((p) => p.startedAt)) continue;
       if (state.status === 'closing' && held.some((n) => parts[n].id === state.current)) continue;
-      if (isObj(state.closing) && state.closing.phase && (state.closing.sessions || []).includes(id)) continue;
     }
     due.push({ part: parts[last].id, id, name: parts[last].session.name ?? null });
   }
