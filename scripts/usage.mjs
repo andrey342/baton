@@ -92,24 +92,43 @@ function* lines(file) {
   }
 }
 
+/** The first `count` lines of a file, read no further than the chunk that ends them: transcripts reach 160 MB. */
+function firstLines(file, count) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const chunks = [];
+    for (let seen = 0; seen < count;) {
+      const chunk = Buffer.alloc(1 << 18);
+      const size = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (!size) break;
+      chunks.push(chunk.subarray(0, size));
+      for (let i = chunk.indexOf(10); i !== -1 && i < size; i = chunk.indexOf(10, i + 1)) seen += 1;
+    }
+    return Buffer.concat(chunks).toString('utf8').split('\n').slice(0, count);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * The titles a transcript gave itself (custom-title, agent-name), whether its first lines hold `needle`, and the
  * run whose folder its start names first: `<runs>/<run>/implementer.md` or `brief.md`, before the session's first
- * answer, `runs` being the folder that holds the runs. Null when the start names none.
+ * answer, `runs` being the folder that holds the runs. Null when the start names none. With `everyTitle`, the titles
+ * it took after its first lines too: a session renamed, or titled late (scripts/limit.mjs, D-107).
  */
-export function transcriptHead(file, needle = null, runs = 'runs') {
+export function transcriptHead(file, needle = null, runs = 'runs', { everyTitle = false } = {}) {
   const titles = new Set();
   const folder = new RegExp(`[\\\\/]${runs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]+([^\\\\/"'\`\\s<>]+)[\\\\/]+(?:implementer|brief)\\.md`);
   let named = needle === null;
   let run = null;
   let started = false;
-  const text = fs.readFileSync(file, 'utf8');
   let n = 0;
-  for (const l of text.split('\n')) {
-    if (n++ >= HEAD_LINES) break;
-    if (!named && l.includes(needle)) named = true;
-    if (l.includes('"type":"assistant"')) started = true;
-    if (!started && run === null) run = folder.exec(l)?.[1] ?? null;
+  for (const l of everyTitle ? fs.readFileSync(file, 'utf8').split('\n') : firstLines(file, HEAD_LINES)) {
+    if (n++ < HEAD_LINES) {
+      if (!named && l.includes(needle)) named = true;
+      if (l.includes('"type":"assistant"')) started = true;
+      if (!started && run === null) run = folder.exec(l)?.[1] ?? null;
+    }
     if (!l.includes('"custom-title"') && !l.includes('"agent-name"')) continue;
     try {
       const d = JSON.parse(l);
@@ -120,7 +139,8 @@ export function transcriptHead(file, needle = null, runs = 'runs') {
   return { titles: [...titles], named, run };
 }
 
-function candidates(projects, since) {
+/** The sessions' transcripts under the app's projects folder that changed since a time. */
+export function candidates(projects, since) {
   const out = [];
   if (!projects || !fs.existsSync(projects)) return out;
   const sinceMs = since ? Date.parse(since) : 0;
@@ -141,13 +161,24 @@ function startName(state, part) {
   try { return runId(String(state.run), { part: part.id }).session; } catch { return null; }
 }
 
+/** Whether a transcript with these titles is of the part's session: by its name in the state, its start's, or its title. */
+export function titledFor(state, part, titles) {
+  return titles.some((t) => t === part?.session?.name || t === startName(state, part) || t.endsWith(` · ${part.id}`));
+}
+
+/** The name of the folder that holds the runs, as a brief's path in a start has it. */
+export const runsFolder = (state) => (typeof state.runDir === 'string' ? path.basename(path.dirname(state.runDir)) : '') || 'runs';
+
+/** Whether a transcript names the run, and its start no other: a part's id, and a name cut to 12 characters, repeat between runs. */
+export const ofRun = (state, head) => head.named && !(state.run && head.run !== null && head.run !== String(state.run));
+
 /**
  * The part a session with no part of its own counts in: one for the close's work (D-104), the current part; a
  * `per-plan` run's one session, the first part. Null for any other, and for another run's: its name holds this
  * run's id, and the plan's title is this run's. The title is compared only when the start names no run folder,
  * since the coordinator shortens it («R1 kit IA» for «R1 — La capa mínima…»).
  */
-function runSession(state, head, parts) {
+export function runSession(state, head, parts) {
   const run = String(state.run);
   let run12;
   try { ({ run12 } = runId(run)); } catch { return null; }
@@ -183,15 +214,12 @@ export function findTranscripts(state, { projects = null, coordinatorTitles = []
   }
   const files = candidates(projects, state.startedAt);
   const run = state.run ? String(state.run) : null;
-  const runs = typeof state.runDir === 'string' ? path.basename(path.dirname(state.runDir)) : '';
   for (const file of files) {
-    const head = transcriptHead(file, run, runs || 'runs');
+    const head = transcriptHead(file, run, runsFolder(state));
     if (!head.titles.length) continue;
     if (head.titles.some((t) => coordinatorTitles.includes(t))) { add(file, 'coordinator'); continue; }
-    if (!head.named) continue;
-    // Another run's session that mentions this one: a part's id, and a name cut to 12 characters, repeat between runs.
-    if (run !== null && head.run !== null && head.run !== run) continue;
-    const part = parts.find((p) => head.titles.some((t) => t === p?.session?.name || t === startName(state, p) || t.endsWith(` · ${p.id}`)));
+    if (!ofRun(state, head)) continue;
+    const part = parts.find((p) => titledFor(state, p, head.titles));
     const id = part ? part.id : runSession(state, head, parts);
     if (id) add(file, 'implementer', id);
   }

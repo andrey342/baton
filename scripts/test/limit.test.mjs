@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'limit.mjs');
+const RESET = Date.UTC(2026, 11, 22, 3, 0, 0) / 1000;
+const WORDS = "You've hit your session limit · resets 3am (UTC)";
+
+// The records as the app writes them (keys and values seen in real transcripts; the text here is made up).
+const said = (at, text = 'Working on it.') => ({ type: 'assistant', timestamp: at, message: { role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }] } });
+const asked = (at, text = 'Go on.') => ({ type: 'user', timestamp: at, message: { role: 'user', content: text } });
+const limit = (at, more = {}) => ({ type: 'assistant', timestamp: at, isApiErrorMessage: true, error: 'rate_limit', apiErrorStatus: 429, quotaLimits: { status: 'rejected', resetsAt: RESET }, message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: WORDS }] }, ...more });
+const trailing = [{ type: 'data-flow-records' }, { type: 'last-prompt', lastPrompt: 'the user said "assistant"' }, { type: 'data-flow-records' }, { type: 'api-request-route' }, { type: 'cost-state' }];
+const title = (t) => [{ type: 'custom-title', customTitle: t }, { type: 'agent-name', agentName: t }];
+const start = (part, run = 'demo-run') => asked('2026-12-22T00:00:00.000Z', `baton · part ${part}: read and follow C:/repo/.baton/runs/${run}/brief.md`);
+const T = (m) => `2026-12-22T01:${String(m).padStart(2, '0')}:00.000Z`;
+
+function lab(files, parts = [{ id: 'A', status: 'working', session: { id: 'local_a', name: 'baton-demo-run-A' } }], more = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'baton-limit-'));
+  const projects = path.join(root, 'projects');
+  fs.mkdirSync(path.join(projects, 'C--repo'), { recursive: true });
+  for (const [id, rows] of Object.entries(files)) fs.writeFileSync(path.join(projects, 'C--repo', `${id}.jsonl`), typeof rows === 'string' ? rows : `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
+  const state = path.join(root, 'state.json');
+  fs.writeFileSync(state, JSON.stringify({ version: 2, run: 'demo-run', title: 'Demo', runDir: 'C:/repo/.baton/runs/demo-run', startedAt: '2026-12-01T00:00:00Z', sessions: 'per-part', current: parts.at(-1).id, parts, ...more }));
+  const run = (args, env = {}) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const json = (args) => {
+    const r = run([...args, '--projects', projects]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim().split('\n').length, 1);
+    const out = JSON.parse(r.stdout);
+    return { ...out, file: out.transcript && path.basename(out.transcript, '.jsonl') };
+  };
+  return { root, projects, state, run, json, part: (id = 'A') => json([state, '--part', id]) };
+}
+const session = (...rows) => [start('A'), ...title('baton · Demo · A'), said(T(1)), ...rows];
+
+test("the app's record is found with 0, 2 and 5 lines of its own after it", () => {
+  for (const n of [0, 2, 5]) {
+    const { file, transcript, ...out } = lab({ a1: session(limit(T(5)), ...trailing.slice(0, n)) }).part();
+    assert.equal(file, 'a1', `${n} lines`);
+    assert.ok(path.isAbsolute(transcript));
+    assert.deepEqual(out, { found: true, limit: true, at: T(5), resetsAt: '2026-12-22T03:00:00.000Z', words: WORDS }, `${n} lines`);
+  }
+});
+
+test('a session that quotes the words, or went on after the limit, is not on it, and nothing of what it said is printed', () => {
+  const none = { found: true, limit: false, resetsAt: null, words: null };
+  const of = (...rows) => { const { file, transcript, at, ...out } = lab({ a1: session(...rows, ...trailing) }).part(); return [at, out]; };
+  assert.deepEqual(of(said(T(5), `${WORDS} {"isApiErrorMessage":true,"error":"rate_limit"}`)), [T(5), none]);
+  assert.deepEqual(of(limit(T(5)), asked(T(6)), said(T(7))), [T(7), none]);
+  assert.deepEqual(of(limit(T(5)), asked(T(6))), [T(6), none]);
+  // Another error of the app's is not the limit.
+  assert.deepEqual(of(limit(T(5), { error: 'authentication_failed' })), [T(5), none]);
+});
+
+test('a limit whose reset is past is still told, with its time; a record with no reset gives null', () => {
+  const past = lab({ a1: session(limit(T(5), { quotaLimits: { resetsAt: Date.UTC(2020, 0, 1) / 1000 } })) }).part();
+  assert.deepEqual([past.limit, past.resetsAt], [true, '2020-01-01T00:00:00.000Z']);
+  const none = lab({ a1: session(limit(T(5), { quotaLimits: undefined })) }).part();
+  assert.deepEqual([none.limit, none.resetsAt, none.words], [true, null, WORDS]);
+});
+
+test('a session renamed, or titled after its first lines, is found by any title it has had', () => {
+  const long = Array.from({ length: 300 }, (_, i) => said(T(1), `line ${i}`));
+  assert.equal(lab({ a1: session(...long, ...title('Something else'), limit(T(5))) }).part().file, 'a1');
+  assert.equal(lab({ a1: [start('A'), ...title('Something else'), ...long, ...title('baton · Demo · A'), limit(T(5))] }).part().file, 'a1');
+});
+
+test('of two transcripts with one title, the one with the latest message counts, whatever the order of the files', () => {
+  const [old, now] = [session(limit(T(5)), ...trailing), session(said(T(9)))];
+  for (const files of [{ a1: old, a2: now }, { a1: now, a2: old }]) assert.deepEqual([lab(files).part().limit, lab(files).part().at], [false, T(9)]);
+});
+
+test("a session id wins; one the app's folder does not have (the app's own `local_…`) falls back to the part", () => {
+  const l = lab({ a1: session(limit(T(5))), b1: [said(T(8))] });
+  assert.equal(l.json(['--session', 'b1']).file, 'b1');
+  assert.equal(l.json([l.state, '--part', 'A', '--session', 'b1']).file, 'b1');
+  assert.equal(l.json([l.state, '--part', 'A', '--session', 'local_a']).file, 'a1');
+  assert.equal(l.json(['--session', '../C--repo/b1']).found, false);
+});
+
+test("a part in another part's session, and the close's session, are found; another run's session with the same title is not", () => {
+  const shared = [{ id: 'A', status: 'done', session: { id: 'local_a', name: 'x' } }, { id: 'B', status: 'working', session: { id: 'local_a', name: 'x' } }];
+  assert.equal(lab({ a1: session(limit(T(5))) }, shared).part('B').file, 'a1');
+  const done = [{ id: 'A', status: 'done', session: { id: 'local_z', name: 'baton-demo-run-final' } }];
+  assert.equal(lab({ a1: session(), z1: [start('A'), ...title('baton · Demo · final'), limit(T(8))] }, done).part().file, 'z1');
+  const other = lab({ o1: [start('A', 'other-run'), ...title('baton · Demo · A'), asked(T(3), 'see demo-run'), limit(T(5))] }).part();
+  assert.equal(other.found, false);
+});
+
+test('none found, or none readable, is an answer with its reason, exit 0; wrong arguments are exit 2', () => {
+  const l = lab({ n1: [...title('Another chat'), limit(T(5))] });
+  assert.deepEqual([l.part().found, l.part().limit], [false, undefined]);
+  assert.match(l.part().reason, /^no transcript of part A under /);
+  assert.match(l.json([l.state, '--part', 'Q']).reason, /no part Q/);
+  assert.equal(l.json([path.join(l.root, 'missing.json'), '--part', 'A']).found, false);
+  assert.equal(JSON.parse(l.run([l.state, '--part', 'A', '--projects', path.join(l.root, 'nowhere')]).stdout).found, false);
+  for (const args of [[], [l.state], ['--part', 'A'], ['--session'], ['--tail', '3']]) assert.equal(l.run(args).status, 2, args.join(' '));
+  // A torn last line, as in a transcript being written, is passed over; one with no message has no limit.
+  const torn = `${session(limit(T(5))).map((r) => JSON.stringify(r)).join('\n')}\n{"type":"assistant","mess`;
+  assert.equal(lab({ a1: torn }).part().limit, true);
+  assert.deepEqual([lab({ a1: title('baton-demo-run-A').concat({ type: 'x', run: 'demo-run' }) }).part()].map((o) => [o.found, o.limit, o.at])[0], [true, false, null]);
+});
+
+test("without --projects, the app's own folder is read: CLAUDE_CONFIG_DIR's, when it is set", () => {
+  const l = lab({ a1: session(limit(T(5))) });
+  assert.equal(JSON.parse(l.run([l.state, '--part', 'A'], { CLAUDE_CONFIG_DIR: l.root }).stdout).limit, true);
+});

@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+// Whether a session's last turn was cut by the account's usage limit, from its transcript (D-107).
+//
+//   node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--projects <dir>]
+//
+// Prints one JSON line, exit 0:
+//   { "found": true, "transcript", "limit", "at", "resetsAt", "words" }
+//   { "found": false, "reason" }     no transcript of that session, or none that can be read
+// `limit` is true only when the session's last message is the app's own record of the limit, never for a session
+// that quotes its words, nor for one that went on after it. `at` is the time of that last message. `resetsAt` is the
+// reset, in UTC, past or ahead: the caller compares it with the time; null when the record has none. `words` is the
+// app's message («You've hit your … limit · resets …»), null when `limit` is false. Wrong arguments: exit 2.
+//
+// Which transcript: `<id>.jsonl` under --projects (by default the app's own folder, $CLAUDE_CONFIG_DIR/projects or
+// ~/.claude/projects) when --session gives the id, which is not the app's `local_…` one. Without it, or with no file
+// of that name, the sessions of the part, found as usage.mjs finds them, by title and run (D-84), under every title
+// they have had, and the part's `session.transcript`. A session that holds several parts is found by any of them. Of
+// several (a replaced session, the close's), the one with the latest message.
+// The app writes a few lines of its own after the limit's record, so the search goes back to the last message.
+// Node 18 or later, no dependencies.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { candidates, ofRun, runSession, runsFolder, titledFor, transcriptHead } from './usage.mjs';
+
+export class LimitError extends Error {}
+
+/** The last `assistant` or `user` record of a transcript, whatever the app wrote after it; null when it has none. */
+export function lastMessage(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  for (let end = text.length; end > 0;) {
+    const from = text.lastIndexOf('\n', end - 1);
+    const line = text.slice(from + 1, end);
+    end = from;
+    if (!line.includes('"assistant"') && !line.includes('"user"')) continue;
+    try {
+      const d = JSON.parse(line);
+      if (d?.type === 'assistant' || d?.type === 'user') return d;
+    } catch { /* a torn line */ }
+  }
+  return null;
+}
+
+/** What a transcript's last message says of the limit: { limit, at, resetsAt, words }. */
+export function readLimit(record) {
+  const limit = record?.type === 'assistant' && record.isApiErrorMessage === true && record.error === 'rate_limit' && record.message?.model === '<synthetic>';
+  const at = typeof record?.timestamp === 'string' ? record.timestamp : null;
+  if (!limit) return { limit: false, at, resetsAt: null, words: null };
+  const reset = new Date(Number.isFinite(record.quotaLimits?.resetsAt) ? record.quotaLimits.resetsAt * 1000 : NaN);
+  const content = record.message.content;
+  const words = Array.isArray(content) ? content.map((c) => c?.text).filter((t) => typeof t === 'string').join('\n') : content;
+  return { limit, at, resetsAt: Number.isNaN(reset.getTime()) ? null : reset.toISOString(), words: typeof words === 'string' && words ? words : null };
+}
+
+/** The transcripts a Claude Code session id names, one per project folder that holds it. */
+function byId(projects, id) {
+  if (!id || !/^[\w-]+$/.test(id) || !fs.existsSync(projects)) return [];
+  return fs.readdirSync(projects).map((dir) => path.join(projects, dir, `${id}.jsonl`)).filter((f) => fs.existsSync(f));
+}
+
+/** The transcripts of a part's sessions, by title and run; a file that cannot be read goes to `unread`. */
+function byPart(state, id, projects, unread) {
+  const parts = Array.isArray(state.parts) ? state.parts : [];
+  const part = parts.find((p) => p?.id === id);
+  if (!part) throw new LimitError(`the state has no part ${id}`);
+  // One session may hold several parts (`per-plan`, or a live one that took this part), under the title of the first.
+  const held = parts.filter((p) => p === part || (part.session?.id && p?.session?.id === part.session.id));
+  const own = part.session?.transcript;
+  const found = new Set(typeof own === 'string' && fs.existsSync(own) ? [path.resolve(own)] : []);
+  for (const file of candidates(projects, state.startedAt)) {
+    const heads = (everyTitle) => transcriptHead(file, state.run ? String(state.run) : null, runsFolder(state), { everyTitle });
+    const holds = (head, some) => some.some((p) => titledFor(state, p, head.titles) || p.id === runSession(state, head, parts));
+    try {
+      let head = heads(false);
+      if (!ofRun(state, head)) continue;
+      // Read whole, for a title it took later, only a session of this run whose first ones are of no part.
+      if (!holds(head, parts)) head = heads(true);
+      if (holds(head, held)) found.add(path.resolve(file));
+    } catch { unread.push(file); }
+  }
+  return [...found];
+}
+
+/** The answer for a session: by its id, else by the part it holds. */
+export function limitOf({ state = null, part = null, session = null, projects }) {
+  const unread = [];
+  const latest = (files) => {
+    let best = null;
+    for (const file of files) {
+      let record;
+      try { record = lastMessage(file); } catch { unread.push(file); continue; }
+      const at = Date.parse(record?.timestamp) || 0;
+      if (!best || at > best.time) best = { file, record, time: at };
+    }
+    return best;
+  };
+  const hit = latest(byId(projects, session)) ?? (state ? latest(byPart(state, part, projects, unread)) : null);
+  if (hit) return { found: true, transcript: hit.file, ...readLimit(hit.record) };
+  const sought = [session && `session ${session}`, state && `part ${part}`].filter(Boolean).join(' or ');
+  return { found: false, reason: `no transcript of ${sought} under ${projects}${unread.length ? `; could not read ${unread.join(', ')}` : ''}` };
+}
+
+const USAGE = 'usage: node limit.mjs [<state.json> --part <id>] [--session <Claude Code session id>] [--projects <dir>]';
+
+export function main(argv) {
+  const opts = { part: null, session: null, projects: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects') };
+  const rest = [...argv];
+  const stateFile = rest.length && !rest[0].startsWith('--') ? rest.shift() : null;
+  for (let i = 0; i < rest.length; i += 2) {
+    const key = { '--part': 'part', '--session': 'session', '--projects': 'projects' }[rest[i]];
+    if (!key || rest[i + 1] === undefined) {
+      process.stderr.write(`${key ? `${rest[i]} needs a value` : `unknown option ${rest[i]}`}\n${USAGE}\n`);
+      return 2;
+    }
+    opts[key] = rest[i + 1];
+  }
+  if ((stateFile === null) !== (opts.part === null) || (stateFile === null && opts.session === null)) {
+    process.stderr.write(`${USAGE}\n`);
+    return 2;
+  }
+  let out;
+  try {
+    out = limitOf({ ...opts, state: stateFile ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null });
+  } catch (e) {
+    out = { found: false, reason: e.message };
+  }
+  process.stdout.write(`${JSON.stringify(out)}\n`);
+  return 0;
+}
+
+function realPath(p) {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+if (process.argv[1] && samePath(realPath(process.argv[1]), realPath(fileURLToPath(import.meta.url)))) {
+  if (Number(process.versions.node.split('.')[0]) < 18) {
+    process.stderr.write(`baton's scripts need Node 18 or later; this is ${process.versions.node}\n`);
+    process.exit(1);
+  }
+  process.exitCode = main(process.argv.slice(2));
+}
