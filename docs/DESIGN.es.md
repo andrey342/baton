@@ -126,7 +126,7 @@ La 0.6.1 arregla lo que los runs de MSG con la 0.6.0 (`r0-kit-ia` y `r1-kit-ia`)
 La 0.7 cierra lo que quedaba de `docs/analysis/backlog-0.7.es.md`: lo que un run hacía, o dejaba de hacer, mientras la persona no estaba. La 0.6.1 recordaba y comprobaba las reglas; la 0.7 cambia las que hacían esperar a alguien que no iba a venir, y hace que las demás quepan en el chat que decide con ellas.
 
 - **La skill de los eventos, en diez archivos** (D-107). La app devuelve cada skill cortada a unos 60.000 caracteres tras una compactación, y `/baton:event` tenía 184.726.
-  - **`SKILL.md` cabe entera** (53.641) y tiene lo que usa todo evento. Una tabla dice qué archivos de al lado lee cada uno (`done.md`, `start.md`, `stops.md`, `answer.md`…), y una prueba impide que ninguno pase de 60.000.
+  - **`SKILL.md` cabe entera** (53.873) y tiene lo que usa todo evento. Una tabla dice qué archivos de al lado lee cada uno (`done.md`, `start.md`, `stops.md`, `answer.md`…), y una prueba impide que ninguno pase de 60.000.
   - **Un archivo de al lado no vuelve nunca** tras una compactación: se lee otra vez el que el evento pide.
   - **Tras una actualización, la skill se carga de nuevo**: la copia que el chat tenía está entera y es la de antes.
 - **De quién es un final de turno durante la entrega y el cierre** (D-107). Lo dice `closing.phase`, con la parte actual ya `done`, y no el estado del run, que puede estar `waiting` o `running`. El script la deja en null donde ninguna fase puede estar activa.

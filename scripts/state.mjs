@@ -370,7 +370,7 @@ function needsFinalReview(state) {
 /** Whether a final review ended `done` at or after `at` (`delivery.finalReview`, D-78). */
 function finalReviewSince(state, at) {
   const list = isObj(state.delivery) ? state.delivery.finalReview : null;
-  return Array.isArray(list) && list.some((f) => isObj(f) && typeof f.at === 'string' && typeof at === 'string' && f.at >= at);
+  return Array.isArray(list) && list.some((f) => isObj(f) && Date.parse(f.at) >= Date.parse(at));
 }
 
 /**
@@ -455,7 +455,7 @@ function checkReopens(state, ids, errors) {
   if (typeof ad.proposedAt !== 'string') errors.push('addendum.proposedAt: missing');
   // One proposed (or approved) before the reopening began waits for its redelivery (review r1 of part 10, F-01);
   // one proposed or approved while a reopening works is not, as `applyAddendum` refuses it.
-  const after = (t) => typeof t === 'string' && typeof open?.at === 'string' && t > open.at;
+  const after = (t) => Date.parse(t) > Date.parse(open?.at);
   if (open && (after(ad.proposedAt) || after(ad.approvedAt))) errors.push(`addendum: proposed or approved while the reopening of ${open.at} is at work; an addendum is proposed once it is delivered`);
   if (!Array.isArray(ad.parts) || ad.parts.length === 0) { errors.push('addendum.parts: must list the sheet\'s parts'); return; }
   const seen = new Set();
@@ -689,7 +689,7 @@ function checkScheduledWake(state, errors) {
     if (!rowDelegated(state, USAGE_LIMIT_WAKE)) errors.push(`scheduledWake: a wake is scheduled only with the row "${USAGE_LIMIT_WAKE}" delegated (authority.delegated or allow, by name; D-99)`);
     const p = state.paused;
     if (state.status !== 'paused' || !isObj(p) || p.reason !== 'usage-limit') errors.push('scheduledWake: a wake is scheduled only while the run is paused for the usage limit (D-99)');
-    else if (p.resumeAt !== w.resumeAt) errors.push('scheduledWake.resumeAt: the paused run\'s resumeAt; with none (null) no wake is scheduled (D-99)');
+    else if (Date.parse(p.resumeAt) !== Date.parse(w.resumeAt)) errors.push('scheduledWake.resumeAt: the paused run\'s resumeAt; with none (null) no wake is scheduled (D-99)');
     if (w.endedAt !== null && w.endedAt !== undefined) errors.push('scheduledWake.endedAt: null while the wake is scheduled');
     // A reset seen late (the limit stops this chat too) leaves nothing to schedule: a wake already past never fires (review-3-r1, F-01).
     if (typeof w.wakeAt === 'string' && typeof w.scheduledAt === 'string' && !(Date.parse(w.wakeAt) > Date.parse(w.scheduledAt))) errors.push('scheduledWake.wakeAt: later than scheduledAt; a reset more than 5 minutes past schedules no wake (D-99)');

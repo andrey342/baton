@@ -284,6 +284,15 @@ test('decide at a run already paused: nothing is sent inside a pause, and only t
   }
   const same = { ...own, paused: { ...own.paused, resumeAt: AHEAD } };
   for (const args of Object.values(openers)) assert.deepEqual([played({ rows: [cutBy(T(6), AHEAD)], more: same, args })].map((d) => [d.do, d.by, d.resumeAt])[0], ['hold', 'pause', AHEAD], args[0]);
+  // The same reset as a chat writes it, with no milliseconds, is no new one, nor is its wake another's (the replay in the lab, D-112).
+  const short = (iso) => iso.replace('.000Z', 'Z');
+  for (const args of Object.values(openers)) for (const [reset, kind] of [[AHEAD, 'cut'], [AHEAD, 'result']]) {
+    const d = played({ rows: [kind === 'cut' ? cutBy(T(6), reset) : said(T(6))], files: kind === 'result' ? { 'result-A.md': [block('paused', 'usage limit', reset), T(7)] } : {}, more: { ...own, paused: { ...own.paused, resumeAt: short(reset) } }, args });
+    assert.deepEqual([d.do, d.by], ['hold', 'pause'], `${kind} ${args[0]}`);
+  }
+  for (const status of ['scheduled', 'cancelled']) for (const [a, b] of [[PAST, short(PAST)], [short(PAST), PAST]]) {
+    assert.equal(played({ more: { ...own, paused: { ...own.paused, resumeAt: a }, scheduledWake: { id: 'c', status, resumeAt: b, scheduledAt: T(1) } }, args: ['--app-continue'] }).do, 'hold', `${status} ${a}`);
+  }
   // Their word against the wake holds for the whole pause, whatever reset it learns later; one of an earlier pause does not.
   const learnt = (scheduledAt) => ({ ...own, scheduledWake: { id: 'c', status: 'cancelled', resumeAt: T(9), scheduledAt } });
   assert.deepEqual([T(9), T(8), T(7)].map((at) => played({ more: learnt(at), args: ['--app-continue'] }).do), ['hold', 'hold', 'resume']);
@@ -316,6 +325,35 @@ test('decide while the run waits on the person: the question stands, cut or not,
   assert.deepEqual([played({ more: { status: 'waiting', waiting: { kind: 'question', part: 'A' } } })].map((o) => [o.do, o.by])[0], ['none', null]);
 });
 
+test("the findings register's own wait hides no cut of a part that went on; one inside a result's does (review round 13 of part 5, F-1)", () => {
+  const wait = { kind: 'blocked', part: 'A', findings: 'none' };
+  const of = (part, waiting = wait, more = {}) => { const d = played({ rows: [cutBy(T(6), AHEAD)], part, more: { status: 'waiting', waiting, lastSentAt: T(4), ...more } }); return `${d.do} ${d.by}`; };
+  assert.deepEqual([of({}), of({ resultAt: T(3) }), of({ resultAt: T(5) })], ['pause transcript', 'pause transcript', 'none waiting']);
+  // Inside another kind, or holding a start or the delivery, or with no `findings`, it waits as ever.
+  for (const other of [{ ...wait, kind: 'question' }, { ...wait, findings: 'start' }, { ...wait, findings: 'delivery' }, { kind: 'blocked', part: 'A' }]) assert.equal(of({}, other), 'none waiting', JSON.stringify(other));
+  assert.equal(of({}, null, { status: 'paused', paused: { at: T(5), reason: 'person', waiting: wait } }), 'pause transcript');
+});
+
+test("over a wait, `say` tells when an answer takes effect, and of the person's own turn in the session's window (review round 13 of part 5, F-2 and F-3)", () => {
+  const say = (rows, args = []) => { const d = played({ rows, args, more: { status: 'waiting', waiting: { kind: 'question', part: 'A' } } }); assert.deepEqual([d.do, d.by], ['none', 'waiting']); return d.say; };
+  const typed = (at) => by(at, 'X, go on', { origin: { kind: 'human' } });
+  const LATE = `an answer sent before ${AHEAD}, the limit's reset, takes effect after it`;
+  const OWN = 'part A went on with their words in its own window, and the usage limit cut it: their answer in this chat sends it on';
+  assert.equal(say([notice(T(5)), cutBy(T(6), AHEAD)]), LATE);
+  assert.equal(say([notice(T(5)), cutBy(T(6), PAST)]), null);
+  assert.equal(say([typed(T(4)), said(T(5)), cutBy(T(6), PAST)]), OWN);
+  assert.equal(say([typed(T(4)), said(T(5)), cutBy(T(6), AHEAD)]), `${OWN}; ${LATE}`);
+  // No work before the cut, words the app does not mark as a person's, or its own continue after another cut: not told.
+  for (const rows of [[typed(T(5))], [asked(T(4)), said(T(5))], [notice(T(4)), said(T(5))], [cutBy(T(3), PAST), typed(T(4)), said(T(5))]]) assert.equal(say([...rows, cutBy(T(6), PAST)]), null);
+  assert.equal(played({ rows: [cutBy(T(6), AHEAD)] }).say, null);
+});
+
+test("another thing's limit is no usage limit of the account (review round 13 of part 5, F-5)", () => {
+  const of = (reason) => played({ files: { 'result-A.md': [block('blocked', reason, AHEAD), T(7)] } }).do;
+  for (const reason of ['hit the usage limit of the GitHub API', 'usage limit of Vercel reached', 'usage limit reached of the npm registry', 'session limit reached on the staging database (max 5)', 'usage-limit tests fail in state.test.mjs', 'usage limit tests fail', 'el límite semanal de despliegues de Vercel agotado', 'límite de uso de memoria superado']) assert.equal(of(reason), 'none', reason);
+  for (const reason of ['usage limit of the account', 'the usage limit of this account was reached', 'usage limit of Fable', 'usage limit of 5 hours reached', 'hit the usage limit on the second round', 'usage limit reached before review round 1 ended', 'usage limit, session cut before r2', 'usage limit reached; the tests of the API are not run', 'paused on the usage limit (resets 3am)', 'agotado el límite de uso de la cuenta', 'se agotó el límite semanal']) assert.equal(of(reason), 'pause', reason);
+});
+
 test('the transcript read is of the session the part has now, never of one replaced (the Critic of part 5, round 4, F-4)', () => {
   const at = (m, part, name, ...rows) => [{ ...start(part), timestamp: T(m) }, ...title(name), ...rows];
   const of = (files, parts, more = {}, id = 'B') => { const o = lab(files, parts, more).part(id); return [o.file ?? null, o.decide.do]; };
@@ -344,6 +382,16 @@ test('the transcript read is of the session the part has now, never of one repla
   // The live session of A took B, whose own had been refused: A's title is the one.
   const took = [{ id: 'A', status: 'done', session: s('local_a') }, { id: 'B', status: 'working', session: s('local_a'), replacedSessions: ['local_b'] }];
   assert.deepEqual(of({ a1: at(1, 'A', 'baton · Demo · A', cut), b1: at(5, 'B', 'baton · Demo · B', said(T(10))) }, took), ['a1', 'pause']);
+  // A live session of A took B and was then replaced: it is still A's, and B's own is the only one of its title.
+  const back = [{ id: 'A', status: 'done', session: s('local_a') }, { id: 'B', status: 'working', session: s('local_b'), replacedSessions: ['local_a'] }];
+  const a1 = at(1, 'A', 'baton · Demo · A', said(T(10)));
+  assert.deepEqual(of({ a1, b1: at(5, 'B', 'baton · Demo · B', cut) }, back), ['b1', 'pause']);
+  assert.deepEqual(of({ a1 }, back), [null, 'none']);
+  assert.deepEqual(of({ a1, o1: b(3, said(T(10))), b1: b(5, cut) }, [back[0], { ...back[1], replacedSessions: ['local_a', 'local_o'] }]), ['b1', 'pause']);
+  assert.deepEqual(of({ a1, o1: b(3, cut) }, [back[0], { ...back[1], replacedSessions: ['local_a', 'local_o'] }]), [null, 'none']);
+  // `session.transcript` is read from the other part that shares the session, too.
+  const shared = [{ id: 'A', status: 'done', session: s('local_a', n1) }, { id: 'B', status: 'working', session: s('local_a') }];
+  assert.deepEqual(of({ [n1]: [...title('Renamed by hand'), cut] }, shared), [n1, 'pause']);
   // A part whose own session is in a list of replaced ones has none to read.
   assert.deepEqual(of({ a1: at(1, 'A', 'baton · Demo · A', cut) }, [{ id: 'A', status: 'working', session: s('local_1') }, B[0]], {}, 'A'), [null, 'none']);
 });

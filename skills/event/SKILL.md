@@ -176,6 +176,8 @@ node "PLUGIN/scripts/findings.mjs" log "<workerRunDir>" "<X>" "<checkout>/<runsD
 
 ## 3. Write, in one message
 
+The STATE goes first in it, never in a later message than a SendMessage it counts: a turn cut in between would send that twice (D-112). Only the start message of a session opened ahead goes before its STATE (step 4 in `start.md`).
+
 - STATE, with every change of step 2 in its event (or list of events), `wake: true` when a session's turn end opened this turn, `sent` for the message (a part's start message counted on that part's own `next`, never on another event of the list: on another one the part's `startedAt` stays null and its `done` is refused, whose message names the `session` event that sets it), `rows` and `supervisorDecisions` for the rows written, the part's `resultAt` for each result decided ("A result already handled"), and its `session.transcript`, the id of the session's «Claude Code session» the event names, when the state holds another (D-111); the script sets `updatedAt`;
 - SendMessage to the current part's session, when there is a message; or the next part's session, as `start.md` says;
 - ROW for each `decisions.md` row, after the STATE ("Writing a row" in `/baton:run`, never Edit), Edit `settled.md` (a line), the `findings.mjs log` calls ("Logging findings": the part's rounds and audit batches, and `--question` for a question escalated now; before a next part's start, the part's call goes alone in a message before it, "The next part's session" in `start.md`), Write a replan brief: whichever step 2 needs;

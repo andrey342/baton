@@ -1044,6 +1044,11 @@ test('a close step before a merge adds FIX-1, and the delivery goes back to step
   // Merged without step 0 again: the reopening cannot be delivered.
   const skipped = applyEvent(f, { event: 'update', set: { status: 'delivered', 'delivery.mode': 'merge', 'closing.phase': null } }, { now: LATER2 });
   assert.ok(validateState(skipped, { now: new Date(LATER2) }).some((e) => e.startsWith('reopens[0]: delivered with no final review after the FIX of qaMatrix')));
+  // A final review of the same instant counts, whichever of the two times has milliseconds (D-112).
+  const sameTime = structuredClone(skipped);
+  sameTime.reopens[0].at = '2026-12-04T10:00:00Z';
+  sameTime.delivery.finalReview = [{ at: '2026-12-04T10:00:00.000Z' }];
+  assert.ok(!validateState(sameTime, { now: new Date(LATER2) }).some((e) => e.startsWith('reopens[0]: delivered with no final review')));
   // ...nor merged with the close not over, whichever way step 0 led there (review-9-r2 F-01).
   assert.ok(validateState(skipped, { now: new Date(LATER2) }).includes('closing.steps: qaMatrix, shortReport not finished, and a merge delivered: with merge the close ends before step 1 merges'));
   const pr = structuredClone(skipped);
@@ -1333,6 +1338,10 @@ test('an addendum left pending does not block a FIX: it waits for the redelivery
   const late = applyEvent(proposed, fixEv, { now: LATER });
   late.addendum.proposedAt = LAST;
   assert.ok(validateState(late, { now: new Date(LAST) }).some((e) => e.startsWith('addendum: proposed or approved while')));
+  // Times are compared as times: the same instant without milliseconds is not after the reopening (D-112).
+  Object.assign(late.reopens.at(-1), { at: '2026-12-04T10:00:00.000Z' });
+  late.addendum.proposedAt = '2026-12-04T10:00:00Z';
+  assert.ok(!validateState(late, { now: new Date(LAST) }).some((e) => e.startsWith('addendum: proposed or approved while')));
 });
 
 // ---------------------------------------------------------------- 0.5: presses, turns, startedAt, reviewer_usage (D-86)
@@ -2679,6 +2688,11 @@ test('a pause that learns its reset later takes the wake then (review round 12 o
   assert.equal(readBack().paused.reason, 'usage-limit');
   applyTo(readBack(), { event: 'update', set: { scheduledWake: { id: 'cron-1', resumeAt: '2026-12-04T10:30:00Z', wakeAt: '2026-12-04T10:35:00Z', scheduledAt: '$now', status: 'scheduled', endedAt: null, why: null } } }, LATER2);
   assert.equal(readBack().scheduledWake.status, 'scheduled');
+  // The two times are the same reset, whichever of them has milliseconds (the replay in the lab, D-112).
+  const mixed = { ...readBack(), paused: { ...readBack().paused, resumeAt: '2026-12-04T10:30:00.000Z' } };
+  assert.deepEqual(validateState(mixed).filter((e) => e.includes('scheduledWake')), []);
+  mixed.paused.resumeAt = '2026-12-04T10:30:01Z';
+  assert.ok(validateState(mixed).some((e) => e.startsWith('scheduledWake.resumeAt')));
 });
 
 test('a part ended that 0.6 left "paused" or "working" in a phase is done again at the first event, and the output says so (the Critic of part 5, F-1, D-107)', () => {
