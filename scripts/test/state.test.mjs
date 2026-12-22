@@ -3103,26 +3103,25 @@ test('noBlock: a turn end with no result is asked each time, and escalated at th
     return { on: (ev, at) => applyFile(file, ev, { now: new Date(at) }), a: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
   };
   const plus = (sec) => new Date(Date.parse(R0_ENDS[0]) + sec * 1000).toISOString().replace('.000', '');
-  // What each of r0's turn ends asks for, by what the session says at each: null for no line.
+  const escalated = { event: 'update', part: 'A', rows: 1, set: { status: 'waiting', waiting: { kind: 'blocked', part: 'A', noResult: true, question: 'q', push: '$now' } }, trace: { origin: 'session' } };
+  // What each of r0's turn ends asks for, by whether the session says the line at each: all 27, the escalation obeyed.
   const night = (says) => {
     const r = open();
     const out = [];
     for (const [i, at] of R0_ENDS.entries()) {
       const o = r.on(says(i) ? line : end, at);
-      let ask = o.noBlock;
-      if (o.monitorWait && !o.monitorWait.silent && says(i)) {
-        if (o.monitorWait.askedAt) ask = r.on({ ...end, wake: undefined }, at).noBlock;
-        else { out.push('foreground'); r.on(sent, at); continue; }
-      }
-      if (!ask) { out.push('silent'); continue; }
-      if (ask.escalate) { out.push('escalate'); break; }
-      out.push('ask');
-      r.on(sent, at);
+      const w = says(i) ? o.monitorWait : o.noBlock;
+      if (w.silent) out.push('silent');
+      else if (w.escalate) { out.push('escalate'); r.on(escalated, at); }
+      else { out.push(says(i) ? 'foreground' : 'ask'); r.on(sent, at); }
     }
     return out;
   };
-  assert.deepEqual(night(() => false), ['ask', 'ask', 'ask', 'escalate']);
-  assert.deepEqual(night((i) => i > 0).slice(0, 4), ['ask', 'silent', 'silent', 'foreground']);
+  const quiet = (n) => Array(n).fill('silent');
+  assert.deepEqual(night(() => false), ['ask', 'ask', 'ask', 'escalate', ...quiet(23)]);
+  // The line from the second on: the one push is at 17:08:34, 42 minutes into the second silence.
+  assert.deepEqual(night((i) => i > 0), ['ask', 'silent', 'silent', 'foreground', 'silent', 'silent', 'escalate', ...quiet(20)]);
+  assert.deepEqual(night(() => true), ['silent', 'silent', 'foreground', 'silent', 'silent', 'silent', 'escalate', ...quiet(20)]);
   // Three in 26 seconds do not escalate; the message teaches the line.
   let r = open();
   const asks = [0, 10, 26].map((s) => { const o = r.on(end, plus(s)).noBlock; r.on(sent, plus(s)); return [o.n, o.escalate]; });
@@ -3133,7 +3132,7 @@ test('noBlock: a turn end with no result is asked each time, and escalated at th
   // Five minutes after the first message, the second one escalates.
   const late = r.on(end, plus(302)).noBlock;
   assert.deepEqual([late.n, late.escalate], [2, true]);
-  assert.match(late.next, /send no other\. Escalate/);
+  assert.match(late.next, /send no other\. Escalate.*"kind": "blocked", "part": "A", "noResult": true/);
   // The person's answer starts it again, and so does any other turn end of the session.
   r.on({ event: 'update', person: 'sigue', part: 'A', sent: 1, trace: { origin: 'person', turn: plus(400) } }, plus(400));
   assert.equal(r.on(end, plus(500)).noBlock.n, 1);
@@ -3156,12 +3155,113 @@ test('noBlock: a turn end with no result is asked each time, and escalated at th
   assert.throws(() => applyTo(runningState(), { ...end, noBlock: 1 }), /"noBlock" is true/);
 });
 
+test('the wait a session\'s silence raises ends with that part\'s next result, and no other wait does (D-109)', () => {
+  const t0 = Date.parse(LATER);
+  const at = (min) => new Date(t0 + min * 60000);
+  const end = { event: 'update', part: 'A', wake: true, noBlock: true, trace: { origin: 'session' } };
+  const sent = { event: 'update', part: 'A', sent: 1, rows: 1, trace: { origin: 'session' } };
+  const wait = (more = {}) => ({ event: 'update', part: 'A', rows: 1, set: { status: 'waiting', waiting: { kind: 'blocked', part: 'A', question: 'q', push: '$now', ...more } }, trace: { origin: 'session' } });
+  const run = (from = runningState()) => {
+    const file = fileOf(from);
+    return { on: (ev, min) => applyFile(file, ev, { now: at(min) }), all: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  };
+  const silent = (more) => { const r = run(); r.on(end, 0); r.on(sent, 0); assert.equal(r.on(end, 6).noBlock.escalate, true); r.on(wait(more), 6); return r; };
+  const toB = [{ event: 'next', part: 'B', startSha: { root: SHA('b') }, trace: { origin: 'session' } },
+    { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, sent: 1, actual: { model: 'claude-opus-5-6', effort: 'high' }, startEffort: 'high', coordinator: COORD, trace: { origin: 'session', start: 'start_session' } }];
+  // The escalation, its part's done, the next part and its session: nobody answered, and the run goes on.
+  let r = silent({ noResult: true });
+  let o = r.on({ ...END_A, wake: true }, 10);
+  assert.deepEqual([o.status, o.waitEnded.part, o.waitEnded.status], ['running', 'A', 'running']);
+  assert.match(o.waitEnded.why, /goes on as its own case says, the next part included/);
+  o = r.on(toB, 11);
+  assert.deepEqual([o.status, o.current, r.all().waiting, o.waitEnded], ['running', 'B', null, undefined]);
+  // The same in one list, and with the mark forgotten: the part's own count writes it.
+  r = silent();
+  assert.equal(r.all().waiting.noResult, true);
+  o = r.on([{ ...END_A, wake: true }, ...toB], 10);
+  assert.deepEqual([o.status, r.all().waiting, o.waitEnded.part], ['running', null, 'A']);
+  // A result of another status: answered here, the run goes on; the person's, its own wait takes the place.
+  const result = (more = {}) => ({ event: 'update', part: 'A', wake: true, parts: { A: { resultAt: at(9).toISOString() } }, trace: { origin: 'session' }, ...more });
+  r = silent({ noResult: true });
+  assert.equal(r.on(result({ sent: 1, rows: 1 }), 10).status, 'running');
+  r = silent({ noResult: true });
+  o = r.on(result({ set: { status: 'waiting', waiting: { kind: 'question', part: 'A', question: 'which?', push: '$now' } } }), 10);
+  assert.deepEqual([o.status, r.all().waiting.kind, r.all().waiting.noResult, o.waitEnded], ['waiting', 'question', undefined, undefined]);
+  assert.equal(r.on(result(), 12).status, 'waiting');
+  // The watchdog's: marked from `stalled`, which the result clears too.
+  r = run();
+  r.on({ event: 'update', part: 'A', sent: 1, rows: 1, parts: { A: { stalled: { at: '$now', nudged: 1 } } } }, 0);
+  r.on(wait(), 20);
+  assert.equal(r.all().waiting.noResult, true);
+  o = r.on([{ ...END_A, wake: true }, ...toB], 30);
+  assert.deepEqual([o.status, r.all().waiting, partOf(r.all(), 'A').stalled], ['running', null, null]);
+  // In a phase of the delivery the run goes back to `closing`; in a reopened run, to `reopened`.
+  r = run({ ...doneA(), current: 'A', status: 'waiting', closing: { phase: 'review' }, waiting: { kind: 'blocked', part: 'A', noResult: true, push: LATER } });
+  assert.equal(r.on(result(), 10).status, 'closing');
+  const reopened = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'templates', 'state-reopened.example.json'), 'utf8'));
+  const fix = reopened.current;
+  r = run({ ...reopened, status: 'waiting', waiting: { kind: 'blocked', part: fix, noResult: true, push: LATER } });
+  assert.equal(r.on({ event: 'update', part: fix, parts: { [fix]: { resultAt: LATER } } }, 10).status, 'reopened');
+  // Any other wait stays, whatever its part's result.
+  for (const w of [{ kind: 'question', part: 'A' }, { kind: 'pause', part: 'A' }, { kind: 'publish', part: 'A' }, { kind: 'quota', part: 'A' }, { kind: 'blocked', part: 'A' }, { kind: 'blocked', part: 'A', findings: 'start' }]) {
+    r = run({ ...runningState(), status: 'waiting', waiting: { ...w, push: LATER } });
+    o = r.on({ ...END_A, wake: true }, 10);
+    assert.deepEqual([o.status, r.all().waiting.kind, o.waitEnded], ['waiting', w.kind, undefined], JSON.stringify(w));
+  }
+  // Another part's result does not end it.
+  r = run({ ...runningState(), status: 'waiting', waiting: { kind: 'blocked', part: 'B', noResult: true, push: LATER } });
+  assert.equal(r.on({ ...END_A, wake: true }, 10).status, 'waiting');
+  assert.throws(() => r.on({ event: 'update', set: { waiting: { kind: 'question', part: 'A', noResult: true, push: '$now' } } }, 11), (e) => /waiting\.noResult/.test(e.errors.join('\n')));
+  // While it stands, nothing more is sent, not even for the line; a word of theirs that does not answer changes nothing.
+  r = silent({ noResult: true });
+  assert.deepEqual([r.on(end, 7).noBlock].map((x) => [x.silent, x.escalate]), [[true, false]]);
+  assert.match(r.on(end, 8).noBlock.next, /send nothing and push nothing/);
+  for (const min of [9, 10, 11, 50]) assert.equal(r.on({ event: 'update', part: 'A', wake: true, monitor: true }, min).monitorWait.silent, true);
+  const theirs = (min, more = {}) => ({ event: 'update', person: 'x', trace: { origin: 'person', turn: at(min).toISOString() }, ...more });
+  assert.equal(r.on(theirs(51), 51).status, 'waiting');
+  assert.equal(r.on(end, 52).noBlock.silent, true);
+  // «I'll look at it» ends it, with nothing sent, and the count starts again.
+  r.on(theirs(53, { set: { status: 'running', waiting: null } }), 53);
+  assert.deepEqual([partOf(r.all(), 'A').noBlock, partOf(r.all(), 'A').monitorWait], [undefined, undefined]);
+  o = r.on(end, 60);
+  assert.deepEqual([o.noBlock.n, o.noBlock.silent, o.noBlock.escalate], [1, false, false]);
+});
+
+test('noBlock of a session opened ahead is asked, and never escalated: nothing waits on it (D-109)', () => {
+  const at = (min) => new Date(Date.parse(LATER) + min * 60000);
+  const from = { ...runningState(), openAhead: 1 };
+  Object.assign(partOf(from, 'B'), { session: { id: 'local_b', name: 'baton-demo-b', openedBy: 'local_c', openedAt: NOW, archived: false, archiveTries: 0 } });
+  const file = fileOf(from);
+  const on = (ev, min) => applyFile(file, ev, { now: at(min) });
+  const b = () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B');
+  const end = { event: 'update', part: 'B', wake: true, noBlock: true, trace: { origin: 'session' } };
+  const sent = { event: 'update', part: 'B', sent: 1, rows: 1, trace: { origin: 'session' } };
+  let o = on(end, 0);
+  assert.deepEqual([o.current, o.noBlock.part, o.noBlock.n], ['A', 'B', 1]);
+  assert.match(o.noBlock.next, /"baton · part B: .*waiting-start/);
+  assert.equal(on(sent, 0).noBlock, undefined);
+  assert.equal(b().noBlock.asked, 1);
+  o = on(end, 6);
+  assert.deepEqual([o.noBlock.silent, o.noBlock.escalate], [true, false]);
+  assert.match(o.noBlock.next, /send nothing and escalate nothing/);
+  // Quiet, it is said at its own turn end only; the current part's is said as ever.
+  assert.equal(on({ event: 'update' }, 7).noBlock, undefined);
+  assert.equal(on({ ...end, part: 'A' }, 7).noBlock.part, 'A');
+  // Its start message is not one that asks: the count starts again.
+  on([{ ...END_A, wake: true }, { event: 'next', part: 'B', startSha: { root: SHA('b') }, sent: 1, coordinator: COORD, trace: { origin: 'session', start: 'message' } }], 8);
+  assert.equal(b().noBlock, undefined);
+  assert.equal(on(end, 60).noBlock.escalate, false);
+  // Only one opened ahead, and only for this.
+  assert.throws(() => applyTo(runningState(), end), /part B is "pending"/);
+  assert.throws(() => applyTo(from, { event: 'update', part: 'B', wake: true, monitor: true }), /part B is "pending"/);
+});
+
 test('monitorWait: a turn end with the session\'s own Monitor is silent up to three in a row or 30 minutes, then one message (8b, D-109)', () => {
   const end = { event: 'update', part: 'A', wake: true, monitor: true, trace: { origin: 'session' } };
   const at = (min) => `2026-12-03T12:${String(min).padStart(2, '0')}:00Z`;
   const open = () => {
     const file = fileOf(runningState());
-    return { raw: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }), all: () => JSON.parse(fs.readFileSync(file, 'utf8')), on: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }).monitorWait, state: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
+    return { raw: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }), on: (ev, min) => applyFile(file, ev, { now: new Date(at(min)) }).monitorWait, state: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A') };
   };
   // Three in a row: the third is no longer silent.
   const three = open();
@@ -3170,15 +3270,22 @@ test('monitorWait: a turn end with the session\'s own Monitor is silent up to th
   // The message starts the count again, and no other silence follows it until a result.
   let w = three.on({ event: 'update', part: 'A', sent: 1, rows: 1 }, 7);
   assert.deepEqual([w.n, w.since, w.askedAt], [0, null, at(7)]);
-  w = three.on(end, 8);
-  assert.deepEqual([w.n, w.silent], [1, false]);
-  assert.match(w.next, /not silent.*"noBlock": true, with no "wake"/);
-  // The same turn end goes on as one with no result, counted once, and is not offered the line again.
-  const wakes = () => three.all().wakesSinceUser;
-  const before = wakes();
-  assert.match(three.raw({ event: 'update', part: 'A', noBlock: true }, 8).noBlock.next, /baton-result block.*waited for inside the turn/);
-  assert.equal(wakes(), before);
-  assert.match(three.on({ event: 'update', part: 'A', sent: 1 }, 8).next, /nothing to do until the next turn end/);
+  // The line still says that it is at work: silent by time alone, 30 minutes from its first one after the message.
+  assert.match(w.next, /nothing to do until the next turn end/);
+  assert.deepEqual([8, 9, 10, 11, 37].map((min) => three.on(end, min)).map((x) => [x.n, x.silent]), [[1, true], [2, true], [3, true], [4, true], [5, true]]);
+  w = three.on(end, 38);
+  assert.deepEqual([w.silent, w.escalate], [false, true]);
+  assert.match(w.next, /send no other\. Escalate.*"noResult": true/);
+  // A turn end with neither is asked in between, and is not offered the line again; the two never answer at once.
+  const mixed = open();
+  for (const min of [0, 1, 2]) mixed.on(end, min);
+  mixed.on({ event: 'update', part: 'A', sent: 1, rows: 1 }, 2);
+  mixed.on(end, 3);
+  const none = mixed.raw({ event: 'update', part: 'A', wake: true, noBlock: true }, 4);
+  assert.match(none.noBlock.next, /baton-result block.*waited for inside the turn/);
+  assert.equal(none.monitorWait, undefined);
+  mixed.on({ event: 'update', part: 'A', sent: 1, rows: 1 }, 4);
+  assert.deepEqual([mixed.state().monitorWait.n, mixed.state().monitorWait.since], [1, at(3)]);
   // A result decided ends it.
   assert.equal(three.on({ event: 'update', part: 'A', parts: { A: { resultAt: at(8) } } }, 9), undefined);
   assert.equal(three.state().monitorWait, undefined);
