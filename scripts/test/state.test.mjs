@@ -3105,20 +3105,23 @@ test('noBlock: a turn end with no result is asked each time, and escalated at th
   const plus = (sec) => new Date(Date.parse(R0_ENDS[0]) + sec * 1000).toISOString().replace('.000', '');
   const escalated = { event: 'update', part: 'A', rows: 1, set: { status: 'waiting', waiting: { kind: 'blocked', part: 'A', noResult: true, question: 'q', push: '$now' } }, trace: { origin: 'session' } };
   // What each of r0's turn ends asks for, by whether the session says the line at each: all 27, the escalation obeyed.
-  const night = (says) => {
+  // `running`: what get_session shows at a turn end under a minute after the last message.
+  const night = (says, running = true) => {
     const r = open();
     const out = [];
     for (const [i, at] of R0_ENDS.entries()) {
       const o = r.on(says(i) ? line : end, at);
       const w = says(i) ? o.monitorWait : o.noBlock;
       if (w.silent) out.push('silent');
+      else if (w.recent && running) out.push('running');
       else if (w.escalate) { out.push('escalate'); r.on(escalated, at); }
       else { out.push(says(i) ? 'foreground' : 'ask'); r.on(sent, at); }
     }
     return out;
   };
   const quiet = (n) => Array(n).fill('silent');
-  assert.deepEqual(night(() => false), ['ask', 'ask', 'ask', 'escalate', ...quiet(23)]);
+  assert.deepEqual(night(() => false), ['ask', 'running', 'ask', 'escalate', ...quiet(23)]);
+  assert.deepEqual(night(() => false, false), ['ask', 'ask', 'ask', 'escalate', ...quiet(23)]);
   // The line from the second on: the one push is at 17:08:34, 42 minutes into the second silence.
   assert.deepEqual(night((i) => i > 0), ['ask', 'silent', 'silent', 'foreground', 'silent', 'silent', 'escalate', ...quiet(20)]);
   assert.deepEqual(night(() => true), ['silent', 'silent', 'foreground', 'silent', 'silent', 'silent', 'escalate', ...quiet(20)]);
@@ -3129,6 +3132,24 @@ test('noBlock: a turn end with no result is asked each time, and escalated at th
   r = open();
   assert.match(r.on(end, plus(0)).noBlock.next, /end your turn with the baton-result block.*baton-result: waiting-monitor · part A.*"sent": 1/);
   assert.equal(r.on(sent, plus(1)).noBlock, undefined);
+  // It names the reviewer still out, before the line; under a minute after it, only an idle session is asked again.
+  r = open();
+  assert.match(r.on(end, plus(0)).noBlock.next, /a reviewer or a Critic of yours.*`status: reviewing`.*If other work of yours still runs/);
+  r.on(sent, plus(1));
+  let soon = r.on(end, plus(60)).noBlock;
+  assert.deepEqual([soon.recent, soon.silent, soon.escalate], [true, false, false]);
+  assert.match(soon.next, /under a minute ago.*"isRunning": true, send nothing.*Idle, it stopped after that message: in this turn, SendMessage/);
+  // Skipped, no other event asks for it; the count runs, and a minute after the message the next one is asked.
+  assert.equal(r.on({ event: 'update' }, plus(200)).noBlock, undefined);
+  soon = r.on(end, plus(61)).noBlock;
+  assert.deepEqual([soon.n, soon.recent], [3, undefined]);
+  // Idle, it was asked: the next one under a minute after that message is skipped in its turn.
+  r = open();
+  for (const s of [0, 30]) { r.on(end, plus(s)); r.on(sent, plus(s)); }
+  assert.equal(r.a().noBlock.asked, 2);
+  assert.equal(r.on(end, plus(70)).noBlock.recent, true);
+  r = open();
+  r.on(end, plus(0)); r.on(sent, plus(1));
   // Five minutes after the first message, the second one escalates.
   const late = r.on(end, plus(302)).noBlock;
   assert.deepEqual([late.n, late.escalate], [2, true]);
@@ -3138,7 +3159,11 @@ test('noBlock: a turn end with no result is asked each time, and escalated at th
   assert.equal(r.on(end, plus(500)).noBlock.n, 1);
   r.on(sent, plus(500));
   r.on({ event: 'update', wake: true, trace: { origin: 'session' } }, plus(600));
-  assert.equal(r.a().noBlock, undefined);
+  // That wake may be another session's: the row starts again, and the five minutes still count from the first message.
+  assert.deepEqual([r.a().noBlock.n, r.a().noBlock.askedAt], [0, plus(500)]);
+  assert.equal(r.on({ event: 'update' }, plus(610)).noBlock, undefined);
+  const back = [900, 990].map((s) => { const o = r.on(end, plus(s)).noBlock; if (!o.escalate) r.on(sent, plus(s)); return [o.n, o.escalate]; });
+  assert.deepEqual(back, [[1, false], [2, true]]);
   // The message does not end a count of `monitorWait` that runs.
   r = open();
   r.on(line, plus(0)); r.on(end, plus(20)); r.on(sent, plus(20));
@@ -3191,10 +3216,28 @@ test('the wait a session\'s silence raises ends with that part\'s next result, a
   // The watchdog's: marked from `stalled`, which the result clears too.
   r = run();
   r.on({ event: 'update', part: 'A', sent: 1, rows: 1, parts: { A: { stalled: { at: '$now', nudged: 1 } } } }, 0);
-  r.on(wait(), 20);
+  r.on(wait({ question: 'Part A\'s session stopped again without a result after one «continue»' }), 20);
   assert.equal(r.all().waiting.noResult, true);
   o = r.on([{ ...END_A, wake: true }, ...toB], 30);
   assert.deepEqual([o.status, r.all().waiting, partOf(r.all(), 'A').stalled], ['running', null, null]);
+  // Any other `blocked` of a part with `stalled` is the person's, and no result ends it.
+  r = run();
+  r.on({ event: 'update', part: 'A', sent: 1, rows: 1, parts: { A: { stalled: { at: '$now', nudged: 1 } } } }, 0);
+  r.on(wait({ question: 'the app refused my answer to A: try again?' }), 20);
+  assert.equal(r.all().waiting.noResult, undefined);
+  assert.equal(r.on({ ...END_A, wake: true }, 30).status, 'waiting');
+  // A phase's result written with no `resultAt`: the event that moves the phase on ends the wait.
+  const inPhase = (closing) => run({ ...doneA(), current: 'A', status: 'waiting', closing, waiting: { kind: 'blocked', part: 'A', noResult: true, push: LATER } });
+  r = inPhase({ phase: 'review' });
+  assert.equal(r.on({ event: 'update', wake: true }, 9).status, 'waiting');
+  o = r.on({ event: 'update', wake: true, set: { status: 'running', 'closing.phase': null } }, 10);
+  assert.deepEqual([o.status, r.all().waiting, o.waitEnded.part], ['running', null, 'A']);
+  r = inPhase({ phase: 'review' });
+  assert.deepEqual([r.on({ event: 'update', wake: true, sent: 1, set: { 'closing.phase': 'deliver' } }, 10).status, r.all().waiting], ['closing', null]);
+  const steps = (names) => names.map((step, i) => ({ step, status: i ? 'pending' : 'working', at: LATER, why: null, fix: [] }));
+  r = inPhase({ phase: 'steps', steps: steps(['clientTests', 'qaMatrix']), sessions: [] });
+  o = r.on([{ event: 'update', wake: true, closeStep: { step: 'clientTests', status: 'done' } }, { event: 'update', sent: 1, closeStep: { step: 'qaMatrix', status: 'working' } }], 10);
+  assert.deepEqual([o.status, r.all().waiting, o.waitEnded.part], ['closing', null, 'A']);
   // In a phase of the delivery the run goes back to `closing`; in a reopened run, to `reopened`.
   r = run({ ...doneA(), current: 'A', status: 'waiting', closing: { phase: 'review' }, waiting: { kind: 'blocked', part: 'A', noResult: true, push: LATER } });
   assert.equal(r.on(result(), 10).status, 'closing');
@@ -3297,11 +3340,42 @@ test('a silence wait kept by a pause ends with the result too, and one never rep
   // `findings: "none"` goes beside the mark, written or forgotten; the register's own does not.
   for (const mark of [{ noResult: true }, {}]) {
     r = run({ ...runningState(), parts: waiting(stalled).parts });
-    r.on({ event: 'update', part: 'A', set: { status: 'waiting', waiting: { kind: 'blocked', part: 'A', findings: 'none', question: 'q', push: '$now', ...mark } } }, 1);
+    r.on({ event: 'update', part: 'A', set: { status: 'waiting', waiting: { kind: 'blocked', part: 'A', findings: 'none', question: 'La sesión de A se paró otra vez sin resultado', push: '$now', ...mark } } }, 1);
     assert.equal(r.all().waiting.noResult, true);
     assert.deepEqual([r.on({ ...END_A, wake: true }, 2).status, r.all().waiting], ['running', null]);
   }
   assert.throws(() => run(waiting()).on({ event: 'update', set: { 'waiting.findings': 'start' } }, 1), (e) => /waiting\.noResult/.test(e.errors.join('\n')));
+});
+
+test('with the quota at its hold, the message to a silent session is held, and its next says so (D-109)', () => {
+  const at = (min) => new Date(Date.parse(LATER) + min * 60000);
+  const open = (more = {}) => {
+    const file = fileOf({ ...runningState(), ...more });
+    return (ev, min) => applyFile(file, { event: 'update', part: 'A', trace: { origin: 'session' }, ...ev }, { now: at(min) });
+  };
+  const quotaWait = { set: { status: 'waiting', waiting: { kind: 'quota', part: 'A', held: 'm', question: 'Nine messages', push: '$now' } } };
+  // The third line falls at the ninth wake; then the hold's own wait stands, and it is not written again.
+  let on = open({ wakesSinceUser: 6 });
+  on({ wake: true, monitor: true }, 0);
+  on({ wake: true, monitor: true }, 1);
+  let o = on({ wake: true, monitor: true }, 2);
+  assert.equal(o.quota, 'hold');
+  assert.match(o.monitorWait.next, /is held.*send nothing\..*"kind": "quota", "part": "A", "held".*go on, in the foreground/);
+  assert.doesNotMatch(o.monitorWait.next, /SendMessage/);
+  on(quotaWait, 2);
+  o = on({ wake: true, monitor: true }, 3).monitorWait;
+  assert.equal(o.silent, true);
+  assert.match(o.next, /something else \("waiting" of kind "quota"\)/);
+  // The same for the message that asks for the block.
+  on = open({ messagesSinceUser: 9 });
+  o = on({ wake: true, noBlock: true }, 0).noBlock;
+  assert.match(o.next, /is held.*"kind": "quota".*end your turn with the baton-result block/);
+  assert.doesNotMatch(o.next, /SendMessage/);
+  on(quotaWait, 0);
+  assert.equal(on({ wake: true, noBlock: true }, 1).noBlock.silent, true);
+  // «Continuar»: the message is due again.
+  o = on({ person: 'Continuar', set: { status: 'running', waiting: null }, trace: { origin: 'person', turn: at(9).toISOString() } }, 9);
+  assert.match(o.noBlock.next, /SendMessage/);
 });
 
 test('noBlock of a session opened ahead is asked, and never escalated: nothing waits on it (D-109)', () => {
