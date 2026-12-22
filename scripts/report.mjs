@@ -3,23 +3,29 @@
 //
 //   node report.mjs <runDir>/state.json [--projects <dir>] [--coordinator-title <title> ...]
 //        [--transcript <role>[:<part>]=<file.jsonl> ...] [--plan-usage "<text>"] [--pr <repo>=<url> ...]
+//        [--delivering <repo>[=<head>] ...]
 //
 // It rebuilds four sections of <runDir>/report.md, and nothing else: the header, "Observations", "Cost" and
 // "What needed you", from state.json, events.jsonl, decisions.md and the transcripts (usage.mjs). The rest of the
 // report is the coordinator's, and stays byte for byte. Its sections go between two comments, which Markdown does
 // not show: `<!-- baton:cost -->` … `<!-- /baton:cost -->` (`header`, `observations`, `cost`, `needed`). With them,
-// only the text between is replaced. A report without them (written by hand, or by 0.6) gets them: the header's own
-// lines and the three sections' text are replaced, and the report as it was is kept beside it
-// (`report-before-<time>.md`), since a hand may have written there.
+// only the text between is replaced; the opening one carries a mark of that text (`<!-- baton:cost 1a2b3c4d -->`), so
+// the next run knows whether a hand changed it. A report without them (written by hand, or by 0.6) gets them: the
+// header's own lines and the three sections' text are replaced. Whenever a text that is not the script's goes, the
+// report as it was is kept beside it (`report-before-<time>.md`). A pair that holds a heading or another comment of
+// baton is refused: its closing comment is not where it was, and a whole section would go with it.
 //
 // What only the app gives comes as an argument: the chats' titles (get_session) and the plan's usage (get_usage).
-// --pr gives a pull request opened a moment ago, which the state does not hold yet. What a run's files do not say is
-// left out or said as "not measured", never as 0.
+// --pr gives a pull request opened a moment ago, which the state does not hold yet. --delivering names the repos that a
+// delivery is about to publish, with the head it publishes: the report is a pull request's body, read once the run is
+// delivered, and the state says so only after. What a run's files do not say is left out or said as "not measured",
+// never as 0.
 //
 // The report is published, as a pull request's body: a message of the person that `presses` does not hold goes in it
 // by its time alone, and its first words only in what the script prints, for the coordinator.
 // In the foreground; Node 18 or later, no dependencies.
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,33 +71,44 @@ function linesOf(text) {
   return out;
 }
 
-const marks = (key) => [`<!-- baton:${key} -->`, `<!-- /baton:${key} -->`];
+/** The mark of a section's text, whatever its line ends. */
+const markOf = (text) => createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex').slice(0, 8);
+const OPEN_RE = (key) => new RegExp(`^<!-- baton:${key}(?: ([0-9a-f]{8}))? -->$`);
+const closing = (key) => `<!-- /baton:${key} -->`;
 
-/** Where a section's comments are, `[start, end)` of the text between; null without them; a pair that does not close is refused. */
+/** A section's comments: the lines of both, and the mark the opening one carries; null without them; a pair that is not in its place is refused. */
 function between(lines, key) {
-  const [open, close] = marks(key);
-  const o = lines.filter((l) => !l.fenced && l.raw.trim() === open);
-  const c = lines.filter((l) => !l.fenced && l.raw.trim() === close);
+  const o = lines.filter((l) => !l.fenced && OPEN_RE(key).test(l.raw.trim()));
+  const c = lines.filter((l) => !l.fenced && l.raw.trim() === closing(key));
   if (!o.length && !c.length) return null;
-  if (o.length !== 1 || c.length !== 1 || c[0].start < o[0].end) throw new UsageError(`report.md: ${open} and ${close} go once each, on lines of their own, in that order: mend them, or take both out; nothing written`);
-  return [o[0].end, c[0].start];
+  const pair = `report.md: <!-- baton:${key} --> and ${closing(key)}`;
+  if (o.length !== 1 || c.length !== 1 || c[0].start < o[0].end) throw new UsageError(`${pair} go once each, on lines of their own, in that order: mend them, or take both out; nothing written`);
+  const other = lines.find((l) => !l.fenced && l.start >= o[0].end && l.start < c[0].start && (/^ {0,3}#{1,2} /.test(l.raw) || /<!-- \/?baton:/.test(l.raw)));
+  if (other) throw new UsageError(`${pair} hold «${cut(other.raw, 60)}», which is not of that section: put the closing one back at its end; nothing written`);
+  return { open: o[0], close: c[0], mark: OPEN_RE(key).exec(o[0].raw.trim())[1] ?? null };
 }
+
+/** Whether the text between a section's comments is a hand's: not what its mark says, nor, with no mark, the template's words. */
+const byHand = (text, mark) => (mark === null ? text.trim() !== '' && !/^<Written by [^\n]*>$/.test(text.trim()) : markOf(text) !== mark);
 
 /**
  * The report with the script's sections put in place: `blocks` is `{ header, observations, cost, needed }`, each its
- * lines. Gives the new text and the sections whose own text was replaced with no comments to bound it (`unbounded`).
+ * lines. Gives the new text and the sections where a text that was not the script's went (`replaced`).
  */
 export function rebuild(text, blocks) {
   const eol = /\r\n/.test(text) ? '\r\n' : '\n';
   const body = (b) => `${b.join(eol)}${eol}`;
-  const unbounded = [];
+  const replaced = [];
   let out = text;
   for (const [key, block] of Object.entries(blocks)) {
     const lines = linesOf(out);
-    const [open, close] = marks(key);
     const inside = between(lines, key);
-    if (inside) { out = out.slice(0, inside[0]) + body(block) + out.slice(inside[1]); continue; }
-    const wrapped = body([open, ...block, close]);
+    const wrapped = body([`<!-- baton:${key} ${markOf(body(block))} -->`, ...block, closing(key)]);
+    if (inside) {
+      if (byHand(out.slice(inside.open.end, inside.close.start), inside.mark)) replaced.push(key);
+      out = out.slice(0, inside.open.start) + wrapped + out.slice(inside.close.end);
+      continue;
+    }
     const heads = lines.filter((l) => !l.fenced && /^## /.test(l.raw)).map((l) => ({ ...l, title: l.raw.slice(3).trim() }));
     if (key === 'header') {
       const title = lines.find((l) => !l.fenced && /^# /.test(l.raw));
@@ -103,7 +120,7 @@ export function rebuild(text, blocks) {
         const label = /^- \*\*([^*]+?):?\*\*/.exec(l.raw)?.[1];
         // A bullet of the script's, and what is indented under it.
         own = !l.fenced && label !== undefined ? HEADER_LABELS.includes(label.trim()) : own && /^\s+\S/.test(l.raw);
-        if (own) { if (!unbounded.includes(key)) unbounded.push(key); } else kept += out.slice(l.start, l.end);
+        if (own) { if (!replaced.includes(key)) replaced.push(key); } else kept += out.slice(l.start, l.end);
       }
       const gap = kept.trim() ? kept.replace(/^(?:[ \t]*\r?\n)+/, '') : '';
       const top = out.slice(0, title.end) + (/\n$/.test(out.slice(0, title.end)) ? '' : eol);
@@ -114,7 +131,7 @@ export function rebuild(text, blocks) {
     if (mine.length > 1) throw new UsageError(`report.md has "## ${OWN[key]}" ${mine.length} times: leave one; nothing written`);
     if (mine.length) {
       const next = heads.find((h) => h.start > mine[0].start)?.start ?? out.length;
-      if (out.slice(mine[0].end, next).trim()) unbounded.push(key);
+      if (out.slice(mine[0].end, next).trim()) replaced.push(key);
       out = `${out.slice(0, mine[0].end).replace(/\r?\n?$/, eol)}${eol}${wrapped}${next < out.length ? eol : ''}${out.slice(next)}`;
       continue;
     }
@@ -123,7 +140,23 @@ export function rebuild(text, blocks) {
     const before = out.slice(0, next).replace(/\s*$/, '');
     out = `${before}${eol}${eol}## ${OWN[key]}${eol}${eol}${wrapped}${next < out.length ? eol : ''}${out.slice(next)}`;
   }
-  return { text: out, unbounded };
+  return { text: out, replaced };
+}
+
+// The names a report in Spanish gives the script's sections and header lines: with those of the script beside them, a
+// reader finds two figures for one thing.
+const OLD_HEADINGS = /^(coste|costes|coste del run|observaciones|(lo que|en que|que) (te|hizo) .*|lo que necesito de ti|pulsaciones)$/;
+const OLD_LABELS = /^(rama|ramas|repositorios|entrega|entregado de nuevo|orden de (la )?entrega|fusion|vuelta a la base|inicio|inicio \/ fin|empezado \/ terminado|coste|pulsaciones)$/;
+const plainName = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+/** The headings and header lines of a report that say, under another name, what the script's sections say. */
+export function oldNames(text) {
+  const lines = linesOf(text).filter((l) => !l.fenced);
+  const first = lines.findIndex((l) => /^## /.test(l.raw));
+  return [
+    ...lines.slice(0, first < 0 ? lines.length : first).map((l) => /^- \*\*([^*]+?):?\*\*/.exec(l.raw)?.[1]).filter((t) => t && OLD_LABELS.test(plainName(t))).map((t) => `- **${t}:**`),
+    ...lines.filter((l) => /^## /.test(l.raw) && OLD_HEADINGS.test(plainName(l.raw.slice(3)))).map((l) => l.raw.trim()),
+  ];
 }
 
 // ---------------------------------------------------------------- the header
@@ -135,7 +168,16 @@ function firstDelivery(events) {
 
 const kindOf = (r) => (r.kind === 'addendum' ? 'an addendum' : 'a fix');
 
-export function headerBlock(state, events, { prs = {} } = {}) {
+/** The state as the delivery under way leaves it: the repos it publishes, at their heads, and the reopenings it closes. */
+export function asDelivered(state, delivering, now) {
+  const d = isObj(state.delivery) ? state.delivery : {};
+  const repos = { ...(isObj(d.repos) ? d.repos : {}) };
+  for (const [n, head] of Object.entries(delivering)) repos[n] = { url: isObj(repos[n]) ? repos[n].url : undefined, outcome: 'pr', head };
+  return { ...state, status: 'delivered', delivery: { ...d, repos }, reopens: list(state.reopens).map((r) => (r.deliveredAt ? r : { ...r, deliveredAt: now })) };
+}
+
+/** The header; `deliveredAt`, the time of a delivery the trace does not hold yet. */
+export function headerBlock(state, events, { prs = {}, deliveredAt = null } = {}) {
   const d = isObj(state.delivery) ? state.delivery : {};
   const repos = Object.entries(isObj(state.repos) ? state.repos : {});
   const order = [...list(d.order).filter((n) => state.repos?.[n]), ...repos.map(([n]) => n).filter((n) => !list(d.order).includes(n))];
@@ -155,7 +197,9 @@ export function headerBlock(state, events, { prs = {} } = {}) {
     const url = r?.url ?? prs[n] ?? (repos.length === 1 ? d.url : null);
     const extra = [r?.head ? `head \`${short(r.head)}\`` : null, r?.merged ? `merged as \`${short(r.merged)}\`` : null].filter(Boolean).join(', ');
     if (!r && !url) return state.status === 'delivered' && ['branch', 'none'].includes(d.mode) ? (d.mode === 'branch' ? 'branch left as is' : 'nothing published') : 'not delivered yet';
-    return `${r?.outcome ? oneLine(r.outcome) : 'pull request'}${url ? ` ${url}` : ''}${extra ? ` (${extra})` : ''}`;
+    // `pr`, `pr created`, `pull request created`: the link says the rest, before the state is written and after.
+    const outcome = r?.outcome && !(url || d.mode === 'pr' ? /^(pr|pull request)\b[a-z ]*$/i : /^$/).test(r.outcome) ? oneLine(r.outcome) : 'pull request';
+    return `${outcome}${url ? ` ${url}` : ''}${extra ? ` (${extra})` : ''}`;
   };
   out.push(repos.length > 1 ? `- **Delivery:** ${d.mode ?? 'mode not recorded'}` : `- **Delivery:** ${d.mode ?? 'mode not recorded'} · ${one(order[0])}`);
   if (repos.length > 1) for (const n of order) out.push(`  - ${n}: ${one(n)}`);
@@ -176,7 +220,7 @@ export function headerBlock(state, events, { prs = {} } = {}) {
   if (!state.worktree && ['pr', 'branch', 'none'].includes(d.mode) && !state.closedAt && repos.length) {
     out.push(`- **Back to the base** (once you have merged): ${repos.map(([, r]) => `\`git -C ${r.path} switch ${r.base}\``).join(' · ')}`);
   }
-  const last = [...again.keys()].filter(Boolean).sort().at(-1) ?? firstDelivery(events);
+  const last = [...again.keys()].filter(Boolean).sort().at(-1) ?? firstDelivery(events) ?? deliveredAt;
   const ended = list(state.parts).map((p) => p.doneAt).filter(Boolean).sort().at(-1);
   const finish = state.status === 'delivered' ? (last ? `delivered ${at(last)}` : 'delivered, its time not recorded')
     : `not finished: ${state.status}${ended ? `, the last part done ${at(ended)}` : ''}`;
@@ -369,27 +413,27 @@ const readText = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
 const jsonLines = (text) => String(text ?? '').split('\n').filter((l) => l.trim()).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
 
 /** Rebuild <runDir>/report.md; prints what was rebuilt, what is not measured and what the coordinator has to look at. */
-export function report(stateFile, { projects = null, coordinatorTitles = [], extra = [], planUsage = null, prs = {}, now = nowIso() } = {}) {
+export function report(stateFile, { projects = null, coordinatorTitles = [], extra = [], planUsage = null, prs = {}, delivering = null, now = nowIso() } = {}) {
   const dir = path.dirname(path.resolve(stateFile));
   const state = JSON.parse(readText(stateFile).replace(/^\uFEFF/, ''));
   const file = path.join(dir, 'report.md');
   const before = readText(file);
   if (before === null) throw new UsageError(`${file} does not exist: write it from templates/report.md first ("The report" in delivery-report.md); this script rebuilds its own sections of it`);
-  for (const n of Object.keys(prs)) if (!state.repos?.[n]) throw new UsageError(`--pr ${n}: the run has no repo "${n}" (${Object.keys(state.repos ?? {}).join(', ')})`);
+  for (const [option, given] of [['--pr', prs], ['--delivering', delivering ?? {}]]) for (const n of Object.keys(given)) if (!state.repos?.[n]) throw new UsageError(`${option} ${n}: the run has no repo "${n}" (${Object.keys(state.repos ?? {}).join(', ')})`);
   const events = readText(path.join(dir, 'events.jsonl'));
   const link = (name) => `${(typeof state.runDir === 'string' ? state.runDir : dir).replace(/\\/g, '/')}/${name}`;
   const u = usage(state, { projects, coordinatorTitles, extra });
   const chats = u.transcripts.filter((t) => t.role === 'coordinator').map((t) => t.file);
   const messages = personMessages(chats.flatMap((f) => jsonLines(readText(f))));
   const compared = chats.length ? comparePresses(list(state.presses).filter(isObj), messages, state.closedAt ?? null) : null;
-  const { text, unbounded } = rebuild(before, {
-    header: headerBlock(state, jsonLines(events), { prs }),
+  const { text, replaced } = rebuild(before, {
+    header: headerBlock(delivering ? asDelivered(state, delivering, now) : state, jsonLines(events), { prs, deliveredAt: delivering ? now : null }),
     observations: observationsBlock(readText(path.join(dir, 'decisions.md')), link('decisions.md')),
     cost: costBlock(state, u, { planUsage, trace: events === null ? null : events.split('\n').filter((l) => l.trim()).length, traceLink: link('events.jsonl'), now }),
     needed: neededBlock(state, compared),
   });
   let kept = null;
-  if (unbounded.length) {
+  if (replaced.length) {
     kept = path.join(dir, `report-before-${now.replace(/[-:]/g, '')}.md`);
     fs.copyFileSync(file, kept, fs.constants.COPYFILE_EXCL);
   }
@@ -399,7 +443,8 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
   return {
     report: file,
     rebuilt: ['header', ...Object.values(OWN)],
-    ...(kept ? { before: kept, next: `The text of ${unbounded.map((k) => OWN[k] ?? 'the header').join(', ')} was replaced and had no baton comments: what a hand wrote there is in "before"; put it back after the section's closing comment` } : {}),
+    ...(kept ? { before: kept, next: `The text of ${replaced.map((k) => OWN[k] ?? 'the header').join(', ')} was replaced and was not this script's: what a hand wrote there is in "before"; put it back after the section's closing comment` } : {}),
+    ...(oldNames(text).length ? { oldNames: oldNames(text), oldNamesNext: 'These say, by another name, what this script\'s sections say, and their figures are not rebuilt: take them out, or say in the line that they are old' } : {}),
     total: u.total,
     notMeasured: { coordinator: !u.coordinatorFound, parts: u.partsWithoutTranscript, rounds: u.claudeP.unmeasured },
     presses: list(state.presses).length,
@@ -408,7 +453,7 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
   };
 }
 
-const USAGE = 'usage: node report.mjs <runDir>/state.json [--projects <dir>] [--coordinator-title <title> ...] [--transcript <coordinator|implementer>[:<part>]=<file.jsonl> ...] [--plan-usage "<text>"] [--pr <repo>=<url> ...]';
+const USAGE = 'usage: node report.mjs <runDir>/state.json [--projects <dir>] [--coordinator-title <title> ...] [--transcript <coordinator|implementer>[:<part>]=<file.jsonl> ...] [--plan-usage "<text>"] [--pr <repo>=<url> ...] [--delivering <repo>[=<head>] ...]';
 
 export function main(argv) {
   try {
@@ -425,6 +470,10 @@ export function main(argv) {
         const m = /^([^=]+)=(https?:\/\/\S+)$/.exec(v);
         if (!m) throw new UsageError(`--pr wants <repo>=<url>; got ${v}`);
         opts.prs[m[1]] = m[2];
+      } else if (k === '--delivering') {
+        const m = /^([^=]+)(?:=([0-9a-f]{7,40}))?$/.exec(v);
+        if (!m) throw new UsageError(`--delivering wants <repo>, or <repo>=<the commit it publishes>; got ${v}`);
+        opts.delivering = { ...opts.delivering, [m[1]]: m[2] ?? null };
       } else if (k === '--transcript') {
         const m = /^(coordinator|implementer)(?::([^=]+))?=(.+)$/.exec(v);
         if (!m || !fs.existsSync(m[3])) throw new UsageError(`--transcript wants <coordinator|implementer>[:<part>]=<an existing file>; got ${v}`);

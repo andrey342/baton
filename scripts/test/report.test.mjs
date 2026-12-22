@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ORDER, comparePresses, modelName, obsKind, observationsBlock, personMessages, rebuild } from '../report.mjs';
+import { ORDER, comparePresses, modelName, obsKind, observationsBlock, oldNames, personMessages, rebuild, report } from '../report.mjs';
+import { applyEvent } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'report.mjs');
@@ -66,8 +67,8 @@ function lab({ report, chat = true } = {}) {
   return { runDir, run, state, write, read: () => fs.readFileSync(path.join(runDir, 'report.md'), 'utf8') };
 }
 /** The text between a section's comments, and the report with every such text taken out. */
-const inside = (text, key) => text.split(`<!-- baton:${key} -->`)[1].split(`<!-- /baton:${key} -->`)[0];
-const others = (text) => text.replace(/(<!-- baton:(\w+) -->)[\s\S]*?(<!-- \/baton:\2 -->)/g, '$1$3');
+const inside = (text, key) => new RegExp(`<!-- baton:${key}(?: \\w+)? -->([\\s\\S]*?)<!-- /baton:${key} -->`).exec(text)[1];
+const others = (text) => text.replace(/<!-- baton:(\w+)(?: \w+)? -->[\s\S]*?(<!-- \/baton:\1 -->)/g, '$1$2');
 
 test('a reopening and its redelivery: the FIX in the cost, the header up to date, the rest byte for byte (7, D-111)', () => {
   const l = lab();
@@ -79,12 +80,12 @@ test('a reopening and its redelivery: the FIX in the cost, the header up to date
   assert.match(inside(text, 'cost'), /\*\*Per part:\*\* [^\n]*FIX-1 4\.00 \(implementer 4\.00\)/);
   assert.match(inside(text, 'cost'), /5-hour 12 %/);
   const header = inside(text, 'header');
-  assert.match(header, /- \*\*Delivery:\*\* pr · pr https:\/\/example\.test\/pr\/7 \(head `dddddddd`\)/);
+  assert.match(header, /- \*\*Delivery:\*\* pr · pull request https:\/\/example\.test\/pr\/7 \(head `dddddddd`\)/);
   assert.match(header, /- \*\*Delivered again:\*\* 2026-12-04 10:00Z: FIX-1 \(a fix\)/);
   assert.match(header, /2026-12-03 10:00Z → delivered 2026-12-04 10:00Z/);
   // Run again it changes nothing but the time measured.
   l.run('--plan-usage', '5-hour 12 %');
-  const still = (t) => t.replace(/measured \d{4}-[^;.]*/, '');
+  const still = (t) => t.replace(/measured \d{4}-[^;.]*/, '').replace(/baton:cost \w+/, '');
   assert.equal(still(l.read()), still(text));
 });
 
@@ -161,6 +162,9 @@ test('what it cannot place is refused with nothing written (7, D-111)', () => {
     [template.replace('<!-- baton:cost -->', '<!-- baton:cost -->\n<!-- baton:cost -->'), /go once each/],
     ['# T\n\n## Cost\n\na\n\n## Cost\n\nb\n', /"## Cost" 2 times/],
     ['## Cost\n\na\n', /has no title/],
+    // The closing comment moved below another section: that section would have gone with it (F-4).
+    [template.replace('<!-- /baton:observations -->\n', '').replace('## Notes', '<!-- /baton:observations -->\n\n## Notes'), /hold «## Reviews»/],
+    [template.replace('<!-- /baton:cost -->\n', '').replace('<!-- /baton:needed -->', '<!-- /baton:cost -->\n<!-- /baton:needed -->'), /hold «## What needed you»/],
   ];
   for (const [text, why] of cases) {
     const l = lab({ report: text });
@@ -190,8 +194,81 @@ test('a pull request opened a moment ago comes as --pr (7, D-111)', () => {
   assert.match(inside(once.read(), 'header'), /→ delivered 2026-12-03 11:30Z/);
 });
 
+test('a line of a hand between the comments is not lost: the report is kept, and the section named (F-4 of the review of part 9, D-111)', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const l = lab({ report: template.replaceAll('\n', eol) });
+    assert.equal(l.run().out.before, undefined);
+    // Its own text again, whatever changed in the figures: no copy.
+    assert.equal(l.run('--plan-usage', '5-hour 1 %').out.before, undefined);
+    const mine = l.read().replace(`<!-- /baton:cost -->`, `A note of a hand.${eol}<!-- /baton:cost -->`);
+    l.write('report.md', mine);
+    const { out } = l.run();
+    assert.equal(fs.readFileSync(out.before, 'utf8'), mine);
+    assert.match(out.next, /^The text of Cost was replaced/);
+    assert.doesNotMatch(l.read(), /A note of a hand/);
+  }
+  // An editor, or git, that changes every line end is no hand.
+  const l = lab();
+  l.run();
+  l.write('report.md', l.read().replaceAll('\r\n', '\n').replaceAll('\n', '\r\n'));
+  assert.equal(l.run().out.before, undefined);
+  // A comment with no mark holds the template's words, or a hand's.
+  assert.deepEqual(rebuild(template.replace('<Written by `report.mjs`: the cost', 'By hand: the cost'), { cost: ['x'] }).replaced, ['cost']);
+});
+
+test('a report published while the run is delivered says so, and what the state writes after leaves it as it is (F-1 of the review of part 9, D-111)', () => {
+  const at = '2026-12-05T08:30:10Z';
+  const url = 'https://example.test/pr/7';
+  const written = { status: 'delivered', 'delivery.repos': { root: { outcome: 'pr', url, head: SHA('e') } } };
+  const start = (s) => ({ ...s, updatedAt: s.startedAt, messagesSinceUser: 0, wakesSinceUser: 0 });
+  const cases = {
+    // The first delivery, and a redelivery to the pull request that is open.
+    running: (s) => ({ ...start(s), status: 'running', reopens: [], delivery: { mode: 'pr', worktree: 'none: checkout', repos: {} } }),
+    reopened: (s) => ({ ...start(s), status: 'reopened', reopens: s.reopens.map((r) => ({ ...r, deliveredAt: null })) }),
+  };
+  for (const [status, of] of Object.entries(cases)) {
+    const l = lab();
+    const file = path.join(l.runDir, 'state.json');
+    const before = of(l.state);
+    l.write('state.json', JSON.stringify(before));
+    if (status === 'running') l.write('events.jsonl', jsonl([{ at: '2026-12-03T10:00:00Z', status: 'running' }]));
+    const opts = { projects: path.join(l.runDir, '..', 'projects'), coordinatorTitles: ['Launch demo'], now: at };
+    report(file, opts);
+    assert.match(inside(l.read(), 'header'), new RegExp(`not finished: ${status}`));
+    report(file, { ...opts, prs: { root: url }, delivering: { root: SHA('e') } });
+    const published = l.read();
+    const header = inside(published, 'header');
+    assert.doesNotMatch(header, /not finished|not yet|not delivered|dddddddd/);
+    assert.match(header, /pull request https:\/\/example\.test\/pr\/7 \(head `eeeeeeee`\)/);
+    assert.match(header, /→ delivered 2026-12-05 08:30Z/);
+    if (status === 'reopened') assert.match(header, /Delivered again:\*\* 2026-12-05 08:30Z: FIX-1/);
+    // Step 5 of deliver.md: the state is written, and the script says the same of it.
+    const after = applyEvent(before, { event: 'update', set: written }, { now: at });
+    l.write('state.json', JSON.stringify(after));
+    fs.appendFileSync(path.join(l.runDir, 'events.jsonl'), jsonl([{ at, status: 'delivered' }]));
+    report(file, opts);
+    assert.equal(l.read().replace(/, \d+ lines:/, ''), published.replace(/, \d+ lines:/, '').replace(/baton:cost \w+/, /baton:cost \w+/.exec(l.read())[0]));
+  }
+  // By the command, a head left out until it is final; a repo that is not the run's is refused.
+  const l = lab();
+  l.write('state.json', JSON.stringify(cases.running(l.state)));
+  assert.equal(l.run('--delivering', 'root').code, 0);
+  assert.match(inside(l.read(), 'header'), /pr · pull request\n/);
+  assert.equal(l.run('--delivering', 'backend').code, 2);
+  assert.equal(l.run('--delivering', 'root=main').code, 2);
+});
+
+test('old figures under a Spanish name are named, not left unsaid (F-7 of the review of part 9, D-111)', () => {
+  const l = lab({ report: '# Demo\n\n- **Entrega:** pr\n- **Workspace:** x\n\n## Partes\n\n## Coste\n\n100\n\n## Observaciones\n\n## Qué te necesitó\n' });
+  const { out } = l.run();
+  assert.deepEqual(out.oldNames, ['- **Entrega:**', '## Coste', '## Observaciones', '## Qué te necesitó']);
+  assert.match(out.oldNamesNext, /not rebuilt/);
+  assert.equal(lab().run().out.oldNames, undefined);
+  assert.deepEqual(oldNames('# T\n\n```\n## Coste\n```\n'), []);
+});
+
 test('the template holds the four pairs of comments and the script\'s order of sections (7, D-111)', () => {
-  for (const key of ['header', 'observations', 'cost', 'needed']) assert.equal(rebuild(template, { [key]: ['x'] }).unbounded.length, 0, key);
+  for (const key of ['header', 'observations', 'cost', 'needed']) assert.equal(rebuild(template, { [key]: ['x'] }).replaced.length, 0, key);
   assert.deepEqual([...template.matchAll(/^## (.+)$/gm)].map((m) => m[1]), ORDER);
   assert.deepEqual(['claude-opus-5-6', 'claude-fable-5', 'claude-haiku-4-5-20251001', 'other'].map(modelName), ['Opus 5.6', 'Fable 5', 'Haiku 4.5', 'other']);
 });
