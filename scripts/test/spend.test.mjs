@@ -551,8 +551,54 @@ test('with the credits on, the push at 90 % never says that the limit stops the 
   const next = at(running(table), on).push[0];
   assert.match(next, /Part B starts; if it goes past the limit, it spends your credits\. To stop it, say «pause»\.$/);
   const last = at(running({ ...table, status: ['done', 'done', 'done'] }), { ...on, week: 96 }).push[0];
-  assert.match(last, /The final review, the delivery and the close go on, and past the limit they spend your credits\. To hold them, turn the credits off in the app/);
+  assert.match(last, /From here the final review, the delivery and the close go on, and what goes past the limit spends your credits\. To hold it, turn the credits off in the app/);
   for (const l of [next, last]) assert.doesNotMatch(l, /if the limit stops it/);
+});
+
+test('the final review\'s row goes on its reserve until it has run, and again at a redelivery; no wait touches a row (final review 3, F-2, F-4)', () => {
+  const full = account({ fable: 100, credits: true });
+  const ended = (more) => { const s = running({ usage: full, status: ['done', 'done', 'done'] }); s.parts.forEach((p, i) => { p.doneAt = `2027-03-01T1${i}:00:00Z`; }); return { ...s, finalReview: FABLE, status: 'running', delivery: { mode: 'merge', finalReview: [] }, ...more }; };
+  const reserve = (s) => check(s, full, { now: NOW }).reserve;
+  const ran = (at) => ({ delivery: { mode: 'merge', finalReview: [{ at, rounds: 1 }] } });
+  assert.equal(reserve(ended()), true);
+  // Run: by its entry, by a run already delivered, and by the close at its steps, though its findings were published open.
+  assert.deepEqual([ended(ran('2027-03-01T12:30:00Z')), ended({ status: 'delivered' }), ended({ status: 'closing', closing: { phase: 'steps' } })].map(reserve), [undefined, undefined, undefined]);
+  // A partial delivery's is not the last one's, nor the first delivery's that of a FIX after it: at its start, and once done.
+  assert.equal(reserve(ended(ran('2027-03-01T11:30:00Z'))), true);
+  const fix = (more) => { const s = ended(ran('2027-03-01T12:30:00Z')); return { ...s, status: 'reopened', parts: [...s.parts, { ...part('FIX-1', 'S'), ...more }] }; };
+  assert.equal(reserve(fix({ status: 'done', doneAt: '2027-03-02T09:00:00Z' })), true);
+  assert.deepEqual([reserve(fix({ status: 'working', critic: FABLE })), reserve(fix({ status: 'working' }))], [true, undefined]);
+  // A wait: the check at the reset decides.
+  const both = account({ week: 99, fable: 100, credits: true });
+  const waits = check(running({ parts: [part('A', 'M'), part('B', 'L', opus('high'), FABLE)], versions: [], usage: both }), both, { now: NOW });
+  assert.deepEqual([waits.do, waits.next, waits.reserve, waits.push.some((l) => l.startsWith('Fable'))], ['wait', 'B', undefined, false]);
+});
+
+test('the pushes say what is still ahead: at Fable\'s 100 %, with credits chosen, and at the close (final review 3, F-5)', () => {
+  const parts = [part('A', 'M'), part('B', 'L', opus('high'), FABLE)];
+  const says = (fable, accept) => { const u = account({ fable, credits: true }); const s = running({ parts, versions: [], usage: u }); s.spend.accept = accept ?? null; return check(s, u, { now: NOW }).push; };
+  assert.deepEqual(says(100), ['Fable is at 100 %: its rows run on their reserve.']);
+  const word = { word: 'credits', resetsAt: RESET };
+  assert.deepEqual([says(100, word), says(95, word)], [['Fable is at 100 %: its rows stay on it, and your credits pay, as you chose.'], ['Fable is at 95 %: at 100 %, its rows stay on it, and your credits pay, as you chose.']]);
+  assert.match(propose({ parts, versions: [], usage: account({ fable: 100, credits: true }) }).block[0], / Fable's limit is at 100 %: its rows run on their reserve\. Your credits/);
+  const on = account({ week: 96, credits: true });
+  const last = (more, usage = on) => check({ ...running({ usage: account({ credits: true }), status: ['done', 'done', 'done'] }), ...more }, usage, { now: NOW }).push[0];
+  assert.match(last({ status: 'delivered', delivery: { mode: 'pr' } }), /From here the close goes on, and what goes past the limit spends your credits\./);
+  assert.match(last({ closing: { phase: 'steps' }, delivery: { mode: 'merge' } }), /From here the delivery and the close go on,/);
+  assert.match(last({ status: 'delivered' }, {}), /^I could not read your limits, and the close goes on: past any limit, your credits pay\./);
+});
+
+test('their word that the credits are off counts while the reading says nothing, and a listed 5-hour window is that limit on any plan (final review 3, F-3, F-7)', () => {
+  const none = (week) => { const u = account({ week }); delete u.plan.extraUsage; return u; };
+  const s = running({ usage: none(40) });
+  s.spend.accept = { word: 'limit', resetsAt: RESET };
+  assert.equal(check(s, none(93), { now: NOW }).do, 'wait');
+  s.spend.counters.credits = false;
+  assert.equal(check(s, none(93), { now: NOW }).do, 'nothing');
+  assert.deepEqual([check(s, none(93), { now: NOW }).push.some((l) => /credits/.test(l)), check(s, account({ week: 93, credits: true }), { now: NOW }).do], [false, 'wait']);
+  const listed = (label) => { const u = account({ credits: true }); u.plan.windows.unshift({ label, percentUsed: 12, resetsAt: RESET }); return propose({ usage: u }).block[0]; };
+  for (const label of ['5-hour limit', '5h', 'Five-hour · all models']) assert.match(listed(label), /The 5-hour limit is not in the count: past it, your credits pay/, label);
+  assert.doesNotMatch(listed('Monthly · extra'), /5-hour/);
 });
 
 test('credits not read are what the run last read, and not known are not off; a reading that fails is said once (final review, F-4)', () => {

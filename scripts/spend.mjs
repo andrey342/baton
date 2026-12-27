@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { USAGE_LIMIT_WAKE, nowIso, rowDelegated } from './state.mjs';
+import { USAGE_LIMIT_WAKE, finalReviewSince, nowIso, rowDelegated } from './state.mjs';
 import { UsageError, usage } from './usage.mjs';
 
 /** USD that 1 % of the week takes, by the plan's name in get_usage: Opus's, Fable's, and Fable's of 1 % of its own limit. */
@@ -117,8 +117,8 @@ export function weightOf(parts, { reserve = false } = {}) {
 // ---------------------------------------------------------------- the account
 
 /**
- * get_usage's answer: the plan, the week's counter and Fable's, and whether credits pay what passes the limit; null when
- * it was not read. A counter whose reset is past is one of the week before: the new one is empty.
+ * get_usage's answer: the plan, the week's counter and Fable's, whether it has a 5-hour limit (by its plan, or by a window
+ * of the answer), and whether credits pay what passes the limit; null when it was not read. A counter whose reset is past is one of the week before: the new one is empty.
  */
 export function countersOf(answer, now = 0) {
   const plan = isObj(answer?.plan) ? answer.plan : null;
@@ -132,7 +132,7 @@ export function countersOf(answer, now = 0) {
     return { percent: w.percentUsed, resetsAt: Number.isNaN(at) ? null : nowIso(new Date(at)) };
   };
   const name = Object.keys(WEEK).find((k) => k.toLowerCase() === String(plan.plan ?? '').trim().toLowerCase());
-  return { plan: name ?? (typeof plan.plan === 'string' ? plan.plan : null), known: name !== undefined, all: of(/all models/i), fable: of(/fable/i), credits: plan.extraUsage?.enabled ?? null };
+  return { plan: name ?? (typeof plan.plan === 'string' ? plan.plan : null), known: name !== undefined, all: of(/all models/i), fable: of(/fable/i), fiveHours: FIVE_HOURS.includes(name) || list(plan.windows).some((x) => /\b(5|five)[- ]?h/i.test(x?.label)), credits: plan.extraUsage?.enabled ?? null };
 }
 
 /** Whether Fable's rows run on their reserve: its own limit is full, or the plan does not include it, and nobody chose to pay. */
@@ -201,15 +201,20 @@ const isShort = (takes, week, credits) => takes !== null && week.percent > EMPTI
 /** What paying with credits costs until the reset, with every row on Fable staying there. */
 const overOf = (parts, counters, basis, now) => spendOf(weightOf(parts, { reserve: onReserve(counters, true) }), basis, counters, now).week.over;
 const moneyOf = ([mid, high], counters, parts) => {
-  const apart = [...(FIVE_HOURS.includes(counters.plan) ? ['the 5-hour limit'] : []), ...(!outside(counters) && parts.some(onFable) ? ["Fable's own"] : [])];
+  const apart = [...(counters.fiveHours ? ['the 5-hour limit'] : []), ...(!outside(counters) && parts.some(onFable) ? ["Fable's own"] : [])];
   return `${mid > 0 ? `about ${mid} USD (up to ${high})` : `up to ${Math.max(1, high)} USD`}${apart.length ? `, what goes past ${apart.join(' or ')} apart` : ''}`;
 };
-/** The plans with a 5-hour limit, which nothing here counts; with credits on it charges, as the week's does. */
+/** The plans that always have a 5-hour limit, which nothing here counts; with credits on it charges, as the week's does. */
 const FIVE_HOURS = ['Pro', 'Max'];
 const ifOn = (credits) => (credits ? '' : ', if they are on');
 /** What may be charged, said before it is. `held`: whether `check` keeps a part back that may not fit. */
 const chargedOf = (credits, held = false) => (credits ? `Your credits are on: ${held ? 'a part starts only if what it may take fits your week, but ' : ''}past any limit, whatever is at work is charged, a fix, the final review and the close too; turned off in your account (Settings › Usage), nothing is.`
   : 'I could not read whether your credits are on: if they are, whatever the run does past a limit is charged.');
+/** Whether the final review of what is delivered has run: the run is past it, or one ended after its last part (final review 3, F-2). */
+function reviewed(state) {
+  const ends = list(state.parts).map((p) => p.doneAt).filter((at) => typeof at === 'string').sort((a, b) => Date.parse(b) - Date.parse(a));
+  return state.status === 'delivered' || state.closing?.phase === 'steps' || (ends.length > 0 && finalReviewSince(state, ends[0]));
+}
 /** Fable's own limit stops nothing with credits on: the round that crosses it is charged, and the reserve is for the next. */
 const crossedOf = (credits) => (mayPay(credits) ? `; the round that crosses it is charged to your credits${ifOn(credits)}` : '');
 
@@ -386,6 +391,7 @@ function fableOf(input, s, counters, basis) {
   if (!counters || (fable <= 0 && !(outside(counters) && onFinal(input)))) return '';
   const paid = fable > 0 && basis.usdPerWeight ? `, about ${Math.round(fable * basis.usdPerWeight)} USD` : '';
   if (outside(counters)) return ` ${counters.plan} does not include Fable: ${offFable(input)}${mayPay(counters.credits) ? `, unless you pay with credits${paid}` : ''}.`;
+  if (counters.fable?.percent >= 100) return ` Fable's limit is at ${counters.fable.percent} %: ${offFable(input)}.`;
   const crossed = crossedOf(counters.credits);
   if (s.fable) return s.fable.verdict === 'fits' ? '' : ` Fable's own limit ${s.fable.verdict === 'no' ? 'does' : 'may'} not reach: then ${offFable(input)}${crossed}.`;
   // With no figure for its share, its meter alone says whether its rows may meet the limit.
@@ -421,7 +427,7 @@ function lineFor(input, s, weight, counters, basis) {
   const f = counters?.known ? WEEK[counters.plan] : null;
   const review = onFinal(input) && !outside(counters) ? ', plus the final review on Fable, which is not measured' : '';
   const at = all ? ` You are at ${all.percent} % of the week${s.fable ? ` and ${fable.percent} % of Fable's` : ''}; ${all.resetsAt ? `${s.fable && fable.resetsAt === all.resetsAt ? 'they reset' : 'it resets'} on ${local(all.resetsAt)}` : 'the reset was not given'}.` : '';
-  const end = `${fableOf(input, s, counters, basis)}${FIVE_HOURS.includes(counters?.plan) ? fiveHours(counters.credits) : ''}${creditsOf(input, counters, basis)}`;
+  const end = `${fableOf(input, s, counters, basis)}${counters?.fiveHours ? fiveHours(counters.credits) : ''}${creditsOf(input, counters, basis)}`;
   if (basis.usdPerWeight === null) return `Spend: with no earlier run in this repo, it cannot be estimated${review}.${at}${end}`;
   const few = basis.runs < ENOUGH_RUNS ? `there ${basis.runs > 1 ? 'are' : 'is'} only ${basis.runs} run${basis.runs > 1 ? 's' : ''} to estimate it by` : null;
   if (!s.week) return `Spend: about ${s.usd.mid} USD at the API price (3 times in 4, between ${s.usd.low} and ${s.usd.high})${review}${few ? `; ${few}` : ''}; its per cent of your week is not known.${end}`;
@@ -580,7 +586,7 @@ export function check(state, answer, { now = Date.now() } = {}) {
   if (isObj(spend.accept) && week && !said) out.set['spend.accept'] = null;
   if (read !== null && read !== told) out.set['spend.counters.credits'] = read;
   const reserve = onReserve(counters, pays);
-  if (reserve && (next ? onFable(next) : onFinal(state))) out.reserve = true;
+  const over = !next && reviewed(state);
 
   const figure = spend.basis?.usdPerWeight > 0;
   let fix = false;
@@ -599,31 +605,38 @@ export function check(state, answer, { now = Date.now() } = {}) {
     out.why = `part ${next.id} takes ${out.takes.mid} % of the week, up to ${out.takes.high} %, and ${left} % is left${pay ? ', and nobody chose to pay with credits' : ''}`;
     out.resumeAt = week.resetsAt;
   }
+  // Left for the start: the reset that ends a wait mostly empties both meters.
+  if (reserve && out.do !== 'wait' && (next ? onFable(next) : onFinal(state) && !over)) out.reserve = true;
 
   // One push for each counter and each reset (12), at 90 %; a wait always says itself, and what happens next.
   const alone = week?.resetsAt && rowDelegated(state, USAGE_LIMIT_WAKE);
   const resetOf = (counter) => counter.resetsAt ?? 'unknown';
   const due = (k, counter) => counter?.percent >= FULL && spend.warnedAt?.[k] !== resetOf(counter);
   const push = {};
+  const rest = !over ? 'the final review, the delivery and the close go' : state.delivery?.mode === 'merge' ? 'the delivery and the close go' : 'the close goes';
   const atWeek = `Your week is at ${week?.percent} %`;
   if (out.do === 'wait') {
     const then = alone ? `I start it by myself after the reset, ${wakeOf(week)}, if the app is open; if it was not, say «go on».` : `It waits for ${handOf(week)}.`;
-    const over = pay && overOf(parts.filter((p) => p.status !== 'done'), counters, spend.basis, now);
-    push.all = `${atWeek}, and part ${next.id} ${pay ? `might go past the limit, which your credits would pay${ifOn(credits)}` : 'does not fit in what is left'}. ${then} To start it now, say ${pay ? `«go on, and pay with credits»: until that reset, ${moneyOf(over, counters, parts.filter((p) => p.status !== 'done'))}` : '«go on»: it spends what is left of your week, and nothing else waits until that reset'}.`;
+    const cost = pay && overOf(parts.filter((p) => p.status !== 'done'), counters, spend.basis, now);
+    push.all = `${atWeek}, and part ${next.id} ${pay ? `might go past the limit, which your credits would pay${ifOn(credits)}` : 'does not fit in what is left'}. ${then} To start it now, say ${pay ? `«go on, and pay with credits»: until that reset, ${moneyOf(cost, counters, parts.filter((p) => p.status !== 'done'))}` : '«go on»: it spends what is left of your week, and nothing else waits until that reset'}.`;
   } else if (fix) {
     push.all = `${atWeek}, and ${next.id} starts all the same: it might go past the limit, which your credits would pay${ifOn(credits)}. To stop it, say «pause».`;
   } else if (due('all', week)) {
     const goes = !pay ? `The run goes on; if the limit stops it, ${alone ? `I pick it up by myself ${wakeOf(week)}, if the app is open` : `it waits for ${handOf(week)}`}.`
       : next ? `Part ${next.id} starts; if it goes past the limit, it spends your credits${ifOn(credits)}. To stop it, say «pause».`
-        : `The final review, the delivery and the close go on, and past the limit they spend your credits${ifOn(credits)}. To hold them, turn the credits off in the app: the limit then stops them until the reset.`;
+        : `From here ${rest} on, and what goes past the limit spends your credits${ifOn(credits)}. To hold it, turn the credits off in the app: the limit then stops the run until the reset.`;
     push.all = `${atWeek}. ${goes}`;
   }
   // With no counter nothing can be held: said once, where money may go.
   if (!week && pay && !pays && !spend.warnedAt?.unread) {
-    push.unread = `I could not read your limits, and ${next ? `part ${next.id} starts` : 'the final review and the delivery go on'}: past any limit, your credits pay${ifOn(credits)}. To stop it, say «pause».`;
+    push.unread = `I could not read your limits, and ${next ? `part ${next.id} starts` : `${rest} on`}: past any limit, your credits pay${ifOn(credits)}. To stop it, say «pause».`;
     out.set['spend.warnedAt.unread'] = nowIso(new Date(now));
   }
-  if (due('fable', fable) && parts.some((p) => p.status !== 'done' && onFable(p))) push.fable = `Fable is at ${fable.percent} %: at 100 %, ${offFable({ ...state, parts: parts.filter((p) => p.status !== 'done') })}${crossedOf(credits)}.`;
+  const full = fable?.percent >= 100;
+  if (due('fable', fable) && !(full && out.do === 'wait') && parts.some((p) => p.status !== 'done' && onFable(p))) {
+    const off = pays ? 'its rows stay on it, and your credits pay, as you chose' : `${offFable({ ...state, parts: parts.filter((p) => p.status !== 'done') })}${full ? '' : crossedOf(credits)}`;
+    push.fable = `Fable is at ${fable.percent} %: ${full ? '' : 'at 100 %, '}${off}.`;
+  }
   // Turned on, or known to be, after the table said otherwise.
   if (read === true && told !== true && !pays) push.credits = chargedOf(true, figure);
   for (const k of ['all', 'fable'].filter((c) => push[c])) out.set[`spend.warnedAt.${k}`] = resetOf(counters[k]);

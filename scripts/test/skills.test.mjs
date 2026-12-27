@@ -726,7 +726,10 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   // Each answer of the script has its way, and no other is named.
   assert.deepEqual([...left.matchAll(/^- \*\*`(\w+: \S+)`\*\*/gm)].map((m) => m[1]), ['do: "nothing"', 'do: "wait"', 'reserve: true']);
   assert.match(left, /it lowers no row by itself, and asks nobody/);
-  assert.match(run, /then the spend \("What is left, before a part's start" in `skills\/event\/limit\.md`\): a launch that waits there opens its sessions ahead, the first part's too, and ends\./);
+  assert.match(run, /The spend is next \("What is left, before a part's start" in `skills\/event\/limit\.md`\): a launch that waits there opens its sessions ahead, the first part's too, and ends; in one that does not, a row of the part on Fable, with its meter at 100 %/);
+  // The reserve is for a start, never for a wait (final review 3, F-4).
+  assert.match(texts['done.md'], /in `limit\.md`; and, when it does not wait, a row on Fable with its meter at 100 % is settled/);
+  assert.match(left, /`reserve: true`\*\*, only when the part starts/);
   assert.match(left, /\*\*In a turn of the person, the launch's too\*\*, that STATE carries `coordinator` and prints `openDue`: after the wake, those sessions are opened, `next`'s first/);
   assert.match(texts['limit.md'], /\*\*`paused` for the limit\*\*:[^\n]*`paused\.next`, by message to its session opened ahead, the first part of a launch too;/);
   assert.match(texts['start.md'], /at one that waits for the week, the first part's too, once its wake is set/);
@@ -763,11 +766,11 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   assert.match(words, /^\*\*The wait\*\* is a run that `check` paused:[^\n]*or null with `"unknown"` there\.$/m);
   assert.match(left, /with `reserve: false`, asked; with credits on, «Pay with credits» is one more answer, in place of «Wait for the reset» on a plan without Fable/);
   assert.ok(left.indexOf('first of all:') < left.indexOf('**A pause before the part'), 'what a launch does first is said first');
-  assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`\), with its wake/);
+  assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on, or not read, it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*«mis créditos están apagados»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`\), with its wake/);
   assert.match(row('«paga con créditos», at any time'), /word `"credits"`[^\n]*never a yes to something else/);
   assert.match(row('a cheaper version'), /holds its rows, whole/);
   // The rule for a word before the reset has the same exception where a pause is taken up (review r1, F-2).
-  assert.match(texts['resume.md'], /In a wait of the spend their first «sigue» or «continúa» is enough, but with credits on \("Their words on the spend" in `limit\.md`/);
+  assert.match(texts['resume.md'], /In a wait of the spend their first «sigue» or «continúa» is enough, but with credits on, or not read \("Their words on the spend" in `limit\.md`/);
   assert.match(read('prompts/implementer.md'), /\*\*Before each review, Critic or audit round\*\*, `mcp__ccd_session_mgmt__get_usage`[^\n]*once in the part/);
 });
 
