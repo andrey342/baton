@@ -34,9 +34,10 @@ const FABLE = { model: 'claude-fable-5-2', effort: 'high', reserve: opus('high')
 const part = (id, size, implementer = opus('high'), critic = null) => ({ id, size, implementer, reviewer: opus('high'), critic });
 // opus high and its reviewer: 3 + 3/5 for each unit of size, so an L weighs 14.4.
 const TABLE = [part('A', 'M'), part('B', 'L', opus('xhigh')), part('C', 'L', opus('xhigh'))];
+const CHEAP = { what: 'a row lower', loses: 'a little' };
 const CHEAPER = [
-  { name: 'cheaper 1', parts: { B: { implementer: opus('high') }, C: { implementer: opus('high') } } },
-  { name: 'cheaper 2', parts: { B: { implementer: opus('medium') }, C: { implementer: opus('low') } } },
+  { ...CHEAP, name: 'cheaper 1', parts: { B: { implementer: opus('high') }, C: { implementer: opus('high') } } },
+  { ...CHEAP, name: 'cheaper 2', parts: { B: { implementer: opus('medium') }, C: { implementer: opus('low') } } },
 ];
 /** So many runs of a repo that each spent `usd` for each unit of weight, their coordinator at the rest of the default. */
 const past = (n, usd = 5, more = {}) => Array.from({ length: n }, (_, i) => ({ run: `r${i}`, at: `2027-02-0${i + 1}T00:00:00Z`, usd: usd * 100, weight: 100, restUsd: null, hours: null, plan: 'Ultra', ...more }));
@@ -103,9 +104,9 @@ test('the estimate is the weight by the repo\'s USD per weight, plus the coordin
   assert.equal(r.versions[0].verdict, 'fits');
   assert.equal(r.options, null);
   assert.deepEqual(r.versions.map((v) => v.savesPercent), [undefined, 29, 41]);
-  assert.match(r.line, /^Spend: 9 % \(between 6 and 18\) of your week on Ultra, other chats not counted\. You are at 40 % and 30 % \(Fable\); they reset on .*It fits\.$/);
+  assert.match(r.block[0], /^Spend: 9 % \(between 6 and 18\) of your week on Ultra, other chats not counted\. You are at 40 %; it resets on [^.]*\. It fits\.$/);
   assert.deepEqual([r.spend.version, r.spend.ifShort, r.spend.payCredits, r.spend.basis.usdPerWeight, r.spend.versions.length], ['recommended', 'cheaper', false, 5, 2]);
-  assert.deepEqual(r.say, {});
+  assert.deepEqual(r.spend.notes, []);
 });
 
 test('the range: the low end is rounded down, the high one to the nearest, and what is spent is never 0', () => {
@@ -114,47 +115,48 @@ test('the range: the low end is rounded down, the high one to the nearest, and w
 
 test('a repo with no run says so, and the cheaper versions still say what they save', () => {
   const r = propose({}, []);
-  assert.match(r.line, /^With no earlier run in this repo, the spend cannot be estimated\. You are at 40 %/);
+  assert.match(r.block[0], /^Spend: with no earlier run in this repo, it cannot be estimated\. You are at 40 %/);
   assert.deepEqual(r.versions.map((v) => [v.usd, v.verdict]), [[null, null], [null, null], [null, null]]);
   assert.deepEqual(r.versions.slice(1).map((v) => v.savesPercent), [29, 41]);
+  assert.match(r.block[1], /^cheaper 1 · a row lower: 29 % less than the table\. What it risks: a little\.$/);
   assert.equal(r.options, null);
   assert.equal(r.spend.basis.usdPerWeight, null);
   // A run whose transcripts are gone is no run to estimate with.
-  assert.match(propose({}, past(2, 5, { usd: null })).line, /^With no earlier run/);
+  assert.match(propose({}, past(2, 5, { usd: null })).block[0], /^Spend: with no earlier run/);
 });
 
 test('with fewer than 3 runs it never surely fits, and says how many it stands on; its options wait for figures that do not fit', () => {
   const one = propose({}, past(1));
   assert.equal(one.versions[0].verdict, 'tight');
-  assert.equal(one.say['few-runs'], 'estimated with 1 run');
-  assert.match(one.line, /with so few runs behind them it is not sure\.$/);
+  assert.match(one.block[0], /It fits, estimated with 1 run\.$/);
   assert.equal(one.options, null);
-  assert.equal(propose({}, past(2)).say['few-runs'], 'estimated with 2 runs');
-  assert.deepEqual([propose({}, past(3)).versions[0].verdict, propose({}, past(3)).say['few-runs']], ['fits', undefined]);
+  assert.match(propose({}, past(2)).block[0], /It fits, estimated with 2 runs\.$/);
+  assert.equal(propose({}, past(3)).versions[0].verdict, 'fits');
+  assert.match(propose({}, past(3)).block[0], /It fits\.$/);
 });
 
 test('an unknown plan, or get_usage not read: the USD with no per cent, and it is said', () => {
   const team = propose({ usage: account({ plan: 'Team' }) });
   assert.equal(team.versions[0].usd.mid, 275);
   assert.deepEqual([team.versions[0].week, team.versions[0].verdict, team.options], [null, null, null]);
-  assert.match(team.say['unknown-plan'], /no figure for the plan Team/);
-  assert.match(team.line, /^Spend: about 275 USD \(between 192 and 522\) at the API price; its per cent of your week is not known\.$/);
+  assert.match(team.spend.notes[0], /no figure for the plan Team/);
+  assert.match(team.block[0], /^Spend: about 275 USD \(between 192 and 522\) at the API price; its per cent of your week is not known\.$/);
   for (const usage of [undefined, null, { plan: { status: 'unavailable' } }, { plan: { status: 'not_applicable' } }]) {
     const none = propose({ usage });
     assert.deepEqual([none.versions[0].usd.mid, none.versions[0].week], [275, null]);
-    assert.match(none.say['no-usage'], /could not be read/);
+    assert.match(none.spend.notes[0], /could not be read/);
   }
-  assert.match(propose({ usage: account({ week: null }) }).say['no-usage'], /week's counter/);
+  assert.match(propose({ usage: account({ week: null }) }).spend.notes[0], /week's counter/);
 });
 
 test('what is estimated is called so: Max, Pro, Sonnet; the 5-hour limit; the credits', () => {
   const max = propose({ parts: [part('A', 'M'), part('B', 'L', opus('xhigh'), FABLE), part('C', 'L', opus('xhigh'))], usage: account({ plan: 'max', credits: true }) });
-  assert.match(max.say.estimated, /Fable's share on Max/);
-  assert.match(max.say['five-hour'], /5-hour/);
-  assert.match(max.say['credits-on'], /credits/);
+  assert.match(max.spend.notes[0], /Fable's share on Max/);
+  assert.match(max.block[0], /5-hour/);
+  assert.match(max.block.at(-1), /if none does, or at 90 % of the week, I wait for the reset before starting another part\. .* the app charges credits\.$/);
   const pro = propose({ parts: [part('A', 'M', { model: 'sonnet', effort: 'high' }), part('B', 'L', opus('xhigh'), FABLE), part('C', 'L', opus('xhigh'))], usage: account({ plan: 'Pro', fable: null }) });
-  assert.match(pro.say.estimated, /the week of Pro.*Sonnet and Haiku/);
-  assert.match(pro.say['fable-not-in-plan'], /does not include Fable/);
+  assert.match(pro.spend.notes.join('; '), /the week of Pro.*Sonnet and Haiku/);
+  assert.match(pro.block[0], /does not include Fable/);
   assert.equal(pro.versions[0].fable, null);
 });
 
@@ -170,24 +172,24 @@ test('the promotion halves what a use takes until its date, and only the part of
 test('Fable counts in the week and in its own limit, by the weight of its rows; none in a table without it', () => {
   assert.equal(propose().versions[0].fable, null);
   const parts = [part('A', 'M'), part('B', 'L', opus('high'), FABLE)];
-  const r = propose({ parts, versions: [{ name: 'cheaper 1', parts: { B: { critic: opus('high') } } }] });
+  const r = propose({ parts, versions: [{ ...CHEAP, name: 'cheaper 1', parts: { B: { critic: opus('high') } } }] });
   // Its Critic: 4 × 10.5 / 5 = 8.4 of weight, 42 USD.
   assert.equal(r.versions[0].fableUsd, 42);
   assert.deepEqual(r.versions[0].fable.total, { low: 4, mid: 7, high: 13 });
   assert.equal(r.versions[0].week.total.mid, Math.round((30 * 5 * 1.09 - 42) / 29.5 + 42 / 12));
   assert.equal(r.versions[1].fable, null);
-  assert.match(r.line, /and 7 % \(between 4 and 13\) of Fable's limit/);
+  assert.match(r.block[0], /and 7 % \(between 4 and 13\) of Fable's limit/);
   // Its own limit alone does not turn the run's verdict; its rows have a reserve, and at 100 % they already run on it.
   const short = propose({ parts, versions: [], usage: account({ fable: 95 }) });
   assert.deepEqual([short.versions[0].verdict, short.versions[0].fable.verdict], ['fits', 'no']);
-  assert.match(short.line, /It fits\. Fable's own limit does not reach: its rows then run on their reserve\.$/);
+  assert.match(short.block[0], /It fits\. Fable's own limit does not reach: its rows then run on their reserve\.$/);
   assert.equal(propose({ parts, versions: [], usage: account({ fable: 100 }) }).versions[0].fableUsd, 0);
 });
 
 test('the final review on Fable, its first round too, is said and not counted', () => {
-  assert.match(propose({ finalReview: FABLE }).say['final-review-on-fable'], /not measured/);
-  assert.match(propose({ finalReview: { ...opus('high'), firstRound: FABLE } }).say['final-review-on-fable'], /not measured/);
-  assert.equal(propose({ finalReview: opus('high') }).say['final-review-on-fable'], undefined);
+  assert.match(propose({ finalReview: FABLE }).block[0], /not measured/);
+  assert.match(propose({ finalReview: { ...opus('high'), firstRound: FABLE } }).block[0], /not measured/);
+  assert.doesNotMatch(propose({ finalReview: opus('high') }).block[0], /final review/);
   assert.deepEqual(propose({ finalReview: FABLE }).versions, propose().versions);
 });
 
@@ -197,7 +199,7 @@ test('the reset splits the spend: in an hour nearly all goes after it, in six da
   assert.deepEqual([soon.week.before.usd, soon.week.before.mid, soon.week.after.mid, soon.verdict], [11.5, 1, 9, 'fits']);
   const far = propose({ usage }, past(5), before(6 * 24)).versions[0];
   assert.deepEqual([far.week.before.mid, far.week.after, far.verdict], [9, null, 'no']);
-  assert.match(propose({ usage }, past(5), before(1)).line, /Before the reset, 1 % .* with 3 % left; after it, 9 % /);
+  assert.match(propose({ usage }, past(5), before(1)).block[0], /Before the reset, 1 % .* with 3 % left; after it, 9 % /);
 });
 
 test('when it is tight or does not fit: what is cheaper, the parts of now, the wait, the credits and a saved reset', () => {
@@ -217,6 +219,31 @@ test('when it is tight or does not fit: what is cheaper, the parts of now, the w
   assert.equal(tight.versions[0].verdict, 'tight');
   assert.deepEqual(tight.options.cheaper, [{ name: 'cheaper 2', verdict: 'fits' }]);
   assert.equal(tight.spend.ifShort, 'cheaper');
+  // The version chosen brings the state's fields with it: what went on knowing it did not fit now has a way down.
+  assert.deepEqual(none.versions[2].pick['spend.version'], 'cheaper 2');
+  const down = propose({ usage: account({ week: 78 }) }, past(5), before(100));
+  assert.deepEqual([down.spend.ifShort, down.versions.map((v) => v.pick?.['spend.ifShort'])], ['cheaper', [undefined, 'cheaper', 'cheaper']]);
+});
+
+test('the block: a line for the spend and one for each cheaper version when it fits; the ways out only when it may not', () => {
+  const fits = propose().block;
+  assert.equal(fits.length, 3);
+  assert.match(fits[1], /^cheaper 1 · a row lower: 2 % less of your week\. What it risks: a little\.$/);
+  assert.match(fits[2], /^cheaper 2 · .* If it stops fitting half way, the parts left take the first cheaper one that fits\.$/);
+  for (const l of fits) assert.doesNotMatch(l, /weight|median|USD|\br\d\b/);
+  // Little of the week is still a saving.
+  assert.match(propose({}, past(5, 0.5)).block[1], /: under 1 % less of your week\./);
+  assert.deepEqual(propose({ versions: [] }).block.slice(1), ['No cheaper version keeps what the parts need.']);
+  const none = propose({ usage: account({ week: 97 }) }, past(5), before(100)).block;
+  assert.equal(none.length, 4);
+  assert.equal(none[3], 'To make it fit: «A now», the rest after the reset; «launch it after the reset»; or a saved limit reset, if you have one: I cannot see it. Launched as it is, the limit stops it on the way and it goes on after the reset.');
+  assert.doesNotMatch(none[2], /half way/);
+  assert.match(propose({ usage: account({ week: 88 }) }).block[3], /^To make it fit: «cheaper 2» \(it fits\);/);
+  const paid = propose({ usage: account({ week: 97, credits: true }) }, past(5), before(100)).block;
+  assert.match(paid[3], /«launch, and pay with credits», about \d+ USD \(up to \d+\)/);
+  assert.match(paid[4], /^If it stops fitting half way, the parts left take a cheaper version that fits; if none does, or at 90 % of the week, I wait/);
+  // With nothing to estimate by, 90 % still holds what nobody approved to pay.
+  assert.match(propose({ usage: account({ credits: true }) }, []).block.at(-1), /^At 90 % of the week, I wait for the reset/);
 });
 
 test('what the table cannot mean is refused, and says which row', () => {
@@ -224,9 +251,10 @@ test('what the table cannot mean is refused, and says which row', () => {
   refuses({ parts: [] }, /"parts" is the table/);
   refuses({ parts: [{ ...part('A', 'M'), size: undefined }], versions: [] }, /part A: "size" is S, M or L/);
   refuses({ parts: [part('A', 'M', { model: 'gpt', effort: 'high' })], versions: [] }, /part A, implementer: "gpt"/);
-  refuses({ versions: [{ name: 'x', parts: { Z: {} } }] }, /no part Z/);
-  refuses({ versions: [{ name: 'x', parts: { B: { reviewer: null } } }] }, /never takes a review out/);
-  refuses({ versions: [{ name: 'x', parts: { A: { implementer: opus('xhigh') } } }] }, /x is not cheaper/);
+  refuses({ versions: [{ ...CHEAP, name: 'x', parts: { Z: {} } }] }, /no part Z/);
+  refuses({ versions: [{ name: 'x', parts: { B: { implementer: opus('high') } } }] }, /what it risks losing/);
+  refuses({ versions: [{ ...CHEAP, name: 'x', parts: { B: { reviewer: null } } }] }, /never takes a review out/);
+  refuses({ versions: [{ ...CHEAP, name: 'x', parts: { A: { implementer: opus('xhigh') } } }] }, /x is not cheaper/);
 });
 
 test('the weight is the rule of models.md: the size by the implementer and a fifth of each reader, Haiku by its size', () => {
