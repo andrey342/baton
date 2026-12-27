@@ -22,7 +22,7 @@ const MAP = {
     bold: ['Loading this skill', 'Every event is three calls', 'The state is written only by STATE', 'What an automated turn never asks for',
       ['The app\'s calls on a session carry session from the first one', 'The app\'s calls on a session'],
       'The result block', 'A shared session', 'A result already handled', ['Reconciling with the app\'s list', 'Reconciling'],
-      'The watchdog', 'Nothing new', 'The row\'s model', 'Logging findings', 'Every decision and escalation', 'The message quota',
+      'The watchdog', 'Nothing new', 'The row\'s model', 'Logging findings', 'Every decision and escalation', 'The inbox', 'The inbox first', 'The message quota',
       'Escalating', 'Settled answers', 'A lesson is written as a class'],
     points: [],
   },
@@ -216,7 +216,7 @@ const ROWS = [
   ['a row of it on Fable', 'start.md'],
   ["what takes a Fable row's place", 'start.md'],
   ['`pause` before a part', 'below'], ['`pause` with `inside`', 'below'],
-  ['stopped twice or gone', 'stops.md'], ['the run folder not writable', 'stops.md'], ['a part whose own result is', 'stops.md'], ['a part whose Critic rounds ran out', 'stops.md'],
+  ['stopped twice or gone', 'stops.md'], ['the run folder not writable', 'stops.md'], ['a part whose own result is', 'stops.md'], ['a part whose Critic or audit rounds ran out', 'stops.md'],
   ['a start the app refused', 'start.md'], ["a check of a part's `done`", 'done.md'], ['a message the app refused', '/baton:event'],
   ['something lost after a wait', 'resume.md'], ['`blocked` with `findings`', 'below'], ['in the final review', 'deliver.md'],
   ['in a step of the close', 'close.md'], ['by a hook', 'start.md'], ['a branch that diverged', 'reopen.md'],
@@ -442,4 +442,40 @@ test("what the usage limit's texts say and no other test held (review round 13 o
   assert.match(texts['resume.md'], /`paused\.waiting` is its own question\*\* \([^\n]*a `noResult`, the findings register's own, whose question is of the register alone/);
   assert.match(texts['resume.md'], /passed over here, and the findings register's own, asked beside the phase's message\)/);
   assert.match(skill, /`--person` at «sigue», `--app-continue` at the app's own message/);
+});
+
+test('the inbox: written while a session works, read at three moments, and what it lacks goes to it when its turn ends, whatever the result (D-116)', () => {
+  const skill = texts['SKILL.md'], rules = read('prompts/implementer.md');
+  assert.match(skill, /\*\*`isRunning: true`\*\*: nothing is sent\. The message is entry `<n>` of `workerRunDir\/inbox-<X>\.md`[^\n]*with `part` and `inboxSent: <n>` and no `sent`/);
+  assert.match(skill, /When it is lower than `inboxSent`, or the turn ended with no such line, or with no result, the entries after it are this event's message/);
+  assert.match(skill, /With `inboxUnread` for the part whose turn ended: its entries go to it now/);
+  assert.match(rules, /\*\*before each commit, before each review, Critic or audit round \(the final review's too\), and last of all before you save the block that ends the turn\*\*/);
+  assert.match(rules, /^inbox: <n> /m);
+  assert.match(texts['done.md'], /A `done` whose `inbox` is lower than the part's `inboxSent` is not one/);
+  assert.match(read('skills/status/SKILL.md'), /messages in its inbox, not read yet/);
+});
+
+test('the limit of an audit goes from the plan and the profile to the state, the brief and the session, and past it the part is blocked by one reason (D-116)', () => {
+  const run = read('skills/run/SKILL.md'), rules = read('prompts/implementer.md'), stops = texts['stops.md'];
+  assert.match(read('templates/plan.md'), /^ {2}auditRounds=\d/m);
+  assert.equal(JSON.parse(read('templates/baton.json')).auditRoundLimit, 3);
+  assert.equal(JSON.parse(read('templates/state.json')).auditRoundLimit, 3);
+  assert.match(read('templates/brief.md'), /\{\{auditRoundLimit\}\} rounds of an audit/);
+  assert.match(run, /`\{\{auditRoundLimit\}\}` \(the state's/);
+  assert.match(rules, /`reason: audit rounds exhausted`/);
+  assert.match(stops, /\*\*blocked on exhausted audit rounds\*\*[^\n]*`reason: audit rounds exhausted`/);
+  assert.match(stops, /\*\*one audit round more, without a replan\*\*[^\n]*`extraAuditRounds`/);
+});
+
+test('a criterion «no X» asks for its sweep where it is written, weighed, done and reviewed (D-116)', () => {
+  for (const f of ['skills/plan/SKILL.md', 'templates/plan.md', 'prompts/models.md', 'prompts/implementer.md', 'agents/reviewer.md']) assert.match(read(f), /sweep/, f);
+});
+
+test('a later round loads the skills of what changed, and still reads the whole diff (D-116)', () => {
+  const reviewer = read('agents/reviewer.md');
+  assert.match(reviewer, /A later round loads those that match a file changed since the last review of the part that names the skill/);
+  assert.match(reviewer, /`Head: <repo> <commit>`, one line per repo/);
+  assert.match(reviewer, /Fewer skills never means fewer files/);
+  assert.match(texts['SKILL.md'], /--skills '<the reviewer row's repoSkills, as JSON in one line>'/);
+  assert.match(read('skills/run/SKILL.md'), /in `repoSkills`: `\[\{ "repo", "skills", "paths" \}\]`/);
 });
