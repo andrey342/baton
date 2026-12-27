@@ -230,7 +230,7 @@ Opened ahead: B and C: their sessions open now and wait for their start; each ho
 Quota: all models 44 %, Fable 71 % (resets Mon 21:00). B's Critic is on Fable: if its meter reaches 100 % first, it runs on Opus high, the model that wrote B, and the reader on another model is lost.
 Weight: B is ~71 % of the plan; its Critic on Opus high would save ~21 %, Sonnet high as its implementer ~12 %.
 This chat is at medium and C asks for high: with your «yes» I raise it, and the app will ask you for one click. If you raise it first in the selector, there is no click. If you say you are leaving, I don't raise it and C runs at medium. «C at medium» works too.
-Your «yes» includes: starting each part without asking you, the pause before B (it asks nothing of you), closing the run's sessions that aren't working if memory runs short, going on in this chat with a subagent if the app won't open a session, and picking it up alone when your limit resets, if it reaches it and the app is still open.
+Your «yes» includes: starting each part without asking you, the pause before B (it asks nothing of you), closing idle sessions of the run if memory runs short, going on in this chat with a subagent if the app won't open a session, and picking it up alone when your limit resets, if it reaches it and the app is still open.
 Will stop you, planned: the pause before C (choose the retention period, ~14:30).
 Unplanned: I write to you if a part asks something only you decide, if it runs out of review rounds, or if something fails twice.
 In words too: «no subagent», «ask me at the pauses».

@@ -560,7 +560,7 @@ test('with the yes that names the subagent no refusal of a start stops the run, 
   // The machine check counts the sessions opened ahead as the run's to free, after the rest.
   assert.match(start, /Below, the sessions opened ahead, one at a time[^\n]*`set` `\{ "openAhead": <the sessions opened ahead that are left, but for <part>'s> \}`/);
   assert.match(start, /A session opened ahead whose part has not started is too \(D-114\), but never <part>'s own, and after all the others/);
-  for (const [f, said] of [['skills/event/archive.md', /the machine check alone may free one/], ['prompts/supervisor.md', /- \*\*Yes:\*\*[^\n]*the ones opened ahead whose part has not started/], ['skills/run/SKILL.md', /`machine-environment`, «cerrar sesiones del run que no trabajan si falta memoria»/]]) assert.match(read(f), said, f);
+  for (const [f, said] of [['skills/event/archive.md', /the machine check alone may free one/], ['prompts/supervisor.md', /- \*\*Yes:\*\*[^\n]*the ones opened ahead whose part has not started/], ['skills/run/SKILL.md', /closing idle sessions of the run if memory runs short,[\s\S]*`machine-environment`, «cerrar sesiones del run que no trabajan si falta memoria»/]]) assert.match(read(f), said, f);
 });
 
 test('a later baton beside this one is loaded, and said once when the app has not restarted (19, D-114)', () => {
