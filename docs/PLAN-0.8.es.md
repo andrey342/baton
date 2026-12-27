@@ -44,14 +44,15 @@ baton: mode=normal delivery=pr base=main
   Más barata 1 · implementadores en high: un 22 % menos. Pierde entre 0 y 5 puntos en las pruebas públicas.
   Más barata 2 · además, los Critics en Opus: un 40 % menos. Pierde el segundo lector de otro modelo.
   Si a mitad del run deja de caber, sigo con la más barata 1 en las partes que falten.
-  Este chat está en high y B pide xhigh: con tu «sí» lo subo, y la app te pedirá un clic. Si lo subes tú antes en el selector, no hay clic.
+  Este chat está en high y B pide xhigh («Extra» en el selector): con tu «sí» lo subo, y la app te pedirá un clic. Si lo subes tú antes en el selector, no hay clic. Si dices que te vas, no lo subo y B irá en high. También vale «baja B a high».
   Tu «sí» incluye: arrancar cada parte sin preguntarte, la pausa antes de D (no te pide nada), liberar memoria del run, seguir en este chat con un subagente si la app no deja abrir una sesión, y retomarlo solo cuando se reinicie tu límite, si lo alcanza y la app sigue abierta.
-  Te parará, previsto: la pausa antes de C (elegir el diseño) y publicar en `frontend`.
-  Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas o si algo falla dos veces.
+  Te parará, previsto: la pausa antes de C (elegir el diseño, ~14:30) y publicar en `frontend`.
+  Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión o si algo falla dos veces.
+  También vale con palabras: «sin subagente», «pregúntame en las pausas».
   ¿Lanzo con esta tabla?
   ```
 
-  Dos botones con `wrap_up`: «Sí, lanza» y, si hay versión más barata, «La más barata 1»; si no la hay, «Quiero cambiar algo». Lo demás va con palabras («la barata 2», «baja B a high», «sin subagente», «espera al reinicio»), y la última línea dice dos o tres. La pregunta va al final del turno, con la tabla a la vista, nunca en un diálogo que la tape. `AskUserQuestion` queda solo para las preguntas abiertas sin valor por defecto.
+  Con un solo repo, «publicar la PR» en lugar de su nombre. Dos botones con `wrap_up`: «Sí, lanza» y, si hay versión más barata, «La más barata 1»; si no la hay, «Quiero cambiar algo». Lo demás va con palabras («la barata 2», «baja B a high», «sin subagente», «espera al reinicio»), y la línea de antes de la pregunta dice dos o tres. La pregunta va al final del turno, con la tabla a la vista, nunca en un diálogo que la tape. `AskUserQuestion` queda solo para las preguntas abiertas sin valor por defecto.
   - Los scripts corren antes de escribir la tabla, en su propio mensaje, y la tabla sale con lo que dicen. Un `--dry-run` calcula lo mismo sin escribir estado ni historial.
   - Una hoja añadida (`/baton:run --addendum`) lleva el mismo bloque, con lo de sus partes solas: el evento `addendum` imprime lo mismo que `propose`.
   - Un botón de versión más barata, o un cambio que solo baja o quita, dicho junto con un «sí» («sí, pero B a high»), es `revise` y `approve` en el mismo turno, y se lanza. Un cambio sin «sí», o que sube el gasto, enseña la tabla otra vez, como hoy.
