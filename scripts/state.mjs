@@ -1596,7 +1596,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
     const byChat = (s.sessions === 'per-plan' ? s.parts : [part]).find((p) => isObj(p.subagent));
-    if (given.id && byChat) throw new StateError(`part ${byChat.id} is at work in a subagent of this chat ("subagent": step "${byChat.subagent.step}", id ${byChat.subagent.id ?? 'not written yet'}), and two on one part would commit on the same branch: no session takes it while that field is set. After a cut, its id gets a message ("After a cut" in ${PLUGIN}/skills/event/subagent.md); once it has ended, and nothing of it follows, "subagent": null in an event before this one`);
+    if (byChat && (given.id || ev.subagent !== null)) throw new StateError(byItsSubagent(byChat));
     // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
     // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
     const how = isObj(ev.trace) ? ev.trace.start : null;
@@ -1790,6 +1790,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       if (!isObj(fields)) throw new StateError(`"parts.${id}" is an object of "dotted.path": value`);
       if ('status' in fields && fields.status !== 'done' && endedPart(part) && atLeast(s.pluginVersion, '0.7.0')) throw new StateError(`part ${id} ended at ${part.doneAt} and stays "done", not "${fields.status}": ${STAYS_DONE}`);
       const before = sessionIdOf(part);
+      // The first write of a replacement comes before its start, so it is refused here, before a session goes out (D-114).
+      if (isObj(part.subagent) && ev.subagent !== null && ('session' in fields || 'session.id' in fields)) throw new StateError(byItsSubagent(part));
       for (const [k, v] of Object.entries(fields)) {
         guard(k, PART_PROTECTED, `"parts.${id}"`);
         setPath(part, k, v);
@@ -2014,6 +2016,9 @@ function applySubagent(s, ev, now) {
   if (id !== null && !readsOnly(part.subagent.step) && (part.inboxSent ?? 0) > (part.inbox ?? 0)) part.inbox = part.inboxSent;
 }
 
+/** Why no session takes a part, or is about to: a subagent of this chat has it (D-114). */
+const byItsSubagent = (part) => `part ${part.id} is at work in a subagent of this chat ("subagent": step "${part.subagent.step}", id ${part.subagent.id ?? 'not written yet'}), and two on one part would commit on the same branch: no session takes it, and none starts for it, while that field is set. After a cut, its id gets a message ("After a cut" in ${PLUGIN}/skills/event/subagent.md). To give the part to another, TaskStop with that id, then "subagent": null, in an event before this one or beside a "session" with "id": null ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md)`;
+
 /** A part not started whose session was opened ahead (D-92). */
 const openedAhead = (part) => isObj(part) && part.status === 'pending' && typeof part.session?.openedBy === 'string';
 
@@ -2061,8 +2066,8 @@ function heldNow(before, ev) {
   return [ev.set?.['paused.held'], ev.set?.paused?.held, ev.push?.['paused.held']].flatMap(list).filter((h) => isObj(h) && h.part && !old.has(JSON.stringify(h))).map((h) => h.part);
 }
 
-/** The parts whose result this event decides: its `done`, `resultAt` in its `parts`, a result a pause holds, or `current`, whose phase it moves on. */
-const decidedParts = (before, ev) => new Set([...heldNow(before, ev), ...(ev.event === 'done' ? [ev.part] : []), ...(phaseDecided(before, ev) ? [before.current] : []), ...Object.entries(isObj(ev.parts) ? ev.parts : {}).filter(([, f]) => isObj(f) && f.resultAt).map(([id]) => id)]);
+/** The parts whose result this event decides: its `done`, `resultAt` in its `parts`, a result a pause holds, `current`, whose phase it moves on, or a step in a subagent, written once the one before it ended (D-114). */
+const decidedParts = (before, ev) => new Set([...heldNow(before, ev), ...(ev.event === 'done' || isText(ev.subagent?.step) ? [ev.part] : []), ...(phaseDecided(before, ev) ? [before.current] : []), ...Object.entries(isObj(ev.parts) ? ev.parts : {}).filter(([, f]) => isObj(f) && f.resultAt).map(([id]) => id)]);
 
 /** Whether this event ends a wait on a session's silence by the result it decides, and not by a `waiting` of its own. */
 const endsSilence = (before, ev) => silentPart(before) !== null && decidedParts(before, ev).has(silentPart(before)) && !writesWaiting(ev);
@@ -2699,7 +2704,7 @@ const askSet = (state, wait) => (state.status === 'paused'
   : `"set": { "status": "waiting", "waiting": ${wait} }`);
 
 /** The escalation of a session's silence, with the exact wait (D-109). */
-const escalateSilence = (state, id, says) => `send no other. Escalate, with the session's link, its last words and the buttons «Start a new session for ${id}» / «I'll look at it» ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md), in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "blocked", "part": "${id}", "noResult": true, "question": "Part ${id}'s session ${says} without a result. Start a new session for it, or will you look at it?", "push": "$now" }`)}, the question in the conversation's language.`;
+const escalateSilence = (state, part, says) => { const [{ id, subagent }, here] = [part, isObj(part.subagent)]; return `send no other. Escalate, with ${here ? 'its last words and the buttons «Stop it and start again»' : `the session's link, its last words and the buttons «Start a new session for ${id}»`} / «I'll look at it» ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md), in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "blocked", "part": "${id}", "noResult": true, "question": "${here ? `The subagent of this chat that does part ${id} (${subagent.step}) ${says} without a result. Stop it and start again` : `Part ${id}'s session ${says} without a result. Start a new session for it`}, or will you look at it?", "push": "$now" }`)}, the question in the conversation's language.`; };
 
 /** The message a turn end asks for, and what is written with it. */
 const sendNow = (part, message, row) => `in this turn, SendMessage to ${part.subagent?.id ? `the subagent that does this step (${part.subagent.id})` : 'the part\'s session'}: "${message}" With it, STATE "update" with "part": "${part.id}", "sent": 1, "rows": 1 and no "wake" (this turn end is counted), and one decisions.md row, in place of the quiet one: "obs: ${row}".`;
@@ -2779,7 +2784,7 @@ function monitorWaitOf(state, part, at) {
       : !over
         ? `work of the session's own runs: answer and escalate nothing. The silence ends at ${w.askedAt ? '' : `the turn end ${MONITOR_WAIT_MAX} in a row, or at `}the first ${minutes} minutes after "since".`
       : w.askedAt
-        ? `${minutes} minutes of that line since "since", and the message to go on in the foreground went out already ("askedAt"): ${escalateSilence(state, part.id, `has said for ${minutes} minutes that its own work still runs,`)}`
+        ? `${minutes} minutes of that line since "since", and the message to go on in the foreground went out already ("askedAt"): ${escalateSilence(state, part, `has said for ${minutes} minutes that its own work still runs,`)}`
         : `the silence is over: ${sendNow(part, `baton · part ${part.id}: go on, in the foreground: wait for that work inside your turn, with a command that blocks until it ends, never with the turn ended (rule 9 of implementer.md), and end with your baton-result block.`, `${w.n} turn ends with its own work running; told to go on in the foreground`)}`,
   };
 }
@@ -2808,8 +2813,8 @@ function noBlockOf(state, part, at) {
       : quiet
         ? `${w.asked} message(s) sent to a session opened ahead, whose part has not started: send nothing and escalate nothing, since nothing waits on it. The quiet row of "Turn ends that need no reads" in /baton:event; its start message opens its next turn, and the count starts again there.`
       : over
-        ? `${w.n} turn ends in a row with no result, and it was asked for one, the first time at ${w.askedAt}: ${escalateSilence(state, part.id, `has ended ${w.n} turns in a row`)}`
-        : `${recent ? `the last message went out under a minute ago, so this may be the end of a turn that had not read it. Call get_session for that session. With "isRunning": true, send nothing: the quiet row of "Turn ends that need no reads" in /baton:event, and no more. Idle, it stopped after that message: ` : ''}${sendNow(part, /^(?:review|critic|audit)\b/.test(part.subagent?.step) ? `baton · part ${part.id}: your answer came without its review. Give it whole, from its \`Verdict:\` line on.` : `baton · part ${part.id}: end your turn with the baton-result block and save it as \`<the result file's name>\`. ${line}`, `turn end ${w.n} in a row with no result; asked for the block`)}`,
+        ? `${w.n} turn ends in a row with no result, and it was asked for one, the first time at ${w.askedAt}: ${escalateSilence(state, part, `has ended ${w.n} turns in a row`)}`
+        : `${recent ? `the last message went out under a minute ago, so this may be the end of a turn that had not read it. ${isObj(part.subagent) ? `Call cli-review.mjs subagent ${part.subagent.id ?? '<its id>'} --model <its row's id>. At exit 3 it is at work again: send nothing,` : 'Call get_session for that session. With "isRunning": true, send nothing:'} the quiet row of "Turn ends that need no reads" in /baton:event, and no more. Idle, it stopped after that message: ` : ''}${sendNow(part, /^(?:review|critic|audit)\b/.test(part.subagent?.step) ? `baton · part ${part.id}: your answer came without its review. Give it whole, from its \`Verdict:\` line on.` : `baton · part ${part.id}: end your turn with the baton-result block and save it as \`<the result file's name>\`. ${line}`, `turn end ${w.n} in a row with no result; asked for the block`)}`,
   };
 }
 
