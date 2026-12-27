@@ -537,6 +537,8 @@ test('a subagent of this chat is a session without a window: one call per piece 
   assert.match(call, /The files that `implementer\.md` names \(results, reviews\) are the work itself, which that chat reads from disk, not a report to it: write them/);
   const notice = text.split('## Its notice and its messages')[1].split('\n## ')[0];
   for (const said of ['by `done.md` whole', 'Any other is no subagent of the run, or one whose work is decided: the quiet writes', '**With a word of the person in the same turn**, what they ask goes first', '`noBlock: true`', 'waits for that review to return']) assert.ok(notice.includes(said), said);
+  // The quiet path is decided before `subagent.md` is read, so it says itself that a subagent has none.
+  assert.match(texts['SKILL.md'], /- \*\*`status: reviewing`\*\* \(41\)[^\n]*of a session, never of a `subagent`/);
   const cut = text.split('## After a cut')[1];
   assert.match(cut, /"baton · sigue: mira `git log` [^"]*"/);
   assert.match(read('prompts/implementer.md'), /`sigue: mira git log …`: you were interrupted/);
