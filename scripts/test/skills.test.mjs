@@ -362,10 +362,14 @@ test('the five rows of the yes are said in one line of the block, and offered no
   assert.match(run, /\*\*Unplanned\*\*, always, whole: «Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión o si algo falla dos veces\.»/);
   // A row that neither the yes nor a delegation covers is said among the planned stops, each with its words.
   const planned = run.split('**Planned:**')[1].split('\n')[0];
-  for (const row of ['next-part', 'subagent-implementer', 'usage-limit-wake']) assert.match(planned, new RegExp(`\`${row}\`(?: \\([^)]*\\))?, «[^»]+`), row);
+  for (const row of ['subagent-implementer', 'usage-limit-wake']) assert.match(planned, new RegExp(`\`${row}\`(?: \\([^)]*\\))?, «[^»]+`), row);
+  // A session the app does not open has one phrase, whichever of the two rows is out.
+  assert.match(planned, /with `next-part` out too, in its place, «[^»]*tarjeta[^»]*»; `next-part` alone, nothing/);
+  // «Pregúntame antes de cada parte» is a pause before each, in the table and after the yes.
+  for (const f of ['skills/run/SKILL.md', 'prompts/supervisor.md']) assert.match(read(f), /`pauseBefore: true` with `pauseStep: "your go-ahead"` in each later part with no step of theirs before it, whether or not it has a pause/, f);
   // The proposal's row ids beside the sentences of `alwaysAsk` outlive the launch, and a table of 0.7 asks for no click.
   assert.match(run, /`authority\.alwaysAsk` stays as the proposal wrote it, with its row ids/);
-  assert.match(run, /a state with no `proposal\.yesIncludes` had a table of 0\.7[^\n]*nothing is called and it goes on as "Still below"/);
+  assert.match(run, /\*\*A table of 0\.7\*\* is one with no `yesIncludes` of its own \(`proposal\.yesIncludes`, or `addendum\.yesIncludes` in an addendum\)[^\n]*nothing is called and it goes on as "Still below"/);
   const files = ['skills', 'prompts'].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true }).map((f) => path.join(d, String(f)))).filter((f) => f.endsWith('.md')).concat('README.md');
   for (const f of files) assert.doesNotMatch(read(f), /[Oo]ffered (?:at the launch|for delegation|, off unless)|Offered, off unless|delegations? (?:the launch )?offer(?:s|ed)|proposal offers|launch offers|buttons before the launch"|Turn on the new rows|Delegate while you are away/, f);
 });
