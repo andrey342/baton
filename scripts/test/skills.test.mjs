@@ -33,7 +33,11 @@ const MAP = {
       'A session for the close\'s work', 'The machine check before a part', 'A prep pause'],
     points: ['Started', 'Failed on its own arguments', 'Ahead of time'],
   },
-  'limit.md': { headings: [], bold: ['The account\'s usage limit'], points: ['Whose limit it is', 'With a phase on', 'What stays unseen until this chat\'s next turn'] },
+  'limit.md': {
+    headings: ['The week\'s wake', 'What is left, at a part\'s change', 'Their words on the spend'],
+    bold: ['The account\'s usage limit'],
+    points: ['Whose limit it is', 'With a phase on', 'What stays unseen until this chat\'s next turn', 'What cancels it', 'The wake\'s turn', 'With the row delegated'],
+  },
   'stops.md': {
     headings: ['A part stopped without a result', 'A question, a block or a failure'],
     bold: ['A file missing from workerRunDir'],

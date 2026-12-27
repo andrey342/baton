@@ -186,6 +186,14 @@ test('Fable counts in the week and in its own limit, by the weight of its rows; 
   assert.equal(propose({ parts, versions: [], usage: account({ fable: 100 }) }).versions[0].fableUsd, 0);
 });
 
+test("with no estimate, Fable's meter is said when its rows may meet its limit", () => {
+  const parts = [part('A', 'M'), part('B', 'L', opus('high'), FABLE)];
+  const line = (fable, more = {}) => propose({ parts, versions: [], usage: account({ fable }), ...more }, []).block[0];
+  assert.match(line(71), /Fable's limit is at 71 %: at 100 % its rows run on their reserve\.$/);
+  assert.match(line(null), /Fable's meter was not given/);
+  for (const l of [line(40), line(71, { parts: TABLE }), propose({ parts, versions: [], usage: account({ fable: 71 }) }).block[0]]) assert.doesNotMatch(l, /limit is at|meter/);
+});
+
 test('the final review on Fable, its first round too, is said and not counted', () => {
   assert.match(propose({ finalReview: FABLE }).block[0], /not measured/);
   assert.match(propose({ finalReview: { ...opus('high'), firstRound: FABLE } }).block[0], /not measured/);

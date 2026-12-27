@@ -343,6 +343,8 @@ function saidOf(input, weight, counters, basis) {
   }
   if ([input.finalReview, input.finalReview?.firstRound].some((r) => familyOf(r?.model) === 'fable')) screen.push('The final review on Fable, not measured, is on top.');
   if (f && f.fable === null && weight.fable > 0) screen.push(`${counters.plan} does not include Fable: only credits pay its rows.`);
+  // With no figure for its share, its meter alone says whether its rows may meet the limit.
+  if (weight.fable > 0 && counters && !(f?.fable && basis.runs > 0) && !(counters.fable?.percent <= 40)) screen.push(counters.fable ? `Fable's limit is at ${counters.fable.percent} %: at 100 % its rows run on their reserve.` : "Fable's meter was not given: if it fills, its rows run on their reserve.");
   if (['Pro', 'Max'].includes(counters?.plan)) screen.push('The 5-hour limit, not in the count, may pause it on the way.');
   return { screen, notes };
 }
