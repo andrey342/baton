@@ -26,9 +26,10 @@
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind. One of the
 // coordinator's whose id a part holds in `subagentIds` did that part, or its phase, with no session (D-114): it counts
 // in the part, its work as the implementer's.
-// A review or Critic round run by `claude -p` on an exact model (D-91) is a process of its own, in none of
-// those transcripts: its USD, from the run's JSON, come from the part's `reviewerUsage` in the state, the
-// entries tagged `cli` (`r2 4.61 USD (claude -p)`), added to the reviewer's or the Critic's role as declared.
+// A review or Critic round run by `claude -p` on an exact model (D-91), or a round of a part's audit by batches run
+// so (`a2`, 14, D-115), is a process of its own, in none of those transcripts: its USD, from the run's JSON, come from
+// the part's `reviewerUsage` in the state, the entries tagged `cli` (`r2 4.61 USD (claude -p)`), added as declared to
+// the reviewer's role, a Critic round's to the Critic's. `claudeP.audits` gives the audits' share apart.
 // Node 18 or later, no dependencies.
 
 import fs from 'node:fs';
@@ -355,7 +356,7 @@ export function usage(state, opts = {}) {
     }
   }
   // The rounds run by `claude -p` (D-91): their USD as the part's result declared them, never in a transcript.
-  const cli = { usd: 0, rounds: [], unmeasured: [] };
+  const cli = { usd: 0, rounds: [], unmeasured: [], audits: { usd: 0, rounds: [] } };
   for (const p of Array.isArray(state.parts) ? state.parts : []) {
     for (const e of Array.isArray(p?.reviewerUsage) ? p.reviewerUsage : []) {
       if (!e || e.cli !== true) continue;
@@ -365,6 +366,7 @@ export function usage(state, opts = {}) {
       for (const b of [roles[kind], partBucket(p.id, kind)]) b.usd += e.usd;
       cli.usd += e.usd;
       cli.rounds.push(name);
+      if (String(e.round).startsWith('a')) { cli.audits.usd += e.usd; cli.audits.rounds.push(name); }
     }
   }
   const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100 });
@@ -380,7 +382,7 @@ export function usage(state, opts = {}) {
     transcripts: transcripts.flatMap((t) => [...new Set(t.stretches.map((x) => x.part))].map((part) => ({ role: t.role, part, file: t.file }))),
     coordinatorFound: transcripts.some((t) => t.role === 'coordinator'),
     partsWithoutTranscript: missing,
-    claudeP: { usd: Math.round(cli.usd * 100) / 100, rounds: cli.rounds, unmeasured: cli.unmeasured },
+    claudeP: { usd: Math.round(cli.usd * 100) / 100, rounds: cli.rounds, unmeasured: cli.unmeasured, audits: { usd: Math.round(cli.audits.usd * 100) / 100, rounds: cli.audits.rounds } },
   };
 }
 

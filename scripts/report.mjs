@@ -346,6 +346,7 @@ export function costBlock(state, u, { planUsage = null, trace = null, traceFile 
   const own = parts.filter((p) => list(p.reviewerUsage).length).map((p) => `${p.id}: ${list(p.reviewerUsage).map(round).join(', ')}`);
   out.push(`- **Each part's own count** (\`reviewer_usage\`; an entry in tokens is that subagent's context at its last turn, not its spend): ${own.join(' · ') || 'none recorded'}`);
   if (u.claudeP.rounds.length) out.push(`- **Rounds run by \`claude -p\`**, in the reviewers' and the Critics' rows: ${usd(u.claudeP.usd)} USD (${u.claudeP.rounds.join(', ')})`);
+  if (u.claudeP.audits.rounds.length) out.push(`- **Audits by batches run by \`claude -p\`**, part of the line above: ${usd(u.claudeP.audits.usd)} USD (${u.claudeP.audits.rounds.join(', ')})`);
   out.push(`- **Your plan's usage** (\`get_usage\`, at the delivery): ${planUsage ? oneLine(planUsage) : 'not read'}`);
   out.push(`- **Trace:** ${trace === null ? 'no events.jsonl' : `\`${traceFile}\`, ${trace} lines: one per event, with what opened it, the part, the decision, the counters and the start or card`}`);
   return out;

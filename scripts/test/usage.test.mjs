@@ -151,24 +151,27 @@ test('the rounds run by claude -p are added from the parts\' reviewerUsage, the 
     { round: 'r2', usd: null, tokens: 41200, cli: false },
     { round: 'r3', usd: null, tokens: null, cli: true },
     { round: 'c1', usd: 3, tokens: null, cli: true },
+    { round: 'a2', usd: 14.1, tokens: null, cli: true },
   ];
   // An Agent round given in USD is already in its subagent's transcript: not added again.
   state.parts[1].reviewerUsage = [{ round: 'r1', usd: 5, tokens: null, cli: false }];
   const before = usage({ ...state, parts: state.parts.map((p) => ({ ...p, reviewerUsage: [] })) }, { projects, coordinatorTitles: ['Lanza el plan demo'] });
   const u = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
-  cents(u.roles.reviewer.usd, 24 + 2);
+  // A round of the audit by batches is the reviewers' (14, D-115).
+  cents(u.roles.reviewer.usd, 24 + 2 + 14.1);
   cents(u.roles.critic.usd, 48 + 3);
-  cents(u.parts.A.reviewer.usd, 24 + 2);
+  cents(u.parts.A.reviewer.usd, 24 + 2 + 14.1);
   cents(u.parts.A.critic.usd, 48 + 3);
   cents(u.parts.B.reviewer.usd, 0);
-  cents(u.total, before.total + 5);
-  assert.deepEqual(u.claudeP, { usd: 5, rounds: ['A r1', 'A c1'], unmeasured: ['A r3'] });
-  assert.deepEqual(before.claudeP, { usd: 0, rounds: [], unmeasured: [] });
+  cents(u.total, before.total + 19.1);
+  assert.deepEqual(u.claudeP, { usd: 19.1, rounds: ['A r1', 'A c1', 'A a2'], unmeasured: ['A r3'], audits: { usd: 14.1, rounds: ['A a2'] } });
+  // A state of 0.7 has none.
+  assert.deepEqual(before.claudeP, { usd: 0, rounds: [], unmeasured: [], audits: { usd: 0, rounds: [] } });
   // The command line reads them from the state file.
   fs.writeFileSync(stateFile, JSON.stringify(state));
   const r = spawnSync(process.execPath, [script, stateFile, '--projects', projects], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(JSON.parse(r.stdout).claudeP.usd, 5);
+  assert.equal(JSON.parse(r.stdout).claudeP.usd, 19.1);
 });
 
 test('the command line prints the JSON, and says the coordinator was not found without its title', () => {

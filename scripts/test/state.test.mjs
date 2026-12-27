@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
-import { applyEvent, applyFile, atLeast, effortsOf, rowDelegated, proposedSince, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, loadedPluginVersion, newerVersion, yesIncludesOf } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, effortsOf, rowDelegated, proposedSince, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, loadedPluginVersion, newerVersion, parseReviewerUsage, yesIncludesOf } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -4562,4 +4562,16 @@ test('a row holds its skills by repo and path, in the shape batches.mjs takes (1
   const errors = (repoSkills) => validateState(applyEvent(runningState(), { event: 'update', parts: { A: { 'reviewer.repoSkills': repoSkills } } }, { now: NOW }), { now: new Date(NOW) });
   for (const ok of [null, [], [{ repo: 'root', skills: ['a'] }, { repo: 'root', skills: ['b'], paths: ['Templates/**'] }]]) assert.deepEqual(errors(ok), []);
   for (const bad of ['a', [{ skills: ['a'] }], [{ repo: 'root', skills: 'a' }], [{ repo: 'root', skills: ['a'], paths: 'x' }]]) assert.match(errors(bad).join(), /^parts\.A\.reviewer\.repoSkills: \[\{ "repo"/, JSON.stringify(bad));
+});
+
+test('reviewerUsage takes a round of the audit by batches that ran by claude -p, and only that (14, D-115)', () => {
+  const at = { rounds: 2, criticRounds: 1, auditRounds: 3 };
+  assert.deepEqual(parseReviewerUsage('r1 1 USD; r2 ?; c1 ?; a2 14.10 USD (claude -p); a3 ? (claude -p)', at).slice(3), [
+    { round: 'a2', usd: 14.1, tokens: null, cli: true }, { round: 'a3', usd: null, tokens: null, cli: true }]);
+  // None is ever missing, but one past the part's rounds does not exist.
+  assert.equal(parseReviewerUsage('r1 1 USD; r2 ?; c1 ?', at).length, 3);
+  assert.throws(() => parseReviewerUsage('r1 1 USD; r2 ?; c1 ?; a4 2 USD (claude -p)', at), /no such round a4/);
+  for (const own of ['a2 14.10 USD', 'a2 41200 tokens', 'a2 ?']) assert.throws(() => parseReviewerUsage(`r1 1 USD; r2 ?; c1 ?; ${own}`, at), /only when it ran by claude -p/);
+  const s = applyEvent(runningState(), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: `${USAGE(1)}; a1 2 USD (claude -p)`, auditRounds: 1 }, { now: NOW });
+  assert.equal(s.parts[0].reviewerUsage.at(-1).round, 'a1');
 });

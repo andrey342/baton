@@ -90,6 +90,19 @@ test('a reopening and its redelivery: the FIX in the cost, the header up to date
   assert.equal(still(l.read()), still(text));
 });
 
+test('an audit run by `claude -p` is shown apart, and a run with none has no such line (14, D-115)', () => {
+  const l = lab();
+  l.run();
+  assert.doesNotMatch(l.read(), /Audits by batches run by/);
+  l.state.parts[0].reviewerUsage.push({ round: 'r2', usd: 1.5, tokens: null, cli: true }, { round: 'a2', usd: 14.1, tokens: null, cli: true });
+  l.write('state.json', JSON.stringify(l.state));
+  assert.equal(l.run().code, 0);
+  const cost = inside(l.read(), 'cost');
+  assert.match(cost, /\*\*Rounds run by `claude -p`\*\*[^\n]* 15\.60 USD \(A r2, A a2\)/);
+  assert.match(cost, /\*\*Audits by batches run by `claude -p`\*\*[^\n]* 14\.10 USD \(A a2\)/);
+  assert.match(cost, /A: [^\n]*a2 14\.10 USD \(claude -p\)/);
+});
+
 test('each kind of `obs:` row is one line, with its count, its parts and an example (7, D-111)', () => {
   const l = lab();
   l.run();

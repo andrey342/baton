@@ -135,11 +135,12 @@ const TRACE_DECISION_MAX = 300;
 // The coordinator's own events, kept apart from the person's `presses` since 0.5 (D-86).
 // `coordinatorEvents` also marks a state that 0.5 started, as `coordinators` marks one of 0.3.1.
 export const COORDINATOR_EVENTS = ['proposal', 'launch'];
-// `reviewer_usage` (D-86): `r<n> <amount>` per review round, `c<n> <amount>` per Critic round,
+// `reviewer_usage` (D-86): `r<n> <amount>` per review round, `c<n> <amount>` per Critic round, `a<n> <amount>` for a
+// round of the audit by batches that ran by `claude -p` (14, D-115; the others are in the transcripts already),
 // the amount `<number> USD`, `<integer> tokens` (the subagent's context at its last turn, as the Agent tool
 // gives it, not what the round spent: D-108), or `?` when the round's result gave none. A round run by
 // `claude -p` on an exact model (D-91) adds ` (claude -p)`: its USD are in no transcript, so usage.mjs adds them.
-const USAGE_ENTRY_RE = /^([rc])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)(\s*\(claude -p\))?$/i;
+const USAGE_ENTRY_RE = /^([rca])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)(\s*\(claude -p\))?$/i;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
 const FUTURE_ALLOWED = new Set(['resumeAt', 'wakeAt']);
@@ -208,11 +209,12 @@ export function isV05(state) {
  * A result's `reviewer_usage` (D-86): `r1 0.84 USD; r2 41200 tokens; c1 ?`, one entry per review
  * round (r1 to r<rounds>) and per Critic round (c1 to c<criticRounds>), each once, separated by `;`.
  * `?` is a round whose result gave no usage: not measured, never 0. A round run by `claude -p` (D-91)
- * ends with ` (claude -p)`, its amount in USD (its JSON's) or `?`. Returns
+ * ends with ` (claude -p)`, its amount in USD (its JSON's) or `?`. `a2 14.10 USD (claude -p)` is round 2 of the part's
+ * audit by batches, only when it ran so: no round of it is ever missing (14, D-115). Returns
  * `[{ round: "r1", usd, tokens, cli }]`, with `usd` and `tokens` null where the entry does not give them.
  */
-export function parseReviewerUsage(text, { rounds = null, criticRounds = 0 } = {}) {
-  const shape = 'r<n> <number> USD | r<n> <integer> tokens | r<n> ?, one per review round, and c<n> for each Critic round, separated by «;», a round run by claude -p followed by «(claude -p)»';
+export function parseReviewerUsage(text, { rounds = null, criticRounds = 0, auditRounds = null } = {}) {
+  const shape = 'r<n> <number> USD | r<n> <integer> tokens | r<n> ?, one per review round, and c<n> for each Critic round, separated by «;», a round run by claude -p followed by «(claude -p)»; and a<n> <number> USD (claude -p) for each round of the audit by batches that ran by claude -p, and only those';
   if (typeof text !== 'string' || !text.trim()) throw new StateError(`"reviewerUsage" is the result's reviewer_usage line: ${shape}`);
   const out = [];
   const seen = new Set();
@@ -227,12 +229,13 @@ export function parseReviewerUsage(text, { rounds = null, criticRounds = 0 } = {
     if (usd === 0 || tokens === 0) throw new StateError(`"reviewerUsage": «${raw}»: 0 is not a measure; a round whose result gave no usage is «${round} ?»`);
     const cli = m[6] !== undefined;
     if (cli && tokens !== null) throw new StateError(`"reviewerUsage": «${raw}»: a round run by claude -p gives the USD of its JSON, or ? when its JSON was lost (D-91)`);
+    if (round.startsWith('a') && !cli) throw new StateError(`"reviewerUsage": «${raw}»: a round of the audit is declared only when it ran by claude -p, with «(claude -p)» after its USD; any other is in the transcripts already, and its entry goes (D-115)`);
     out.push({ round, usd, tokens, cli });
   }
   if (rounds !== null) {
     const want = [...Array.from({ length: rounds }, (_, n) => `r${n + 1}`), ...Array.from({ length: criticRounds }, (_, n) => `c${n + 1}`)];
     const missing = want.filter((r) => !seen.has(r));
-    const extra = [...seen].filter((r) => !want.includes(r));
+    const extra = [...seen].filter((r) => !want.includes(r) && !(r.startsWith('a') && (auditRounds === null || Number(r.slice(1)) <= auditRounds)));
     if (missing.length || extra.length) {
       throw new StateError(`"reviewerUsage" has one entry per round, r1 to r${rounds}${criticRounds ? ` and c1 to c${criticRounds}` : ''}: ${missing.length ? `missing ${missing.join(', ')}` : ''}${missing.length && extra.length ? '; ' : ''}${extra.length ? `no such round ${extra.join(', ')}` : ''}`);
     }
@@ -1693,7 +1696,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     }
     // The result's reviewer_usage, in its fixed shape, one entry per round (D-86); required in a 0.5 state.
     let usage = null;
-    if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
+    if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0, auditRounds: isCount(ev.auditRounds) ? ev.auditRounds : null });
     else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
     // What the coordinator's own two calls of batches.mjs answered (11, D-103), required from 0.6.1 on.
     const checks = checkDoneChecks(ev, part.id, atLeast(s.pluginVersion, '0.6.1'));
