@@ -558,7 +558,11 @@ test('a subagent of this chat is a session without a window: one call per piece 
   for (const said of ['**`id` null**', '**The usage limit** cut it', '**«Para»**', '**«Continúa»**', '**«Stop»**: `TaskStop`', '**What looks at sessions does not look at it**']) assert.ok(cut.includes(said), said);
   // The rest of the texts send there what looks for a session: a resume, a pause, the watchdog, the delivery, the close.
   for (const f of ['SKILL.md', 'answer.md', 'start.md', 'resume.md', 'stops.md', 'close.md', 'limit.md']) assert.match(texts[f], /`subagent\.md`/, f);
-  assert.match(read('skills/status/SKILL.md'), /subagent\.md/);
+  // «¿Cómo va?» looks at it, as at a session: the app kills it and tells nobody, and `subagent.at` alone would say it works.
+  const status = read('skills/status/SKILL.md'), looked = status.split('- **a `subagent`** (D-114)')[1].split('\n\n')[0];
+  for (const said of ['cli-review.mjs" subagent <its id> --model <its row\'s id>', '`calls "<runDir>/state.json" --part <X>`', 'on <`atWork.on`>', '«a result not read yet: "sigue" reads it»', 'and nothing sent since, or the run waiting on the person for it: what `waiting` says, and nothing else', 'the last exception below']) assert.ok(looked.includes(said), said);
+  assert.match(status, /The exceptions are four\.[^\n]*The fourth is \*\*a `subagent` that stopped with no result\*\*: what "After a cut"[^\n]*once in the report/);
+  assert.match(cut, /With its last result handled and nothing sent since, or the run waiting on the person for it: nothing goes to it/);
   // The steps after the first go to the `-steps` session, and to no subagent.
   assert.match(texts['close.md'], /goes before the start and without `sent`\. It is the session of `current` from then on[^\n]* each step is a subagent's call/);
   // What a session does not need, a subagent needs only for a real case: the file stays short.
