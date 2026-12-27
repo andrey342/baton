@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "pluginVersion": "0.7.0",
+  "pluginVersion": "0.8.0",
   "upgrades": [
-    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.7.0", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
+    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.8.0", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
   ],
   "run": "example",
   "plan": "docs/plans/example.md",
@@ -93,8 +93,8 @@
     "plan": "Ultra",
     "basis": {"runs": 5, "usdPerWeight": 5, "rest": 0.09, "pace": 13.625},
     "estimate": {"usd": {"low": 102, "mid": 146, "high": 278}, "week": {"low": 2, "mid": 4, "high": 7}, "fable": {"low": 2, "mid": 4, "high": 7}, "verdict": "fits"},
-    "counters": {"all": {"percent": 51, "resetsAt": "2026-11-02T21:00:00Z"}, "fable": {"percent": 54, "resetsAt": "2026-11-02T21:00:00Z"}},
-    "versions": [{"name": "cheaper 1", "parts": {"P2": {"critic": {"model": "opus", "effort": "high", "skills": [], "reason": "cheaper version: P2's Critic on Opus"}}}, "estimate": {"usd": {"low": 89, "mid": 127, "high": 241}, "week": {"low": 2, "mid": 2, "high": 4}, "fable": null, "verdict": "fits"}}],
+    "counters": {"all": {"percent": 51, "resetsAt": "2026-11-02T21:00:00Z"}, "fable": {"percent": 54, "resetsAt": "2026-11-02T21:00:00Z"}, "credits": false},
+    "versions": [{"name": "the cheaper one", "parts": {"P2": {"critic": {"model": "opus", "effort": "high", "skills": [], "reason": "cheaper version: P2's Critic on Opus"}}}, "estimate": {"usd": {"low": 89, "mid": 127, "high": 241}, "week": {"low": 2, "mid": 2, "high": 4}, "fable": null, "verdict": "fits"}}],
     "accept": null,
     "warnedAt": {}
   },

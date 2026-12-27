@@ -4805,6 +4805,10 @@ test('the state keeps the spend the table said, a part its size, and a wrong fie
   wrong({ accept: undefined }, /^spend\.accept/);
   wrong({ versions: [{ name: 'cheaper 1', parts: { Z: {} } }] }, /"Z" is not a part/);
   wrong({ warnedAt: { all: 'today' } }, /^spend\.warnedAt/);
+  // Whether the credits were on, a reading that failed, and a word up to a part, which has to be one of the run (final review, F-4, F-10).
+  assert.deepEqual(validateState({ ...s, spend: { ...spend, counters: { ...spend.counters, credits: null }, warnedAt: { unread: NOW }, accept: { word: 'credits', resetsAt: '2999-01-01T03:00:00Z', until: 'B' } } }), []);
+  for (const until of ['ZZ', 'b', null]) wrong({ accept: { word: 'credits', resetsAt: '2999-01-01T03:00:00Z', until } }, /^spend\.accept\.until: the part their word holds up to, one of A, B/);
+  wrong({ counters: { ...spend.counters, credits: 'on' } }, /^spend\.counters\.credits/);
   wrong({ basis: { runs: 5 } }, /^spend\.basis/);
   wrong({ counters: { all: { percent: 40, resetsAt: 'Monday' } } }, /^spend\.counters/);
   assert.ok(validateState({ ...s, spend: 'none' }).some((e) => e.startsWith('spend: null, or')));
