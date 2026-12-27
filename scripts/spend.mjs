@@ -499,7 +499,7 @@ export function check(state, answer, { now = Date.now() } = {}) {
   const spend = isObj(state.spend) ? state.spend : null;
   const counters = countersOf(answer, now);
   const parts = list(state.parts);
-  // The launch has its first part `working` before its session starts.
+  // A launch has its first part `working` before its session starts; at a part's change the next one is still pending.
   const next = parts.find((p) => !p.status || p.status === 'pending' || (p.status === 'working' && !p.startedAt)) ?? null;
   const out = { do: 'nothing', why: null, next: next?.id ?? null, takes: null, counters: null, set: {} };
   if (!spend) return { ...out, why: 'the state has no "spend": a run proposed before 0.8, or with no estimate' };
@@ -524,8 +524,9 @@ export function check(state, answer, { now = Date.now() } = {}) {
   else if (said && (pays || !credits)) out.why = pays ? 'the person chose to pay with credits until this reset' : 'the person said to go on until the limit';
   else if (!out.takes) out.why = figure ? 'no figure for this plan' : 'no earlier run to estimate with';
   else if (!isShort(out.takes, week, credits)) out.why = out.takes[credits ? 'high' : 'mid'] > left ? `the week has just started: part ${next.id} would fit no better after another reset` : `part ${next.id} fits: ${out.takes.mid} % of the week, and ${left} % is left`;
-  // The turn of the launch is the person's, the one that opens sessions, and with no credits the limit costs nothing.
-  else if (!credits && parts.every((p) => !p.startedAt)) out.why = `the launch starts part ${next.id} though it does not fit`;
+  else if (/^FIX-/.test(next.id)) out.why = `part ${next.id} is short, and the person asked for it`;
+  // The turn of a launch, an addendum's too, is the person's, the one that opens sessions, and with no credits the limit costs nothing.
+  else if (!credits && next.status === 'working') out.why = `the launch starts part ${next.id} though it does not fit`;
   else {
     out.do = 'wait';
     out.why = `part ${next.id} takes ${out.takes.mid} % of the week, up to ${out.takes.high} %, and ${left} % is left${credits ? ', and nobody chose to pay with credits' : ''}`;

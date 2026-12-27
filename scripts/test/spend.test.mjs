@@ -316,15 +316,16 @@ test('check with the credits on, nobody having chosen them: the high end of the 
   assert.equal(at(running({ history: [] }), { ...on, week: 95 }).do, 'nothing');
 });
 
-/** The launch: the first part `working`, its session not started. */
-const launching = (input, history, now) => { const r = propose(input, history, now); return { r, s: { parts: (input.parts ?? TABLE).map((p, n) => ({ ...p, status: n ? 'pending' : 'working', startedAt: null, session: null })), spend: r.spend } }; };
+/** The launch: the first part `working`, its session not started. An addendum's has the run's own parts before it. */
+const launching = (input, history, now, earlier = []) => { const r = propose(input, history, now); return { r, s: { parts: [...earlier, ...(input.parts ?? TABLE).map((p, n) => ({ ...p, status: n ? 'pending' : 'working', startedAt: null, session: null }))], spend: r.spend } }; };
 
 test('at the launch, a table that says that it fits never waits, and its line says what the first part does (review r2, F-1)', () => {
   const small = [part('A', 'S'), part('B', 'S'), part('C', 'M')];
   let [fits, waits] = [0, 0];
-  for (const parts of [small, TABLE]) for (const credits of [true, false]) for (const hours of [1, 6, 30, 144]) for (let week = 0; week <= 100; week += 1) {
+  const ran = [{ ...part('Z', 'M'), status: 'done', startedAt: '2027-03-01T00:00:00Z' }];
+  for (const parts of [small, TABLE]) for (const earlier of [[], ran]) for (const credits of [true, false]) for (const hours of [1, 6, 30, 144]) for (let week = 0; week <= 100; week += 1) {
     const usage = account({ week, credits });
-    const { r, s } = launching({ parts, versions: [], usage }, past(5), before(hours));
+    const { r, s } = launching({ parts, versions: [], usage }, past(5), before(hours), earlier);
     const c = check(s, usage, { now: before(hours) });
     assert.equal(c.next, 'A');
     if (/It fits/.test(r.block[0])) { fits += 1; assert.equal(c.do, 'nothing', `${week} % ${credits} ${hours} h`); }
@@ -334,6 +335,20 @@ test('at the launch, a table that says that it fits never waits, and its line sa
     assert.equal(c.do === 'wait', / A waits for the reset, and I start it alone /.test(r.block.at(-1)), `${week} % ${credits} ${hours} h: ${r.block.at(-1)}`);
   }
   assert.ok(fits > 500 && waits > 5, `${fits} ${waits}`);
+});
+
+test('a first part that waited is looked at again as it is taken up, and a FIX never waits (review r3, F-1)', () => {
+  const on = account({ week: 98, credits: true });
+  const { s } = launching({ usage: on });
+  assert.equal(check(s, on, { now: NOW }).do, 'wait');
+  // Taken up: still short with the credits on; with them turned off, or in the new week, it starts.
+  const NEXT = '2027-03-15T21:00:00Z';
+  assert.deepEqual([at(s, { week: 98, credits: true }).do, at(s, { week: 98 }).do, at(s, { week: 1, credits: true, resetsAt: NEXT }, Date.parse(RESET) + 300_000).do], ['wait', 'nothing', 'nothing']);
+  const done = TABLE.map((p) => ({ ...p, status: 'done', startedAt: '2027-03-01T00:00:00Z' }));
+  for (const status of ['working', 'pending']) for (const credits of [true, false]) {
+    const fix = at({ ...s, parts: [...done, { ...part('FIX-1', undefined), status, startedAt: null }] }, { week: 100, credits });
+    assert.deepEqual([fix.do, fix.next], ['nothing', 'FIX-1']);
+  }
 });
 
 test('their word on a part that does not fit holds until the reset it was said for, both words alike; «go on» never chooses the credits (review r1, F-2; critic r2, F-2)', () => {
