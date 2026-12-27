@@ -1759,4 +1759,9 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - The Critic loads all of its skills in each of its rounds.
   - D-111's rule for which entries join a row stays: the files named before the yes.
 - **Compatibility.** A state of 0.7 goes on untouched: the new fields are optional, and the refusals hold only in a run proposed with 0.8.0 or later (`upgrades[0].from`, else `pluginVersion`), since the sessions of an older one keep their copy of the prompts (D-106). For the same reason no row of such a run gets `repoSkills`, a `FIX-<n>`'s or an addendum's neither: its Reviewer line keeps the names separated by commas, which is what the script its brief names can read.
+- **Where it meets D-114.** A part done in a subagent of the chat has no inbox, since it reads a message between two calls.
+  - The script refuses `inboxSent` there. What a session before it left unread goes in the prompt of the first step that works, and the call's id marks it read, so its `done` asks for no line. A subagent lost or given up leaves the next one, or a session, with nothing said, as a lost session does.
+  - A message that the app refuses takes its `inboxMessaged` back and is held, and any word of the person sends it, after the same look as any other: a session at work by then has the entries in its file.
+  - The chat deals that part's audit itself, with the same `split`, limit and `check`, and applies the number that a replan or a round granted gives, with no message.
+  - A «para» leaves the entries for «continúa», and a `stop` says which ones nobody will do.
 - **Not seen live.** That a session reads its inbox before each commit is an instruction, not a mechanism. What the script assures is that a `done` without it is not taken.

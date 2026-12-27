@@ -600,3 +600,27 @@ test('a later round loads the skills of what changed, and still reads the whole 
   assert.match(reviewer, /for a repo with no `Head:` line in the previous review, all of that repo's matching ones/);
   assert.match(read('skills/run/SKILL.md'), /in `repoSkills`: `\[\{ "repo", "skills", "paths" \}\]`/);
 });
+
+test('where the inbox meets the subagent, the refused message, the pause and the stop, each reader finds its case (D-114, D-116)', () => {
+  const skill = texts['SKILL.md'], sub = texts['subagent.md'];
+  assert.match(skill, /right before any message to a session \(a phase's too\), `get_session` for it \(a `subagent` has no inbox: "One step" in `subagent\.md`\)/);
+  assert.match(sub, /\*\*It has no inbox\*\* \(D-116\)[^\n]*its `done` waits for no `inbox:` line[^\n]*goes whole at the end of the prompt of the first `work` or `fix`[^\n]*`inPrompt` in `inboxUnread`/);
+  // Both prompts of a step that works say it, over the rule 13 that their copy of the rules holds.
+  assert.equal(sub.split('You have no inbox (rule 13): a message for you comes between two calls.').length - 1, 2);
+  assert.match(read('prompts/implementer.md'), /^13\. \*\*Your inbox\*\*/m);
+  assert.match(skill, /with `inboxMessaged` as it was before, 0 for none, when it took entries/);
+  assert.match(texts['answer.md'], /- the quota: send the held message[^\n]*`get_session` first, and a session at work by now gets it in its inbox[^\n]*with `inboxMessaged`/);
+  assert.match(skill, /go in the message that has the session go on, with `inboxMessaged`: «continúa»'s, `limit\.mjs`'s, the «continue» of a stopped part, or a refused one/);
+  assert.match(texts['resume.md'], /"baton · continúa <X> desde `pause-<X>\.md`"[^\n]*At its end, the entries of its inbox that it lacks/);
+  assert.match(read('prompts/implementer.md'), /- `pausa: [^\n]*Start nothing new, an entry of your inbox included/);
+  assert.match(read('skills/status/SKILL.md'), /Messages of a part's inbox that it had not attended[^\n]*say each/);
+});
+
+test('a part in subagents has its audit by the rounds of any part, and its final review by its own (D-78, D-114, D-116)', () => {
+  const [part, phase] = texts['subagent.md'].split('## The delivery and the close');
+  const audit = part.split('- **`audit b<k>`**')[1].split('**The part is decided**')[0];
+  for (const said of ['`split … --limit <n>`', 'as check 3c of `done.md` counts it', '`audit-<X>-r<n>-b<k>.md`', '`split … --same-round`', '`audit rounds exhausted`']) assert.ok(audit.includes(said), said);
+  assert.match(texts['done.md'], /\(`auditRoundLimit`, again after a replan, plus `extraAuditRounds`\)/);
+  assert.match(phase, /the `split … --out` of its step 1, in this turn: no part and no `--limit`/);
+  assert.match(part, /its skills as that line gives them, by repo and path, and the previous review, whose `Head:` lines say which/);
+});

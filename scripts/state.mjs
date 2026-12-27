@@ -126,6 +126,8 @@ export const OPEN_AHEAD = 4;
 // What one background call of this chat does: its first word, and with it which one of several (`audit api-b2`, `steps qaMatrix`).
 export const SUBAGENT_STEPS = ['work', 'review', 'critic', 'fix', 'audit', 'deliver', 'local-ci', 'steps', 'close'];
 const SUBAGENT_STEP_RE = new RegExp(`^(?:${SUBAGENT_STEPS.join('|')})(?: [\\w.-]{1,40})?$`);
+// The steps that only read: they do none of the part's work, so nothing said to the part is theirs.
+const readsOnly = (step) => ['review', 'critic', 'audit'].includes(step.split(' ')[0]);
 // start_session, the card, a message to a live session of the run, create_session, the implementer
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
@@ -1685,7 +1687,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       if (isObj(ev.batches) && ev.batches.applies !== false && !ev.auditRounds) throw new StateError(`part ${part.id} has an audit by batches: "done" needs "auditRounds", its rounds, the "round" that \`batches.mjs check\` printed ("The audit batches", check 3c, in ${PLUGIN}/skills/event/done.md)`);
       // The part did not see what the inbox holds (7, D-116).
       const read = Math.max(part.inbox ?? 0, isCount(ev.inbox) ? ev.inbox : 0);
-      if (read < (part.inboxSent ?? 0)) throw new StateError(`part ${part.id} is not done: inbox-${part.id}.md goes to entry ${part.inboxSent} and its result has attended ${read ? `to ${read}` : 'none'} ("inbox", the result's line, goes in this event). ${(part.inboxMessaged ?? 0) >= part.inboxSent
+      if (read < (part.inboxSent ?? 0)) throw new StateError(`part ${part.id} is not done: inbox-${part.id}.md goes to entry ${part.inboxSent} and its result has attended ${read ? `to ${read}` : 'none'} ("inbox", the result's line, goes in this event). ${isObj(part.subagent) ? `A subagent has no inbox: they go whole in the prompt of a "fix" ("One step" in ${PLUGIN}/skills/event/subagent.md)` : (part.inboxMessaged ?? 0) >= part.inboxSent
         ? `They went to it as a message already, so they are not sent again: ask it once for its "inbox:" line ("The inbox first" in ${PLUGIN}/skills/event/SKILL.md)`
         : `Send it the entries it lacks as a normal message ("The inbox first" in ${PLUGIN}/skills/event/SKILL.md): this turn's STATE is an "update" with "part", "inbox": ${read}, "inboxMessaged": ${part.inboxSent} and "sent": 1`}`);
     }
@@ -1884,6 +1886,7 @@ function applyInbox(s, ev) {
   const part = findPart(s, ev.part, 'the inbox');
   const last = part.inboxSent ?? 0;
   if (ev.inboxSent !== undefined) {
+    if (isObj(part.subagent)) throw new StateError(`part ${part.id} is at work in a subagent of this chat, which reads a message between two calls and has no inbox: SendMessage to its id (${part.subagent.id ?? 'not written yet'}), with "sent": 1 ("One step" in ${PLUGIN}/skills/event/subagent.md)`);
     if (!isCount(ev.inboxSent) || ev.inboxSent === 0) throw new StateError(`"inboxSent" is the number of the last entry written in inbox-${part.id}.md, a count from 1 ("The inbox" in /baton:event)`);
     if (ev.inboxSent <= last && proposedSince(s, '0.8.0')) throw new StateError(`"inboxSent" ${ev.inboxSent}: inbox-${part.id}.md goes to entry ${last} already, so the new one is ${last + 1} ("The inbox" in /baton:event)`);
     part.inboxSent = Math.max(last, ev.inboxSent);
@@ -1911,6 +1914,10 @@ const inboxUnreadOf = (state) => (Array.isArray(state.parts) ? state.parts : [])
   .filter((p) => isObj(p) && (p.inboxSent ?? 0) > (p.inbox ?? 0) && (['working', 'paused'].includes(p.status) || (p.id === state.current && phaseOn(state))))
   .map((p) => {
     const [read, gone] = [p.inbox ?? 0, Math.max(p.inbox ?? 0, p.inboxMessaged ?? 0)];
+    if (isObj(p.subagent)) {
+      const here = p.subagent.id === null && !readsOnly(p.subagent.step);
+      return { part: p.id, read, sent: p.inboxSent, inPrompt: { from: read + 1, to: p.inboxSent }, next: `entries ${read + 1} to ${p.inboxSent} of inbox-${p.id}.md were left unread by the session before, and a subagent has no inbox: they go whole in the prompt of ${here ? 'this step\'s call' : 'its next "fix", which the part needs before its done'}, and count as read once STATE has that call\'s id ("One step" in subagent.md)` };
+    }
     return {
       part: p.id, read, sent: p.inboxSent, toSend: gone < p.inboxSent ? { from: gone + 1, to: p.inboxSent } : null,
       next: `entries ${read + 1} to ${p.inboxSent} of inbox-${p.id}.md are not read: decide nothing as if part ${p.id} knew them, and list_events is no proof that it does. ${gone < p.inboxSent
@@ -1977,11 +1984,14 @@ function checkSubagent(sub, label, errors) {
  * gave; `null` when it ended and nothing follows. A cut between the two leaves a null `id`, which says to look whether
  * the call went out. The next step replaces one that ended; the same step again, over an id, needs `gone`, the app's
  * words that it does not know that id: two at once would commit on the same branch.
+ * A subagent has no inbox (D-116): it reads a message between two calls. What a session before it left unread goes in
+ * the prompt of the first step that works, and counts as read once that call has its id.
  */
 function applySubagent(s, ev, now) {
   const part = findPart(s, ev.part, 'subagent');
   const [given, at] = [ev.subagent, isObj(part.subagent) ? part.subagent : null];
-  if (given === null) { delete part.subagent; return; }
+  // One that is lost or given up leaves what it was told as unsaid, as a session does.
+  if (given === null) { if (at && !readsOnly(at.step)) forgetSession(part); delete part.subagent; return; }
   if (!isObj(given)) throw new StateError('"subagent" is { "step", "round" } before the Agent call, { "id" } after it, or null when it ended and nothing follows ("One step" in subagent.md)');
   if (given.step === undefined) {
     if (!isText(given.id)) throw new StateError('"subagent": { "id" } is the id the Agent call gave, as text');
@@ -1994,12 +2004,14 @@ function applySubagent(s, ev, now) {
     if (closing ? !(phaseOn(s) && part.id === s.current) : !['working', 'paused'].includes(part.status)) throw new StateError(`part ${part.id} is "${part.status}": a step in a subagent is of a part at work (its "next" goes first), or of the phase ("closing.phase") that the last part done does`);
     if (!closing && sessionIdOf(part) !== null) throw new StateError(`part ${part.id} has its session (${sessionIdOf(part)}), and two on one part would commit on the same branch: a session that is gone is cleared first, "session" event with "session": { "name", "id": null }`);
     if (at && at.id !== null && at.step === given.step && at.round === round && !isText(given.gone)) throw new StateError(`part ${part.id} already has the subagent ${at.id} on "${at.step}", round ${at.round}: a message to that id resumes it, at work or ended. Only when the app says that it does not exist does another take the step, with "gone": "<the app's words>"`);
+    if (at && isText(given.gone) && !readsOnly(at.step)) forgetSession(part);
     part.subagent = { id: given.id ?? null, step: given.step, round, at: now };
     if (!closing && !part.startedAt) part.startedAt = now;
   }
   const { id } = part.subagent;
   // Kept for the cost of the part (usage.mjs), and so that a second notice of one that ended is known.
   if (id !== null) part.subagentIds = [...new Set([...(part.subagentIds ?? []), id])];
+  if (id !== null && !readsOnly(part.subagent.step) && (part.inboxSent ?? 0) > (part.inbox ?? 0)) part.inbox = part.inboxSent;
 }
 
 /** A part not started whose session was opened ahead (D-92). */

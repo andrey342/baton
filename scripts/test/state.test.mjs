@@ -4413,6 +4413,43 @@ test('a replacement, its id cleared first and given later, starts with nothing s
   }
 });
 
+test('a subagent has no inbox: what the session before it left unread goes in the prompt of its first step that works, and its done waits for no line (D-114, D-116)', () => {
+  const put = (state, fields) => applyEvent(state, { event: 'update', part: 'A', ...fields }, { now: NOW });
+  const unread = (state) => summary(state).inboxUnread?.[0];
+  const step = (state, name, round, id, more) => put(put(state, { subagent: { step: name, round, ...more } }), { subagent: { id } });
+  // A session attended one of its two entries, and is gone.
+  const gone = put(put(runningState(), { inboxSent: 2, inbox: 1 }), { parts: { A: { session: { name: 'baton-demo-a', id: null } } } });
+  const called = put(gone, { subagent: { step: 'work', round: 1 } });
+  assert.deepEqual([unread(called).inPrompt, unread(called).toSend], [{ from: 1, to: 2 }, undefined]);
+  assert.match(unread(called).next, /they go whole in the prompt of this step's call, and count as read once STATE has that call's id/);
+  const work = put(called, { subagent: { id: 'a1' } });
+  assert.deepEqual([partOf(work, 'A').inbox, unread(work)], [2, undefined]);
+  assert.deepEqual(validateState(work, { now: new Date(NOW) }), []);
+  assert.equal(partOf(applyEvent(work, END_A, { now: NOW }), 'A').status, 'done');
+  // What there is for it goes to its id: an entry nobody would read is refused.
+  assert.throws(() => put(work, { inboxSent: 3 }), /reads a message between two calls and has no inbox: SendMessage to its id \(a1\), with "sent": 1/);
+  // A step that only reads takes none, and the done waits for the one that does.
+  const review = step(gone, 'review', 2, 'a1');
+  assert.match(unread(review).next, /in the prompt of its next "fix", which the part needs before its done/);
+  assert.throws(() => applyEvent(review, END_A, { now: NOW }), /not done: inbox-A\.md goes to entry 2.*A subagent has no inbox: they go whole in the prompt of a "fix"/);
+  assert.equal(partOf(applyEvent(step(review, 'fix', 2, 'a2'), END_A, { now: NOW }), 'A').status, 'done');
+  // Another in its place, a subagent or a session, was told nothing; a reviewer lost changes nothing of it.
+  assert.deepEqual(unread(put(work, { subagent: { step: 'work', round: 1, gone: 'No agent a1' } })).inPrompt, { from: 1, to: 2 });
+  assert.deepEqual(unread(put(work, { subagent: null })).toSend, { from: 1, to: 2 });
+  const read = step(work, 'review', 1, 'a3');
+  for (const lost of [{ step: 'review', round: 1, gone: 'No agent a3' }, null]) assert.equal(unread(put(read, { subagent: lost })), undefined);
+});
+
+test('a message with entries of the inbox that the app refuses is held with its mark taken back, and any word sends it (3, D-114, D-116)', () => {
+  const put = (state, fields) => applyEvent(state, { event: 'update', part: 'A', ...fields }, { now: NOW });
+  const sent = put(put(runningState(), { inboxSent: 2 }), { inbox: 0, inboxMessaged: 2, sent: 1 });
+  const held = put(sent, { sent: -1, inboxMessaged: 0, set: { status: 'waiting', waiting: { kind: 'quota', part: 'A', held: 'baton · part A: inbox 1–2, not attended: …', push: NOW } } });
+  assert.deepEqual(validateState(held, { now: new Date(NOW) }), []);
+  assert.deepEqual([partOf(held, 'A').inboxMessaged, summary(held).inboxUnread[0].toSend], [0, { from: 1, to: 2 }]);
+  const again = put(held, { person: 'sigue', sent: 1, inboxMessaged: 2, set: { status: 'running', waiting: null } });
+  assert.deepEqual([again.status, again.messagesSinceUser, summary(again).inboxUnread[0].toSend], ['running', 1, null]);
+});
+
 test('the output says which entries of an inbox nobody has read, while the part is at work or in a phase (7, D-116)', () => {
   const s = applyEvent(runningState(), { event: 'update', part: 'A', inboxSent: 3, inbox: 1 }, { now: NOW });
   const [unread] = summary(s).inboxUnread;

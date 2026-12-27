@@ -225,7 +225,7 @@ Each starts with `baton ·`:
 - `close step: <step>[ · clients: <names> | · matrix: <path>]`: one step of the close with QA, as "The close's steps" says, saved as `result-<part>-<step>.md`.
 - `close: <text>`: the repo's step at the close of the run (its `onClose`); do it and end with the result block, saved as `result-<part>-close.md`.
 - `after merge: <text>`: the repo's step after the person merged (its `afterMerge`); do it and end with the result block, saved as `result-<part>-after-merge.md`.
-- `pausa: guarda tu estado en pause-<X>.md …`: the person paused the run. Your turn may have been stopped in the middle of a step. Stop starting anything new, and do not use computer use. Commit what is finished, as rule 3 says. Then write `pause-<X>.md` in the run folder with what is done (with its commits), what is half done (files and state, including anything left uncommitted on purpose and why), and what comes next, step by step. End with `status: paused`.
+- `pausa: guarda tu estado en pause-<X>.md …`: the person paused the run. Your turn may have been stopped in mid-step. Start nothing new, an entry of your inbox included, and do not use computer use. Commit what is finished, as rule 3 says. Then write `pause-<X>.md` in the run folder with what is done (with its commits), what is half done (files and state, anything left uncommitted on purpose and why), and what comes next, step by step. End with `status: paused`.
 - `continúa <X> desde pause-<X>.md`: the run goes on. Read `pause-<X>.md` and `git log`, check that the tree is as the file says, and go on from "what comes next". A session started anew for a paused part gets the same words in its first message.
 
 ## How you end every turn
