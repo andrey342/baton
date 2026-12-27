@@ -519,7 +519,7 @@ test('a split with a part is a round of its audit: numbered from the folder, and
     const past = run('split', folder, 'P1', '--repo', repo, '--limit', '3', ...extra);
     assert.equal(past.code, 1);
     assert.deepEqual([past.out.ok, past.out.round, past.out.limit], [false, 3, 3]);
-    assert.match(past.out.reasons[0], /has run its 3 rounds.*status: blocked and reason: audit rounds exhausted.*--at-split --review review-P1-r<n>\.md/);
+    assert.match(past.out.reasons[0], /has run its 3 rounds.*a review round that reads the fix closes it; with none left, end with status: blocked and reason: audit rounds exhausted.*--at-split --review review-P1-r<n>\.md/);
   }
   assert.deepEqual(fs.readdirSync(folder).sort(), ['batches-P1-r1.json', 'batches-P1-r2.json', 'batches-P1-r3.json']);
   // A round granted, or a replan, raises the number; another part counts its own, and the final review's files are nobody's round.
@@ -528,7 +528,33 @@ test('a split with a part is a round of its audit: numbered from the folder, and
   assert.equal(run('split', folder, 'P10', '--repo', repo, '--limit', '3').out.round, 1);
   assert.equal(run('check', folder, 'P1').out.round, 4);
   // An option of the other form is said, never dropped.
-  for (const bad of [['split', '--repo', repo, '--limit', '3'], ['split', folder, 'P1', '--repo', repo, '--out', path.join(folder, 'x.json')], ['split', folder, 'P1', '--repo', repo, '--limit', '0'], ['split', folder, 'P2', '--repo', repo, '--same-round'], ['check', folder, 'P1', '--review', 'review-P1-r1.md']]) assert.equal(run(...bad).code, 2, bad.join(' '));
+  for (const bad of [['split', '--repo', repo, '--limit', '3'], ['split', folder, 'P1', '--repo', repo, '--limit', '9', '--out', path.join(folder, 'x.json')], ['split', folder, 'P1', '--repo', repo, '--limit', '0'], ['split', folder, 'P3', '--repo', repo], ['split', folder, 'P1', '--repo', repo, '--same-round'], ['split', folder, 'P2', '--repo', repo, '--limit', '3', '--same-round'], ['check', folder, 'P1', '--review', 'review-P1-r1.md']]) assert.equal(run(...bad).code, 2, bad.join(' '));
+  // With no --limit nothing would stop the rounds, so a split of a part does not go without it, and writes nothing.
+  assert.match(run('split', folder, 'P3', '--repo', repo).err, /needs --limit <n>: the audit rounds of part P3.*\n.*usage/s);
+  assert.equal(fs.existsSync(path.join(folder, 'batches-P3-r1.json')), false);
+  // A round that cannot be read still says which one it is: the `done` needs its number.
+  fs.writeFileSync(path.join(folder, 'batches-P1-r4.json'), 'not JSON');
+  const broken = run('check', folder, 'P1');
+  assert.deepEqual([broken.code, broken.out.round], [2, 4]);
+  assert.match(broken.out.error, /is not JSON/);
+});
+
+test('split and inventory of a part say up to where its inbox goes, and leave their JSON line alone (D-116)', () => {
+  const { repo } = growingLab();
+  const folder = tmpDir();
+  const calls = () => [run('split', folder, 'P1', '--repo', repo, '--limit', '9'), run('inventory', folder, 'P1', '--repo', repo)];
+  fs.writeFileSync(path.join(folder, 'review-P1-r1.md'), reviewOf(LAB_ROWS));
+  fs.writeFileSync(path.join(folder, 'inbox-P10.md'), '## 7 · 2026-12-27T10:00:00Z\nanother part\n');
+  fs.writeFileSync(path.join(folder, 'inbox-P1.md'), '');
+  for (const r of calls()) assert.deepEqual([r.code, r.err], [0, '']);
+  fs.writeFileSync(path.join(folder, 'inbox-P1.md'), '## 1 · 2026-12-27T10:00:00Z\nbaton · part P1: a word\n## 9 · a heading of the message\n\n## 2 · 2026-12-27T11:00:00Z\nanother\n');
+  for (const r of calls()) {
+    assert.equal(r.code, 0);
+    assert.match(r.err, /^inbox: .*inbox-P1\.md goes up to entry 2;[^\n]*\n$/);
+  }
+  // At the limit too, where the round is not dealt.
+  const past = run('split', folder, 'P1', '--repo', repo, '--limit', '1');
+  assert.deepEqual([past.code, /up to entry 2/.test(past.err)], [1, true]);
 });
 
 test('the names of 0.7 count as round 1, beside the new ones (D-116)', () => {
@@ -570,7 +596,7 @@ test('--same-round deals only the files a fix added, in new batches, and an earl
   assert.equal(run('check', r1).code, 1);
   assert.equal(run('check', r1, '--at-split').code, 0);
   // Another base is no same round, nor a list where there was none.
-  assert.equal(run('split', folder, 'P1', '--repo', `root=${lab.dir}@${lab.head}`, '--same-round').code, 2);
+  assert.equal(run('split', folder, 'P1', '--repo', `root=${lab.dir}@${lab.head}`, '--limit', '3', '--same-round').code, 2);
   const list = path.join(folder, 'only.txt');
   fs.writeFileSync(list, 'later.md\n');
   assert.equal(split('--same-round', '--only', list).code, 2);
@@ -692,6 +718,42 @@ test('batches.mjs inventory asks each round for the skills of what changed since
   save(2, reviewOf(rows2, { skills: 'repo-review', heads: `Head: root ${head2}\n` }));
   lab.write('src/c.mjs', 'export const c = 3;\n// again\n');
   assert.deepEqual(inventory().out.skills.missing, ['repo-review', 'src-review']);
+});
+
+test('a Head line is read in the ways a reviewer writes it, and when it is not, or the round before was not whole, the reason says so (D-116)', () => {
+  const heads = (line, n = 1) => { const inv = parseInventory(reviewOf(LAB_ROWS, { heads: `${line}\n` })); return n ? inv.heads : inv.lone; };
+  const sha = 'abc1234def';
+  for (const line of [`Head: root ${sha}`, `**Head:** root \`${sha}\``, `Head: root: ${sha}`, `Head: root (${sha})`, `Head: root @ ${sha}`, `Head: root@${sha}`, `Head: root=${sha}`, `Head: \`root\`: \`${sha}\``]) assert.deepEqual(heads(line), { root: sha }, line);
+  assert.deepEqual(heads(`Head: back: ${sha} · front (1234567)`), { back: sha, front: '1234567' });
+  for (const line of [`Head: ${sha}`, `Head: \`${sha}\``]) assert.deepEqual([heads(line), heads(line, 0)], [{}, sha], line);
+  const lab = growingLab();
+  const folder = tmpDir();
+  const skills = JSON.stringify([{ repo: 'root', skills: ['src-review'], paths: ['src/**'] }]);
+  const save = (n, text) => fs.writeFileSync(path.join(folder, `review-P1-r${n}.md`), text);
+  const inventory = (...repos) => run('inventory', folder, 'P1', '--repo', lab.repo, ...repos, '--skills', skills);
+  const head2 = lab.write('notes.md', 'a note\n');
+  const rows2 = [...LAB_ROWS, 'root | notes.md | 1 | `a note`'];
+  // A lone commit is the repo's in a part of one repo; with two it is nobody's.
+  save(1, reviewOf(LAB_ROWS, { skills: 'src-review', heads: `Head: ${lab.head}\n` }));
+  save(2, reviewOf(rows2, { heads: `Head: root ${head2}\n` }));
+  assert.equal(inventory().code, 0);
+  assert.deepEqual(inventory('--repo', `other=${lab.dir}@${head2}`).out.skills.missing, ['src-review']);
+  // One it cannot read: every skill is asked for, and the reason names the review that lacks the line.
+  save(1, reviewOf(LAB_ROWS, { skills: 'src-review', heads: `Head: folder/root ${lab.head}\n` }));
+  assert.equal(inventory().code, 1);
+  assert.match(inventory().out.reasons.join('\n'), /every matching skill of root is asked for, since review-P1-r1\.md has no `Head: <repo> <commit>` line that can be read/);
+  save(2, reviewOf(rows2, { skills: 'src-review' }));
+  assert.equal(inventory().code, 0);
+  // A round that left a file out was run again: it is not the last reading of that file with the skill.
+  save(1, reviewOf(LAB_ROWS.slice(0, 3), { skills: 'src-review', heads: `Head: root ${lab.head}\n` }));
+  save(2, reviewOf(rows2, { heads: `Head: root ${head2}\n` }));
+  assert.deepEqual([inventory().code, inventory().out.skills.missing], [1, ['src-review']]);
+  assert.match(inventory().out.reasons.join('\n'), /review-P1-r1\.md names skills and does not count/);
+  // With a whole one before it, that one is.
+  save(1, reviewOf(LAB_ROWS, { skills: 'src-review', heads: `Head: root ${lab.head}\n` }));
+  save(2, reviewOf(rows2.slice(1), { skills: 'src-review', heads: `Head: root ${head2}\n` }));
+  save(3, reviewOf(rows2, { heads: `Head: root ${head2}\n` }));
+  assert.equal(inventory().code, 0, JSON.stringify(inventory().out));
 });
 
 test('batches.mjs inventory with two repos asks each for its own skills, from its own Head (D-116)', () => {

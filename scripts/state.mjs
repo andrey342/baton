@@ -1235,13 +1235,14 @@ function retireSession(part, before) {
 
 /**
  * What was said of the session a part lost is not its next one's (D-109, D-116): the counts of its silence, its raise
- * and what it attended of the inbox, which the next one reads from entry 1. A part already `done` keeps the last two:
- * the session of its delivery or its close takes its id, and does no work of the part.
+ * and what it attended of the inbox, which the next one reads from entry 1. A part already `done` keeps its raise and
+ * `inbox`: the session of its delivery or its close takes its id, does no work of the part, and reads only what is
+ * written after its start. So an entry that went to the one before it and that nobody attended is to send again.
  */
 function forgetSession(part) {
-  for (const k of ['monitorWait', 'noBlock']) delete part[k];
+  for (const k of ['monitorWait', 'noBlock', 'inboxMessaged']) delete part[k];
   if (part.status === 'done') return;
-  for (const k of ['inbox', 'inboxMessaged']) delete part[k];
+  delete part.inbox;
   if (isObj(part.implementer)) for (const k of ['raised', 'raiseOffered']) delete part.implementer[k];
 }
 
@@ -1554,10 +1555,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       const was = isObj(p.session) && p.session.id === given.id ? p.session : {};
       p.session = { archived: false, archiveTries: 0, ...was, ...given, ...(opened || {}) };
       // Another session for the part: what was said of the one before it is not its own (D-109).
-      if (before !== null && before !== given.id && p === part) {
-        forgetSession(p);
-        if (isObj(p.implementer)) for (const k of ['raised', 'raiseOffered']) delete p.implementer[k];
-      }
+      if (before !== null && before !== given.id && p === part) forgetSession(p);
       retireSession(p, before);
     }
     if (ev.actual !== undefined) {
@@ -1816,7 +1814,7 @@ const inboxUnreadOf = (state) => (Array.isArray(state.parts) ? state.parts : [])
       part: p.id, read, sent: p.inboxSent, toSend: gone < p.inboxSent ? { from: gone + 1, to: p.inboxSent } : null,
       next: `entries ${read + 1} to ${p.inboxSent} of inbox-${p.id}.md are not read: decide nothing as if part ${p.id} knew them, and list_events is no proof that it does. ${gone < p.inboxSent
         ? `When its turn ends, with any result or none, and get_session shows it at rest, ${gone + 1} to ${p.inboxSent} go to it as a normal message, once, with "inboxMessaged": ${p.inboxSent} ("The inbox first" in /baton:event)`
-        : 'They went to it as a message already: nothing is sent again, and only its done waits for its "inbox:" line'}`,
+        : 'They went to it as a message already: nothing is sent again, and what is missing is its "inbox:" line, which a done waits for'}`,
     };
   });
 

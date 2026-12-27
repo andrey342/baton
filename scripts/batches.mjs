@@ -2,7 +2,7 @@
 // baton's audit batches and the check of a review's inventory (proposals 1, 27 and 50, D-77).
 //
 //   node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>] [--only <list>]
-//   node batches.mjs split <run folder> <part> --repo <name>=<path>@<base> [--repo ...] [--limit <n>]
+//   node batches.mjs split <run folder> <part> --repo <name>=<path>@<base> [--repo ...] --limit <n>
 //                          [--same-round] [--size <n>] [--only <list>]
 //   node batches.mjs check <batches.json> [--repo <name>=<path>] [--at-split]
 //   node batches.mjs check <run folder> <part> [--repo <name>=<path>]
@@ -21,8 +21,8 @@
 // not have fails the split. The file keeps the list, and `check` holds the batches to it.
 // With a run folder and a part, a split is a round of that part's audit (D-116): it writes
 // `batches-<part>-r<n>.json` there, `n` the round after the highest one of the folder (0.7's
-// `batches-<part>.json` counts as round 1). With `--limit <n>` it deals no round past the limit:
-// exit 1, with what to do instead. `--same-round` deals the files the diff gained since the last
+// `batches-<part>.json` counts as round 1). It deals no round past `--limit <n>`, which this form
+// needs: exit 1, with what to do instead. `--same-round` deals the files the diff gained since the last
 // round's split into new batches of that same round, and leaves the ones it had with their numbers
 // (at the limit it deals nothing either).
 // `check` reads a batches file that `split` wrote and compares it with the diff of each repo
@@ -45,8 +45,9 @@
 // `--skills` is the row's `repoSkills`, `[{ "repo", "skills": [...], "paths": [globs] }]` (D-116): the
 // first round names the skills whose paths (every file, with no `paths`) match a file of the part's
 // diff; a later one, only those that match a file changed since the `Head: <repo> <sha>` of the
-// review before it. All of them when that review has no such line, and a skill no earlier round
-// named is still asked for. A list separated by commas (a run of 0.7) is asked for whole.
+// review before it. All of them when that review has no such line it can read (the reason says so),
+// and a skill no earlier round named is still asked for. An earlier review whose inventory leaves out
+// a file of the part does not count. A list separated by commas (a run of 0.7) is asked for whole.
 // With `--after <sha>` (the result's `reviewedHead`, the HEAD the last round reviewed; one per
 // repo as `<repo>=<sha>` when the part has several), the commits after that round may only
 // annotate results (L8, D-98): every file changed in `<sha>..HEAD` must be in the `annotations:`
@@ -56,7 +57,8 @@
 // diff still needs its row; and the rows at random are read at `<sha>`, where the round read
 // them, not at HEAD (at HEAD when `<sha>` is not on the part's line, which is a reason itself).
 //
-// Each prints one JSON line. Exit 0: it holds (or does not apply); 1: it does not hold;
+// Each prints one JSON line. `split` and `inventory` with a part say on stderr, in one line, up to
+// which entry its inbox goes, when it has any (D-116). Exit 0: it holds (or does not apply); 1: it does not hold;
 // 2: it could not check (the usage, a repo git cannot read, no review file).
 // Node 18 or later, no dependencies; git runs only to read.
 
@@ -159,13 +161,14 @@ export function auditRounds(runFolder, part) {
   return [...byRound].map(([round, file]) => ({ round, file })).sort((a, b) => a.round - b.round);
 }
 
-const AT_LIMIT = (part, limit) => `the audit of part ${part} has run its ${limit} round${limit === 1 ? '' : 's'}. With a P1 or a P2 open (not fixed, or fixed and read by no one since), end with status: blocked and reason: audit rounds exhausted. A file added, removed or renamed after the last split is settled with the last review: check <run folder> ${part} --at-split --review review-${part}-r<n>.md --limit ${limit} ("An audit by batches" in implementer.md)`;
+const AT_LIMIT = (part, limit) => `the audit of part ${part} has run its ${limit} round${limit === 1 ? '' : 's'}. A P1 or a P2 still open is refuted or fixed: a review round that reads the fix closes it; with none left, end with status: blocked and reason: audit rounds exhausted. A file added, removed or renamed after the last split is settled with the last review: check <run folder> ${part} --at-split --review review-${part}-r<n>.md --limit ${limit} ("An audit by batches" in implementer.md)`;
 
 /** One round more of a part's audit, or the files its last one lacks (`sameRound`), written in the run folder. */
-export function splitRound(runFolder, part, repos, { size = 25, only = null, limit = null, sameRound = false } = {}) {
+export function splitRound(runFolder, part, repos, { size = 25, only = null, limit, sameRound = false } = {}) {
+  if (!limit) throw new UsageError(`split with a part needs --limit <n>: the audit rounds of part ${part}, in all`);
   const last = auditRounds(runFolder, part).at(-1) ?? null;
   if (sameRound && !last) throw new UsageError(`--same-round: part ${part} has no round in ${runFolder} yet`);
-  if (limit !== null && (last?.round ?? 0) >= limit) return { ok: false, round: last.round, limit, reasons: [AT_LIMIT(part, limit)] };
+  if ((last?.round ?? 0) >= limit) return { ok: false, round: last.round, limit, reasons: [AT_LIMIT(part, limit)] };
   const round = sameRound ? last.round : (last?.round ?? 0) + 1;
   const { doc, verdict } = split(repos, { size, only });
   let fresh = doc.batches;
@@ -185,7 +188,7 @@ export function splitRound(runFolder, part, repos, { size = 25, only = null, lim
   if (!verdict.ok) return { round, ...verdict };
   const file = path.join(runFolder, `batches-${part}-r${round}.json`);
   writeBatches(file, doc);
-  return { ok: true, out: file, round, ...(limit === null ? {} : { limit }), total: doc.total, batches: doc.batches.length, sizes: doc.batches.map((b) => b.count), audit: fresh.map((b) => b.n) };
+  return { ok: true, out: file, round, limit, total: doc.total, batches: doc.batches.length, sizes: doc.batches.map((b) => b.count), audit: fresh.map((b) => b.n) };
 }
 
 function writeBatches(file, doc) {
@@ -272,7 +275,10 @@ export function checkRound(runFolder, part, overrides = [], { limit = null, ...o
   if (opts.review && limit !== null && last.round < limit) {
     return { applies: true, file: last.file, round: last.round, limit, ok: false, reasons: [`round ${last.round} of ${limit}: a file added, removed or renamed after the split is dealt with split <run folder> ${part} --same-round, and audited; --review is for the last round alone`] };
   }
-  const { applies, file, ...verdict } = check(last.file, overrides, opts);
+  let result;
+  // The `done` needs the round of a file that cannot be read too.
+  try { result = check(last.file, overrides, opts); } catch (e) { throw Object.assign(e, { round: last.round }); }
+  const { applies, file, ...verdict } = result;
   // A file the fixes added, took out or renamed: the same way out for each.
   const lacks = applies && !opts.atSplit && verdict.missing.length + verdict.extra.length > 0;
   return { applies, file, round: last.round, ...verdict, ...(lacks ? { next: `split <run folder> ${part} --same-round deals the files added after the split into new batches, to audit, and takes out those no longer in the diff; then check again; at the limit, where no split is left, check it with --at-split --review <the last review>` } : {}) };
@@ -413,7 +419,7 @@ export function firstCodeSpan(s) {
 
 /**
  * The `### Inventory` section of a review: its N_scope and N_reviewed, its `Skills:` line, the
- * commit it read of each repo (`Head: <repo> <sha>`) and its rows `| # | Repo | File | Line | Fact |`. `found: false` when there is none.
+ * commit it read of each repo (`Head: <repo> <sha>`; `lone`, one with no repo) and its rows `| # | Repo | File | Line | Fact |`. `found: false` when there is none.
  */
 export function parseInventory(text) {
   const lines = answerLines(text);
@@ -439,7 +445,9 @@ export function parseInventory(text) {
     const skills = /^\s*\**Skills\**\s*:\s*(.*)$/i.exec(line);
     if (skills) inv.skills = skills[1].trim();
     const head = /^\s*\**Head\**\s*:(.*)$/i.exec(line);
-    if (head) for (const [, repo, sha] of head[1].matchAll(/([^\s`*,;·]+)[\s`]+([0-9a-f]{7,40})(?![\w-])/gi)) inv.heads[repo] = sha.toLowerCase();
+    const lone = head && /^[\s`*(]*([0-9a-f]{7,40})[\s`*).]*$/i.exec(head[1]);
+    if (lone) inv.lone = lone[1].toLowerCase();
+    else if (head) for (const [, repo, sha] of head[1].matchAll(/([^\s`*,;·]+?)[\s`*:@=(]+([0-9a-f]{7,40})(?![\w-])/gi)) inv.heads[repo] = sha.toLowerCase();
     if (!line.trim().startsWith('|')) continue;
     const c = cells(line);
     if (c.length < 5) continue;
@@ -562,11 +570,13 @@ export function parseSkills(text, repoNames) {
  * The skills a round has to name (D-116), of entries `{ repo, skills, paths }`: those with a file of the
  * part in their paths and, when earlier rounds read it, one changed since. `earlier` holds the inventories
  * of those rounds in order; `changedSince(repo, sha)` gives the files changed from that commit to the one
- * this round read, or null when it is not on its line.
+ * this round read, or null when it is not on its line. `noHead`: the asked ones, by repo, that a `Head:` line
+ * of the round before could have spared.
  */
 export function skillsAsked(entries, diff, earlier, changedSince) {
   const asked = new Set();
   const all = new Set();
+  const noHead = [];
   for (const e of entries) {
     const globs = Array.isArray(e.paths) ? e.paths.map(globRe) : null;
     const touches = (files) => files.some((p) => globs === null || globs.some((re) => re.test(p)));
@@ -580,9 +590,10 @@ export function skillsAsked(entries, diff, earlier, changedSince) {
       const last = known ? earlier.findLast((inv) => inv.heads?.[e.repo] && names(inv, s)) : null;
       const changed = last ? changedSince(e.repo, last.heads[e.repo]) : null;
       if (changed === null || touches(changed)) asked.add(s);
+      if (earlier.length && !known) noHead.push({ repo: e.repo, skill: s });
     }
   }
-  return { asked: [...asked], notAsked: [...all].filter((s) => !asked.has(s)) };
+  return { asked: [...asked], notAsked: [...all].filter((s) => !asked.has(s)), noHead };
 }
 
 /** The inventory against the part's diff (`diff`: {repo, path}[]). */
@@ -621,6 +632,29 @@ export function checkInventory(inv, diff, { readAtHead, skills = [], sample = 2,
     checked,
     reasons,
   };
+}
+
+/**
+ * Whether an earlier review read the whole part as it was then: a row for each file of the diff at its heads. One
+ * that did not was run again, and is nobody's last reading of a file (D-116). Its quotes are not judged: the
+ * check of that round read two rows at random, and which ones is not written.
+ */
+function readWhole(inv, repos) {
+  if (!inv.found || inv.scope !== inv.rows.length || inv.reviewed !== inv.rows.length) return false;
+  if (inv.rows.some((row) => !repos.some((r) => r.name === row.repo))) return false;
+  return repos.every((r) => {
+    const sha = inv.heads[r.name];
+    if (!sha || !isAncestor(r.path, r.ref, sha)) return true; // nothing to hold it to: `skillsAsked` asks for all
+    return checkBatches(diffFiles(r.path, r.ref, sha).map((p) => ({ repo: r.name, path: p })), [{ files: inv.rows.filter((row) => row.repo === r.name) }]).ok;
+  });
+}
+
+/** The last entry of a part's inbox (`## <n> · <UTC time>`), and its file; null with none. */
+export function inboxOf(runFolder, part) {
+  const file = path.join(runFolder, `inbox-${part}.md`);
+  if (!fs.existsSync(file)) return null;
+  const last = Math.max(0, ...[...fs.readFileSync(file, 'utf8').matchAll(/^## (\d+) · \d{4}-/gm)].map((m) => Number(m[1])));
+  return last ? { file, last } : null;
 }
 
 /** The part's review rounds in the run folder, by round number. */
@@ -708,13 +742,34 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
     if (skills.every((s) => typeof s === 'string')) return { asked: skills };
     const rounds = reviewFiles(runFolder, part);
     const round = rounds.find((r) => r.name === path.basename(target))?.round ?? 0;
-    const earlier = rounds.filter((r) => r.round < round).map((r) => parseInventory(fs.readFileSync(path.join(runFolder, r.name), 'utf8')));
-    return skillsAsked(skills, diff, earlier, (repo, sha) => {
+    const before = rounds.filter((r) => r.round < round).map((r) => {
+      const read = parseInventory(fs.readFileSync(path.join(runFolder, r.name), 'utf8'));
+      if (read.found && read.lone && repos.length === 1) read.heads[repos[0].name] ??= read.lone;
+      return { ...read, name: r.name };
+    });
+    const earlier = before.filter((r) => readWhole(r, repos));
+    const want = skillsAsked(skills, diff, earlier, (repo, sha) => {
       const to = readAt[repo] || 'HEAD';
       return isAncestor(byName[repo].path, sha, to) ? diffFiles(byName[repo].path, sha, to) : null;
     });
+    return { ...want, last: earlier.at(-1)?.name, left: before.filter((r) => !earlier.includes(r)) };
   };
-  const withSkills = (verdict, { notAsked }) => (notAsked ? { ...verdict, skills: { ...verdict.skills, notAsked } } : verdict);
+  // Why a skill was asked of a round that left it out, when the cause is an earlier review and not this one.
+  const withSkills = (verdict, { notAsked, noHead, last, left }) => {
+    if (!notAsked) return verdict;
+    const { missing } = verdict.skills;
+    const unknown = [...new Set(noHead.filter((x) => missing.includes(x.skill)).map((x) => x.repo))];
+    const skipped = left.filter((r) => missing.some((s) => names(r, s))).map((r) => r.name);
+    return {
+      ...verdict,
+      skills: { ...verdict.skills, notAsked },
+      reasons: [
+        ...verdict.reasons,
+        ...(unknown.length ? [`every matching skill of ${unknown.join(', ')} is asked for, since ${last} has no \`Head: <repo> <commit>\` line that can be read for it, or its commit is not on the part's line`] : []),
+        ...(skipped.length ? [`${skipped.join(', ')} names skills and does not count: its inventory does not hold the part's diff`] : []),
+      ],
+    };
+  };
   if (!Object.keys(after).length) {
     const readAtHead = (repo, p) => (byName[repo] ? fileAtHead(byName[repo].path, p) : null);
     const want = wantedAt({});
@@ -765,7 +820,7 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
 
 const USAGE = `usage:
   node batches.mjs split --repo <name>=<path>@<base> [--repo ...] [--size <n>] [--out <file>] [--only <list>]
-  node batches.mjs split <run folder> <part> --repo <name>=<path>@<base> [--repo ...] [--limit <n>] [--same-round] [--size <n>] [--only <list>]
+  node batches.mjs split <run folder> <part> --repo <name>=<path>@<base> [--repo ...] --limit <n> [--same-round] [--size <n>] [--only <list>]
   node batches.mjs check <batches.json> [--repo <name>=<path>] [--at-split]
   node batches.mjs check <run folder> <part> [--repo <name>=<path>] [--at-split [--review <review file> [--limit <n>]]]
   node batches.mjs inventory <run folder> <part> --repo <name>=<path>@<start> [--repo ...] [--skills '[{ "repo", "skills", "paths" }]' | --skills <a,b>] [--sample <n>] [--seed <n>] [--file <review>] [--batch <batches.json>:<n>] [--after <sha> | --after <repo>=<sha> ...]`;
@@ -861,10 +916,12 @@ export function main(argv) {
       throw new UsageError('wrong arguments');
     }
     process.stdout.write(`${JSON.stringify(out)}\n`);
+    const inbox = cmd !== 'check' && args.length === 2 ? inboxOf(args[0], args[1]) : null;
+    if (inbox) process.stderr.write(`inbox: ${inbox.file} goes up to entry ${inbox.last}; its session attends those it has not (rule 13 of implementer.md)\n`);
     return ok ? 0 : 1;
   } catch (e) {
     if (e instanceof UsageError) {
-      process.stdout.write(`${JSON.stringify({ error: e.message })}\n`);
+      process.stdout.write(`${JSON.stringify({ error: e.message, ...(e.round ? { round: e.round } : {}) })}\n`);
       process.stderr.write(`${e.message}\n${USAGE}\n`);
       return 2;
     }

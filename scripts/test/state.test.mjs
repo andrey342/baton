@@ -4014,7 +4014,7 @@ test('an entry of the inbox goes as a message once, however many turns end witho
     assert.throws(() => put(s, { inboxMessaged: 2, sent: 1 }), /up to 2 are attended or went as a message already.*send nothing/);
   }
   assert.equal(s.messagesSinceUser, count + 1);
-  assert.match(summary(s).inboxUnread[0].next, /nothing is sent again, and only its done waits/);
+  assert.match(summary(s).inboxUnread[0].next, /nothing is sent again, and what is missing is its "inbox:" line/);
   // The done alone is held, and says that nothing goes again.
   assert.throws(() => applyEvent(s, END_A, { now: NOW }), /not done.*went to it as a message already.*ask it once for its "inbox:" line/);
   assert.equal(partOf(applyEvent(s, { ...END_A, inbox: 2 }, { now: NOW }), 'A').status, 'done');
@@ -4062,6 +4062,14 @@ test('a replacement, its id cleared first and given later, starts with nothing s
   const final = give(phase, 'local_final');
   assert.deepEqual([partOf(final, 'A').session.id, partOf(final, 'A').inbox, summary(final).inboxUnread], ['local_final', 2, undefined]);
   assert.equal(partOf(give(final, 'local_final2'), 'A').inbox, 2);
+  // An entry of the phase that went to a session replaced before it attended it goes to the next one, by either write.
+  const wrote = applyEvent(applyEvent(final, { event: 'update', part: 'A', inboxSent: 3 }, { now: NOW }), { event: 'update', part: 'A', inboxMessaged: 3, sent: 1 }, { now: NOW });
+  partOf(wrote, 'A').implementer.raised = { effort: 'high', at: NOW };
+  assert.equal(summary(wrote).inboxUnread[0].toSend, null);
+  for (const next of [give(wrote, 'local_final2'), give(clear(wrote), 'local_final2')]) {
+    assert.deepEqual([partOf(next, 'A').inbox, summary(next).inboxUnread[0].toSend], [2, { from: 3, to: 3 }]);
+    assert.deepEqual(partOf(next, 'A').implementer.raised, { effort: 'high', at: NOW });
+  }
 });
 
 test('the output says which entries of an inbox nobody has read, while the part is at work or in a phase (7, D-116)', () => {
