@@ -3097,6 +3097,32 @@ test('yesIncludes: what the yes delegates, and what it writes (5, D-113)', () =>
   assert.ok(!rows(applyFile(file, { event: 'update', push: { 'authority.declined': { row: 'plan-pause', pause: 'B', at: '$now', words: 'pregúntame antes de B' } } }, at(4))).includes('plan-pause'));
   assert.deepEqual(yes(file).authority.delegated.map((d) => d.row), ['next-part', 'machine-environment', 'usage-limit-wake']);
   for (const bad of [{ row: 'next-part' }, { row: 'next-part', at: '$now', words: 'x', pause: 'B' }]) assert.throws(() => applyFile(propose().file, { event: 'revise', push: { 'authority.declined': bad } }, at(1)), (e) => /authority\.declined\[0\]: must be \{ "row", "at": "\$now", "words" \}.*"What the yes includes" in \S+\/skills\/run\/SKILL\.md/.test(e.errors.join('\n')));
+  // What they take out leaves the delegations written before too, the profile's own included, in this table and the next.
+  const standing = (row, more) => delegated(row, { at: '2026-10-20T08:00:00Z', from: 'profile', ...more });
+  for (const row of FIVE) {
+    const authority = { delegated: [standing(row)] };
+    const kept = propose({ authority });
+    const out = applyFile(kept.file, { event: 'revise', push: { 'authority.declined': { row, at: '$now', words: 'no' } } }, at(1));
+    assert.ok(!rows(out).includes(row) && !read(kept.file).authority.delegated.length, row);
+    assert.ok(!rows(applyFile(kept.file, { event: 'propose', state: base({ authority: structuredClone(authority) }) }, at(2))).includes(row));
+    assert.ok(!yes(kept.file).authority.delegated.some((d) => d.row === row), row);
+  }
+  // One taken back by the older way stays out as well.
+  const back = propose({ authority: { delegated: [standing('plan-pause')] } }).file;
+  assert.ok(!rows(applyFile(back, { event: 'revise', set: { 'authority.delegated': [] }, push: { 'authority.revokedStanding': { row: 'plan-pause', scope: 'x', at: '$now', words: 'ya no' } } }, at(1))).includes('plan-pause'));
+  // One pause alone: the yes takes the others, and after the yes its entry keeps them. A later word of theirs stands.
+  const two = (over) => { const st = base(over); partOf(st, 'A').pauses = [{ before: 'A.2', text: 'mark', step: null }]; return st; };
+  const one = path.join(tmpDir(), 'state.json');
+  applyFile(one, { event: 'propose', state: two({ authority: { delegated: [standing('plan-pause')] } }) }, at(0));
+  const declineB = { event: 'update', push: { 'authority.declined': { row: 'plan-pause', pause: 'B', at: '$now', words: 'pregúntame antes de B' } } };
+  applyFile(one, declineB, at(1));
+  assert.deepEqual(read(one).proposal.yesIncludes.find((d) => d.row === 'plan-pause').pauses, ['A.2']);
+  const after = path.join(tmpDir(), 'state.json');
+  applyFile(after, { event: 'propose', state: two(), words: 'sí' }, at(0));
+  applyFile(after, declineB, at(1));
+  assert.deepEqual(read(after).authority.delegated.filter((d) => d.row === 'plan-pause').map((d) => [d.pauses, d.scope]), [[['A.2'], 'the pauses that ask no step of the person: before A.2']]);
+  applyFile(after, { event: 'update', push: { 'authority.delegated': { row: 'plan-pause', scope: 'all', at: '$now', words: 'sigue en todas' } } }, at(2));
+  assert.equal(read(after).authority.delegated.filter((d) => d.row === 'plan-pause').length, 2);
   // Only the script writes the list.
   assert.throws(() => applyFile(propose().file, { event: 'revise', set: { 'proposal.yesIncludes': [] } }, at(1)), /yesIncludes/);
 

@@ -359,7 +359,13 @@ test('the five rows of the yes are said in one line of the block, and offered no
   const said = [...line.matchAll(/«([^»]*(?:«[^»]*»[^»]*)*)»/g)].map((m) => m[1]);
   assert.ok(said.length >= 6 && said.slice(1).every((x) => !/[`_]|\w-\w+-/.test(x)), said.join(' · '));
   assert.match(run, /«Te parará, previsto: nada\.»/);
-  assert.match(run, /\*\*Unplanned\*\*, always, whole: «Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas o si algo falla dos veces\.»/);
+  assert.match(run, /\*\*Unplanned\*\*, always, whole: «Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión o si algo falla dos veces\.»/);
+  // A row that neither the yes nor a delegation covers is said among the planned stops, each with its words.
+  const planned = run.split('**Planned:**')[1].split('\n')[0];
+  for (const row of ['next-part', 'subagent-implementer', 'usage-limit-wake']) assert.match(planned, new RegExp(`\`${row}\`, «[^»]+`), row);
+  // The proposal's row ids beside the sentences of `alwaysAsk` outlive the launch, and a table of 0.7 asks for no click.
+  assert.match(run, /`authority\.alwaysAsk` stays as the proposal wrote it, with its row ids/);
+  assert.match(run, /a state with no `proposal\.yesIncludes` had a table of 0\.7[^\n]*nothing is called and it goes on as "Still below"/);
   const files = ['skills', 'prompts'].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true }).map((f) => path.join(d, String(f)))).filter((f) => f.endsWith('.md')).concat('README.md');
   for (const f of files) assert.doesNotMatch(read(f), /[Oo]ffered (?:at the launch|for delegation|, off unless)|Offered, off unless|delegations? (?:the launch )?offer(?:s|ed)|proposal offers|launch offers|buttons before the launch"|Turn on the new rows|Delegate while you are away/, f);
 });
@@ -371,7 +377,7 @@ test('no turn raises above this chat on its own but the yes to a table that says
   const run = read('skills/run/SKILL.md');
   assert.match(run, /\*\*A yes that says they are leaving\*\* \(«me voy», «a dormir», «no estaré»\): no call[^\n]*«sin parar» does not[^\n]*are opened all the same/);
   assert.doesNotMatch(run, /`openAhead` 0 (?:when|in the)|it is 0 again/);
-  for (const [f, text] of Object.entries({ ...texts, 'run/SKILL.md': run, 'models.md': read('prompts/models.md') })) assert.doesNotMatch(text, /in a turn of the person,? (?:to|up to) the row|above this chat's too|raises? (?:them|it) to the row's effort|the effort goes to the row/i, f);
+  for (const [f, text] of Object.entries({ ...texts, 'run/SKILL.md': run, 'models.md': read('prompts/models.md') })) assert.doesNotMatch(text, /in a turn of the person,? (?:to|up to) the row|up to this chat's in an automated turn|in an automated turn,? (?:no further than|never above this chat's)|above this chat's too|raises? (?:them|it) to the row's effort|the effort goes to the row/i, f);
 });
 
 test('a usage limit in a phase pauses the phase, not the part, and its own message goes again (the Critic of part 5, F-1, D-107)', () => {

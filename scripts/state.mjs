@@ -674,12 +674,12 @@ const freePauses = (parts) => parts.filter(isObj).flatMap((p) => [
  * What the yes to a table delegates (D-113): the rows of YES_ROWS that these parts can meet and nobody has settled, as
  * `{ row, scope }`, and `pauses` in the one of `plan-pause`. Out: a row delegated already (the profile's, `allow`, the
  * person's; every row, `*`, covers the three that need no name), one of `neverDelegate` or `alwaysAsk`, and what the
- * person took out (`authority.declined`). `next-part` needs a part after another, in sessions of their own.
+ * person took out (`authority.declined`, or a standing one in `authority.revokedStanding`). `next-part` needs a part after another, in sessions of their own.
  */
 export function yesIncludesOf(state, parts) {
   const a = isObj(state.authority) ? state.authority : {};
   const list = (k) => (Array.isArray(a[k]) ? a[k] : []);
-  const out = (row) => list('neverDelegate').includes(row) || list('alwaysAsk').includes(row) || list('declined').some((d) => isObj(d) && d.row === row && d.pause === undefined);
+  const out = (row) => list('neverDelegate').includes(row) || list('alwaysAsk').includes(row) || list('declined').some((d) => isObj(d) && d.row === row && d.pause === undefined) || list('revokedStanding').some((d) => isObj(d) && d.row === row);
   const every = list('delegated').some((d) => isObj(d) && d.row === '*');
   return Object.entries(YES_ROWS).flatMap(([row, scope]) => {
     if (out(row) || (every && [NEXT_PART, PLAN_PAUSE, 'machine-environment'].includes(row))) return [];
@@ -689,9 +689,29 @@ export function yesIncludesOf(state, parts) {
     if (list('allow').includes(row) || mine.some((d) => !Array.isArray(d.pauses))) return [];
     const gone = [...mine.flatMap((d) => d.pauses), ...list('declined').filter((d) => isObj(d) && d.row === row).map((d) => d.pause)];
     const pauses = freePauses(parts).filter((p) => !gone.includes(p));
-    return pauses.length ? [{ row, scope: `${scope}: before ${pauses.join(', before ')}`, pauses }] : [];
+    return pauses.length ? [{ row, scope: pauseScope(pauses), pauses }] : [];
   });
 }
+
+/**
+ * What the person took out (`authority.declined`) leaves `authority.delegated` too, the profile's own included: each
+ * entry of that row written before their word. With `pause`, an entry that names its pauses keeps the others; one that
+ * does not goes whole, and the yes, or a question, takes the others (D-113). A later word of theirs stands.
+ */
+function takeOutDeclined(s) {
+  const a = isObj(s.authority) ? s.authority : {};
+  if (!Array.isArray(a.declined) || !Array.isArray(a.delegated)) return;
+  for (const d of a.declined.filter((x) => isObj(x) && x.row in YES_ROWS)) {
+    a.delegated = a.delegated.flatMap((e) => {
+      if (!isObj(e) || e.row !== d.row || Date.parse(e.at) >= Date.parse(d.at)) return [e];
+      if (d.pause === undefined || !Array.isArray(e.pauses)) return [];
+      const pauses = e.pauses.filter((p) => p !== d.pause);
+      return pauses.length ? [{ ...e, scope: pauseScope(pauses), pauses }] : [];
+    });
+  }
+}
+
+const pauseScope = (pauses) => `${YES_ROWS[PLAN_PAUSE]}: before ${pauses.join(', before ')}`;
 
 /** The yes writes what its table said it includes (D-113). A table of a version before 0.8 said nothing, and writes nothing. */
 function delegateYes(s, included, words, now) {
@@ -1730,6 +1750,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       else throw new StateError(`"push" needs a list at "${k}"`);
     }
   }
+  takeOutDeclined(s);
   // Last, with the rows, the pauses and the delegations as this event leaves them (D-113).
   const table = openTable(s);
   const written = ['propose', 'revise'].includes(ev.event) || (ev.event === 'addendum' && ev.words === undefined);
