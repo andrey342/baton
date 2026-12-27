@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WAITING_KINDS } from '../state.mjs';
+import { WAITING_KINDS, YES_ROWS } from '../state.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -346,9 +346,32 @@ test('what a limit of the whole account stops is said where the row `usage-limit
   assert.match(unseen, /the app's, not a word of the person[^\n]*`wake: true` and no `person`/);
   assert.match(texts['answer.md'], /The message the app writes by itself after a usage limit's reset[^\n]*is not theirs: "The account's usage limit" in `start\.md`, with `limit\.mjs --app-continue`\. It ends no `waiting`, answers no question/);
   const run = read('skills/run/SKILL.md');
-  assert.match(run, /usage-limit-wake, after a limit that stops a part but not this chat[^\n]*stops this chat too, so baton schedules nothing/);
-  assert.match(run, /«usage-limit-wake: resume alone after a limit that does not stop this chat[^»]*your whole account's, it waits for you»/);
+  // The yes says it with both of its conditions (D-113).
+  assert.match(run, /`usage-limit-wake`, «retomarlo solo cuando se reinicie tu límite, si lo alcanza y la app sigue abierta»/);
   assert.match(read('README.md'), /\*\*When it does not help\*\* \(D-107\): a limit of your whole account/);
+});
+
+test('the five rows of the yes are said in one line of the block, and offered nowhere else (5, D-113)', () => {
+  const run = read('skills/run/SKILL.md');
+  const line = run.split('**What the yes includes:**')[1].split('\n')[0];
+  const at = Object.keys(YES_ROWS).map((row) => line.indexOf(`\`${row}\`, `));
+  assert.ok(at.every((n) => n !== -1) && at.every((n, k) => k === 0 || n > at[k - 1]), String(at));
+  const said = [...line.matchAll(/«([^»]*(?:«[^»]*»[^»]*)*)»/g)].map((m) => m[1]);
+  assert.ok(said.length >= 6 && said.slice(1).every((x) => !/[`_]|\w-\w+-/.test(x)), said.join(' · '));
+  assert.match(run, /«Te parará, previsto: nada\.»/);
+  assert.match(run, /\*\*Unplanned\*\*, always, whole: «Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas o si algo falla dos veces\.»/);
+  const files = ['skills', 'prompts'].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true }).map((f) => path.join(d, String(f)))).filter((f) => f.endsWith('.md')).concat('README.md');
+  for (const f of files) assert.doesNotMatch(read(f), /[Oo]ffered (?:at the launch|for delegation|, off unless)|Offered, off unless|delegations? (?:the launch )?offer(?:s|ed)|proposal offers|launch offers|buttons before the launch"|Turn on the new rows|Delegate while you are away/, f);
+});
+
+test('no turn raises above this chat on its own but the yes to a table that says so (2, D-113)', () => {
+  const rule = texts['SKILL.md'].split('**What an automated turn never asks for**')[1].split('\n')[0];
+  assert.match(rule, /nor any turn on its own[^\n]*Two are made, each on their word: this chat's own, once, with the yes to a table[^\n]*«sube B»/);
+  assert.match(rule, /\*\*Words that say they are leaving\*\* \(«me voy», «a dormir», «no estaré»\) ask for no click[^\n]*«Sin parar» does not say it, nor does `next-part`/);
+  const run = read('skills/run/SKILL.md');
+  assert.match(run, /\*\*A yes that says they are leaving\*\* \(«me voy», «a dormir», «no estaré»\): no call[^\n]*«sin parar» does not[^\n]*are opened all the same/);
+  assert.doesNotMatch(run, /`openAhead` 0 (?:when|in the)|it is 0 again/);
+  for (const [f, text] of Object.entries({ ...texts, 'run/SKILL.md': run, 'models.md': read('prompts/models.md') })) assert.doesNotMatch(text, /in a turn of the person,? (?:to|up to) the row|above this chat's too|raises? (?:them|it) to the row's effort|the effort goes to the row/i, f);
 });
 
 test('a usage limit in a phase pauses the phase, not the part, and its own message goes again (the Critic of part 5, F-1, D-107)', () => {
