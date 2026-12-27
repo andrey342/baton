@@ -3052,7 +3052,7 @@ test('yesIncludes: what the yes delegates, and what it writes (5, D-113)', () =>
   assert.ok(!rows(applyFile(file, { event: 'propose', state: base() }, at(3))).includes('subagent-implementer'));
   assert.ok(!rows(applyFile(file, { event: 'update', push: { 'authority.declined': { row: 'plan-pause', pause: 'B', at: '$now', words: 'pregúntame antes de B' } } }, at(4))).includes('plan-pause'));
   assert.deepEqual(yes(file).authority.delegated.map((d) => d.row), ['next-part', 'machine-environment', 'usage-limit-wake']);
-  for (const bad of [{ row: 'next-part' }, { row: 'next-part', at: '$now', words: 'x', pause: 'B' }]) assert.throws(() => applyFile(propose().file, { event: 'revise', push: { 'authority.declined': bad } }, at(1)), (e) => /authority\.declined\[0\]: must be \{ "row", "at": "\$now", "words" \}.*"What the yes includes" in \S+\/skills\/run\/SKILL\.md/.test(e.errors.join('\n')));
+  for (const bad of [{ row: 'next-part' }, { row: 'next-part', at: '$now', words: 'x', pause: 'B' }]) assert.throws(() => applyFile(propose().file, { event: 'revise', push: { 'authority.declined': bad } }, at(1)), (e) => /authority\.declined\[0\]: must be \{ "row", "at": "\$now", "words" \}.*"A row taken out of the yes" in \S+\/skills\/run\/SKILL\.md/.test(e.errors.join('\n')));
   // What they take out leaves the delegations written before too, the profile's own included, in this table and the next.
   const standing = (row, more) => delegated(row, { at: '2026-10-20T08:00:00Z', from: 'profile', ...more });
   for (const row of FIVE) {
@@ -3785,6 +3785,23 @@ test('openDue: in a turn of the person, the parts with no session this chat may 
   closing.parts.push({ ...structuredClone(partOf(runningState(), 'B')), id: 'C' });
   Object.assign(closing, { openAhead: 4 });
   assert.equal(applyTo(applyEvent(closing, { event: 'update', set: { status: 'closing', 'closing.phase': 'close' } }, { now: LATER }), mine(), LATER2).openDue, undefined);
+  // A launch that waits for the week (D-115): that turn is the person's, so its sessions are opened in it, the first part's
+  // too, which has not started. Any other pause for the limit, and the same one in the wake's turn, opens none.
+  const RESET = '2099-01-04T06:00:00Z';
+  const wait = { at: NOW, from: 'running', parts: [], next: 'A', held: [], waiting: null, reason: 'usage-limit', resumeAt: RESET };
+  const held = base({ status: 'paused', paused: wait, spend: { basis: { runs: 5, usdPerWeight: 60, rest: 0.09, pace: 8 }, counters: { all: { percent: 99, resetsAt: RESET }, fable: null }, versions: [], accept: null, warnedAt: { all: RESET } } });
+  Object.assign(partOf(held, 'A'), { session: null, startedAt: null });
+  assert.deepEqual(ids(held), ['A', 'B', 'C', 'D']);
+  assert.equal(due(held, { event: 'update', wake: true, coordinator: chat('high'), trace: { origin: 'scheduled' } }), undefined);
+  assert.equal(due({ ...held, spend: { ...held.spend, warnedAt: {} } }), undefined);
+  assert.equal(due({ ...held, paused: { ...wait, next: null, parts: ['A'] } }), undefined);
+  const mineA = open('A');
+  const waits = applyEvent(applyEvent(held, mine(), { now: NOW }), mineA, { now: NOW });
+  assert.deepEqual([partOf(waits, 'A').status, partOf(waits, 'A').startedAt, partOf(waits, 'A').session.openedBy], ['working', null, 'local_coord1']);
+  assert.deepEqual(ids(waits), ['B', 'C', 'D']);
+  const goes = applyEvent(applyEvent(waits, { event: 'update', set: { status: 'running', paused: null } }, { now: LATER }), { event: 'next', part: 'A', startSha: { root: SHA('a') }, sent: 1, trace: { origin: 'scheduled', start: 'message' } }, { now: LATER });
+  assert.equal(partOf(goes, 'A').startedAt, LATER, 'its start is the message');
+  assert.throws(() => applyEvent(goes, { ...mineA, session: { id: 'local_a2', name: 'x' } }, { now: LATER }), /only for a part "pending", or for the first of a launch that waits for the week; part A is "working"/);
   // A reopened run opens its FIX parts too.
   const reopened = { ...r1State(), openAhead: 4 };
   const two = partOf(reopened, 'FIX-2');

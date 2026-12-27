@@ -726,7 +726,10 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   // Each answer of the script has its way, and no other is named.
   assert.deepEqual([...left.matchAll(/^- \*\*`(\w+: \S+)`\*\*/gm)].map((m) => m[1]), ['do: "nothing"', 'do: "wait"', 'reserve: true']);
   assert.match(left, /it lowers no row by itself, and asks nobody/);
-  assert.match(run, /then the spend \("What is left, before a part's start" in `skills\/event\/limit\.md`\)/);
+  assert.match(run, /then the spend \("What is left, before a part's start" in `skills\/event\/limit\.md`\): a launch that waits there opens its sessions ahead, the first part's too, and ends\./);
+  assert.match(left, /\*\*In a turn of the person, the launch's too\*\*, that STATE carries `coordinator` and prints `openDue`: after the wake, those sessions are opened, `next`'s first/);
+  assert.match(texts['limit.md'], /\*\*`paused` for the limit\*\*:[^\n]*`paused\.next`, by message to its session opened ahead, the first part of a launch too;/);
+  assert.match(texts['start.md'], /at one that waits for the week, the first part's too, once its wake is set/);
   // A push of the wait goes once the pause before the part is answered, the pause worker's answer too (review r2, F-9).
   assert.match(left, /\*\*A pause before the part comes first\*\*[^\n]*`pauseWorker\.call`[^\n]*nothing is checked or pushed/);
   assert.match(left, /A `FIX`, the final review and the delivery start with no check/);
