@@ -347,6 +347,19 @@ test('check lowers a session already open only when the chat is at the new row o
   assert.deepEqual(kept.sessions, []);
 });
 
+test('check never lowers a part that has started, nor waits before it (review r1, F-8)', () => {
+  for (const status of ['working', 'paused']) {
+    const s = running({ status: ['done', status, 'pending'] });
+    s.parts[1].session = { id: 'local_b' };
+    const r = at(s, { week: 93 });
+    assert.deepEqual([r.do, Object.keys(r.parts), r.kept, r.sessions], ['cheaper', ['C'], [], []], status);
+    // What it still spends counts in what is left.
+    assert.equal(at(s, { week: 45 }).left.usd.mid, at(running(), { week: 45 }).left.usd.mid);
+  }
+  const last = running({ status: ['done', 'done', 'working'], ifShort: 'wait' });
+  assert.deepEqual([at(last, { week: 98 }).do, at(last, { week: 98 }).why], ['nothing', 'nothing is left to start']);
+});
+
 test('check with «wait» and with «go-on»', () => {
   const wait = at(running({ ifShort: 'wait' }), { week: 95 });
   assert.deepEqual([wait.do, wait.resumeAt], ['wait', RESET]);

@@ -518,9 +518,11 @@ export function check(state, answer, { now = Date.now() } = {}) {
   const wait = (why) => Object.assign(out, { do: 'wait', why, resumeAt: week?.resetsAt ?? null });
 
   // The run's own word of the launch: some parts now, the rest after the reset that the launch saw.
-  const next = pending[0]?.id ?? null;
+  // A part that has started keeps its rows, and no wait is before it.
+  const started = pending.filter((p) => p.status && p.status !== 'pending').map((p) => p.id);
+  const next = pending.find((p) => !started.includes(p.id))?.id ?? null;
   // A wait looks at the next part alone, never at all that is left: so each week starts at least one, and a run of more than a week goes on.
-  const partOf = (rows) => (out.left && week ? spendOf(weightOf([rows[0]], { fableFull }), { ...basis, pace: 1e9 }, counters, now).week.total : null);
+  const partOf = (rows) => (out.left && week && next !== null ? spendOf(weightOf([rows.find((p) => p.id === next)], { fableFull }), { ...basis, pace: 1e9 }, counters, now).week.total : null);
   const isShort = (p) => p !== null && (week.percent >= FULL || (p.high > 100 - week.percent && week.percent > EMPTIED));
   const part = partOf(pending);
   const nextShort = isShort(part);
@@ -542,14 +544,14 @@ export function check(state, answer, { now = Date.now() } = {}) {
     const now_ = weightOf(pending, { fableFull }).total;
     for (const v of list(spend.versions)) {
       // A session already open is lowered only by a chat at the new row or above: the app would ask for a click.
-      const kept = pending.filter((p) => p.session && isObj(v.parts?.[p.id]?.implementer) && !reaches(state.coordinator, withVersion([p], v)[0].implementer)).map((p) => p.id);
-      const rows = withVersion(pending, v, kept);
+      const kept = pending.filter((p) => !started.includes(p.id) && p.session && isObj(v.parts?.[p.id]?.implementer) && !reaches(state.coordinator, withVersion([p], v)[0].implementer)).map((p) => p.id);
+      const rows = withVersion(pending, v, [...started, ...kept]);
       if (weightOf(rows, { fableFull }).total >= now_) continue;
       const left = spendWith(rows);
       if (left.verdict === 'no' || (unpaid && isShort(partOf(rows)))) continue;
       const changed = rows.filter((p, n) => p !== pending[n]);
       Object.assign(out, { do: 'cheaper', why: `it ${verdict === 'no' ? 'does' : 'may'} not fit, and with ${v.name} it ${left.verdict === 'fits' ? 'does' : 'may'}`, version: v.name, left, kept });
-      out.parts = rowsOf(pending, v, 'what is left did not fit in the week', kept);
+      out.parts = rowsOf(pending, v, 'what is left did not fit in the week', [...started, ...kept]);
       out.sessions = changed.filter((p) => p.session && isObj(v.parts[p.id].implementer)).map((p) => ({ part: p.id, session: p.session.id ?? null, model: p.implementer.model, effort: p.implementer.effort }));
       out.set['spend.version'] = v.name;
       break;
