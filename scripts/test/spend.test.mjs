@@ -154,7 +154,12 @@ test("a cheaper version that saves nothing of the week is not shown, and the lin
   assert.equal(pro.versions[0].fableUsd, 0);
   assert.match(pro.block[0], / Pro does not include Fable: its rows run on their reserve\. The 5-hour/);
   assert.equal(pro.block[0].match(/reserve/g).length, 1);
-  assert.match(propose({ parts, versions, usage: account({ plan: 'Pro', credits: true }) }).block[0], /on their reserve, unless you pay with credits, about 42 USD for them\. /);
+  assert.match(propose({ parts, versions, usage: account({ plan: 'Pro', credits: true }) }).block[0], /on their reserve, unless you pay with credits, about 42 USD\. /);
+  // A row whose reserve the person refused is asked, not moved (review r3, F-4).
+  const refused = (id) => ({ ...part(id, 'M', opus('high'), { ...FABLE, reserve: false }) });
+  const onPro = (input) => propose({ versions: [], usage: account({ plan: 'Pro', fable: null }), ...input }).block[0];
+  assert.match(onPro({ parts: [refused('A')] }), /does not include Fable: I stop and ask you at part A, with no reserve\. /);
+  assert.match(onPro({ parts: [refused('A'), part('B', 'M', opus('high'), FABLE)], finalReview: { ...FABLE, reserve: false } }), /: its rows run on their reserve, and I stop and ask you at part A and the final review, with no reserve\. /);
   const ultra = propose({ parts, versions });
   assert.match(ultra.block[2], /^Cheaper 2 · the Critic on Opus too: \d+ % of your week and nothing of Fable's limit\. It may lose a little\.$/);
   // One that only trades a row on Fable: nothing saved, nothing shown, and it is said.
@@ -182,7 +187,7 @@ test('Fable counts in the week and in its own limit, by the weight of its rows; 
   assert.deepEqual([short.versions[0].verdict, short.versions[0].fable.verdict], ['fits', 'no']);
   // Its range, only then.
   assert.match(short.block[0], /and 7 % of Fable's limit \(between 4 and 13\), other/);
-  assert.match(short.block[0], /It fits\. Fable's own limit does not reach: its rows then run on their reserve\.$/);
+  assert.match(short.block[0], /It fits\. Fable's own limit does not reach: then its rows run on their reserve\.$/);
   assert.equal(propose({ parts, versions: [], usage: account({ fable: 100 }) }).versions[0].fableUsd, 0);
 });
 

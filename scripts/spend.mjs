@@ -360,16 +360,23 @@ const wakeOf = (week) => `on ${local(week.resetsAt, 5)}`;
 const handOf = (week) => `your «go on» after the reset${week.resetsAt ? `, on ${local(week.resetsAt)}` : ''}`;
 const ends = (s) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
+/** What becomes of the rows on Fable where it cannot run: their reserve, or, where the person refused one, the question of start.md. */
+function offFable({ parts, finalReview }) {
+  const rows = [...list(parts).flatMap((p) => ROLES.map((r) => [`part ${p.id}`, p[r]])), ['the final review', finalReview], ['the final review', finalReview?.firstRound]].filter(([, row]) => familyOf(row?.model) === 'fable');
+  const none = [...new Set(rows.filter(([, row]) => !isObj(row.reserve)).map(([where]) => where))];
+  return [...(rows.some(([, row]) => isObj(row.reserve)) ? ['its rows run on their reserve'] : []), ...(none.length ? [`I stop and ask you at ${none.join(' and ')}, with no reserve`] : [])].join(', and ');
+}
+
 /** What may happen to the rows on Fable, in one sentence at most. */
 function fableOf(input, s, counters, basis) {
   const { fable } = weightOf(list(input.parts));
   if (!counters || (fable <= 0 && !(outside(counters) && onFinal(input)))) return '';
-  const paid = fable > 0 && basis.usdPerWeight ? `, about ${Math.round(fable * basis.usdPerWeight)} USD for them` : '';
-  if (outside(counters)) return ` ${counters.plan} does not include Fable: its rows run on their reserve${counters.credits ? `, unless you pay with credits${paid}` : ''}.`;
-  if (s.fable) return s.fable.verdict === 'fits' ? '' : ` Fable's own limit ${s.fable.verdict === 'no' ? 'does' : 'may'} not reach: its rows then run on their reserve.`;
+  const paid = fable > 0 && basis.usdPerWeight ? `, about ${Math.round(fable * basis.usdPerWeight)} USD` : '';
+  if (outside(counters)) return ` ${counters.plan} does not include Fable: ${offFable(input)}${counters.credits ? `, unless you pay with credits${paid}` : ''}.`;
+  if (s.fable) return s.fable.verdict === 'fits' ? '' : ` Fable's own limit ${s.fable.verdict === 'no' ? 'does' : 'may'} not reach: then ${offFable(input)}.`;
   // With no figure for its share, its meter alone says whether its rows may meet the limit.
-  if (!counters.fable) return " Fable's meter was not given: if it fills, its rows run on their reserve.";
-  return counters.fable.percent <= 40 ? '' : ` Fable's limit is at ${counters.fable.percent} %: at 100 % its rows run on their reserve.`;
+  if (!counters.fable) return ` Fable's meter was not given: if it fills, ${offFable(input)}.`;
+  return counters.fable.percent <= 40 ? '' : ` Fable's limit is at ${counters.fable.percent} %: at 100 % ${offFable(input)}.`;
 }
 
 /** The spend's line of the block. */
@@ -552,7 +559,7 @@ export function check(state, answer, { now = Date.now() } = {}) {
         : 'The final review and the delivery go on, and past the limit they spend your credits. To hold them, turn the credits off in the app: the limit then stops them until the reset.';
     push.all = `${atWeek}. ${goes}`;
   }
-  if (due('fable', fable) && parts.some((p) => p.status !== 'done' && onFable(p))) push.fable = `Fable is at ${fable.percent} %: at 100 %, its rows run on their reserve, and the run goes on.`;
+  if (due('fable', fable) && parts.some((p) => p.status !== 'done' && onFable(p))) push.fable = `Fable is at ${fable.percent} %: at 100 %, ${offFable({ ...state, parts: parts.filter((p) => p.status !== 'done') })}.`;
   for (const k of Object.keys(push)) out.set[`spend.warnedAt.${k}`] = resetOf(counters[k]);
   if (Object.keys(push).length) out.push = Object.values(push);
   return out;
