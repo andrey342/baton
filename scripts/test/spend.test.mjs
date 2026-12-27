@@ -229,9 +229,9 @@ test('when it is tight or does not fit: what is cheaper, the parts of now, the w
   assert.deepEqual(tight.options.cheaper, [{ name: 'cheaper 2', verdict: 'fits' }]);
   assert.equal(tight.spend.ifShort, 'cheaper');
   // The version chosen brings the state's fields with it: what went on knowing it did not fit now has a way down.
-  assert.deepEqual(none.versions[2].pick['spend.version'], 'cheaper 2');
+  assert.deepEqual(none.versions[2].pick.set['spend.version'], 'cheaper 2');
   const down = propose({ usage: account({ week: 78 }) }, past(5), before(100));
-  assert.deepEqual([down.spend.ifShort, down.versions.map((v) => v.pick?.['spend.ifShort'])], ['cheaper', [undefined, 'cheaper', 'cheaper']]);
+  assert.deepEqual([down.spend.ifShort, down.versions.map((v) => v.pick?.set['spend.ifShort'])], ['cheaper', [undefined, 'cheaper', 'cheaper']]);
 });
 
 test('the block: a line for the spend and one for each cheaper version when it fits; the ways out only when it may not', () => {
@@ -254,6 +254,16 @@ test('the block: a line for the spend and one for each cheaper version when it f
   assert.match(propose({ usage: account({ week: 88, credits: true }) }).block[3], /«launch, and pay with credits», up to \d+ USD;/);
   // With nothing to estimate by, 90 % still holds what nobody approved to pay.
   assert.match(propose({ usage: account({ credits: true }) }, []).block.at(-1), /^At 90 % of the week, the next part waits for the reset\./);
+});
+
+test("a version's pick holds whole rows: nothing of the state's row is lost when it takes its place (review r1, F-6)", () => {
+  const parts = [part('A', 'M'), { ...part('B', 'L', { ...opus('xhigh'), skills: ['ui'], reason: 'why' }, { ...FABLE, skills: ['api'], when: 'the diff touches the API' }), reviewer: { ...opus('high'), skills: ['x'] } }];
+  const r = propose({ parts, versions: [{ ...CHEAP, name: 'cheaper 1', parts: { B: { implementer: opus('high'), critic: opus('high') } } }] });
+  assert.deepEqual(r.versions[1].pick.parts, { B: {
+    implementer: { model: 'opus', effort: 'high', skills: ['ui'], reason: 'cheaper 1: a row lower' },
+    critic: { model: 'opus', effort: 'high', skills: ['api'], when: 'the diff touches the API', reason: 'cheaper 1: a row lower' },
+  } });
+  assert.equal(r.versions[0].pick, undefined);
 });
 
 test('what the table cannot mean is refused, and says which row', () => {

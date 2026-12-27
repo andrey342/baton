@@ -9,7 +9,8 @@
 // only the rows it changes) and get_usage's answer, and prints what each one spends: USD, the per cent of the week and of
 // Fable's own limit, each with its range, split at the week's reset, and a verdict. `block` is what the person reads, a
 // line each, in English, for the coordinator to put in their language with these figures. `spend` is the state's field,
-// as the proposal writes it, its `notes` what the person need not read; a version's `pick`, the `set` that chooses it.
+// as the proposal writes it, its `notes` what the person need not read; a version's `pick`, the `parts`
+// (whole rows) and the `set` of the event that chooses it.
 //
 // `check`, at a part's change, adds what the part that ended spent, corrects what is left (never below what the launch
 // said) and compares it with the counter, which other chats fill too. It decides nothing out of the state's `ifShort`,
@@ -305,6 +306,12 @@ export function withVersion(parts, version, keep = []) {
   });
 }
 
+/** The rows a version changes, whole, as `parts` of an event takes them: a row there takes the place of the state's, its skills and condition with it. */
+function rowsOf(parts, version, why, keep = []) {
+  const rows = withVersion(parts, version, keep);
+  return Object.fromEntries(rows.filter((p, n) => p !== parts[n]).map((p) => [p.id, Object.fromEntries(ROLES.filter((r) => isObj(version.parts[p.id][r]) && isObj(p[r])).map((r) => [r, { ...p[r], reason: `${version.name}: ${why}` }]))]));
+}
+
 function checkTable(input) {
   const parts = list(input.parts);
   if (!parts.length) throw new UsageError('"parts" is the table: [{ "id", "size": "S|M|L", "implementer": { "model", "effort" }, "reviewer", "critic" }]');
@@ -449,7 +456,7 @@ export function estimate(input, history, { now = Date.now() } = {}) {
   const ifShort = (v) => (v.verdict === 'no' && !counters?.credits ? 'go-on' : 'cheaper');
   return {
     block: blockFor(input, all, options, counters, basis, screen),
-    versions: all.map((v, n) => (n ? { ...v, pick: { 'spend.version': v.name, 'spend.estimate': figures(v), 'spend.ifShort': ifShort(v) } } : v)),
+    versions: all.map((v, n) => (n ? { ...v, pick: { parts: rowsOf(list(input.parts), versions[n - 1], versions[n - 1].what), set: { 'spend.version': v.name, 'spend.estimate': figures(v), 'spend.ifShort': ifShort(v) } } } : v)),
     options,
     basis,
     spend: {
@@ -540,7 +547,7 @@ export function check(state, answer, { now = Date.now() } = {}) {
       if (left.verdict === 'no' || (unpaid && isShort(partOf(rows)))) continue;
       const changed = rows.filter((p, n) => p !== pending[n]);
       Object.assign(out, { do: 'cheaper', why: `it ${verdict === 'no' ? 'does' : 'may'} not fit, and with ${v.name} it ${left.verdict === 'fits' ? 'does' : 'may'}`, version: v.name, left, kept });
-      out.parts = Object.fromEntries(changed.map((p) => [p.id, Object.fromEntries(ROLES.filter((r) => isObj(v.parts[p.id][r]) && isObj(p[r])).map((r) => [r, { ...p[r], reason: `${v.name}: what is left did not fit in the week` }]))]));
+      out.parts = rowsOf(pending, v, 'what is left did not fit in the week', kept);
       out.sessions = changed.filter((p) => p.session && isObj(v.parts[p.id].implementer)).map((p) => ({ part: p.id, session: p.session.id ?? null, model: p.implementer.model, effort: p.implementer.effort }));
       out.set['spend.version'] = v.name;
       break;

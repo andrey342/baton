@@ -55,7 +55,7 @@ Read by the coordinator from `/baton:event` when the usage limit stopped a sessi
 
 | They say | What it writes |
 |---|---|
-| a cheaper version, by its button or its name | at the table, `revise` with that version's rows in `parts` and its `pick` in `set`; later, the same for the parts not started, `spend.version` alone in `set`, and the writes of `cheaper` above |
+| a cheaper version, by its button or its name | at the table, `revise` with the `parts` and the `set` of its `pick`, as printed; later, for the parts not started, each role of that version in `spend.versions` as `"<role>.model"`, `"<role>.effort"` and, off Fable, `"<role>.reserve": null`, `spend.version` in `set`, and the writes of `cheaper` above |
 | the parts of now («A y B ahora») | `spend.holdBefore: "<the first part after them>"` (`options.partsNow` names it): the run waits there for the reset and goes on alone |
 | «lánzalo tras el reinicio» | nothing: the run stays `proposed`, and the line gives the hour from which their «sí, lanza» launches it; the estimate is made again then |
 | «espera al reinicio» | `spend.ifShort: "wait"`: once it stops fitting, it waits before a part that does not fit in what is left of the week |
