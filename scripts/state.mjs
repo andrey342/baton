@@ -87,6 +87,11 @@ export const TRACE_ORIGINS = ['person', 'session', 'notification', 'scheduled'];
 export const WAKE_STATUSES = ['scheduled', 'fired', 'cancelled'];
 // The scheduled wake fires this long after the reset the app named, so the limit is over when it runs.
 export const WAKE_AFTER_RESET_MS = 5 * 60 * 1000;
+// What a run does when the rest of it stops fitting in the week (22, D-115): its cheaper version, the reset, or nothing.
+export const IF_SHORT = ['cheaper', 'wait', 'go-on'];
+const PART_SIZES = ['S', 'M', 'L'];
+// A run a limit can cut: its wake for the week's reset may be scheduled from the launch on (`scheduledWake.early`, D-115).
+const WAKE_AHEAD = ['running', 'reopened', 'waiting', 'closing', 'done-not-delivered'];
 // The rows of 0.6 that are off until the person delegates them by name (D-99): a bet until their probe is measured.
 // Its third, `wake-cap`, is what every run does since 0.7.0 (D-112): a state that holds it is read, and it changes nothing.
 export const USAGE_LIMIT_WAKE = 'usage-limit-wake';
@@ -143,7 +148,7 @@ export const COORDINATOR_EVENTS = ['proposal', 'launch'];
 const USAGE_ENTRY_RE = /^([rca])([1-9]\d*)\s+(?:(\?)|(\d+(?:\.\d+)?)\s*USD|(\d+)\s*tokens)(\s*\(claude -p\))?$/i;
 const LAUNCHED = ['running', 'reopened', 'waiting', 'paused', 'closing', 'done-not-delivered', 'delivered'];
 const FIX_ID_RE = /^FIX-([1-9]\d*)$/;
-const FUTURE_ALLOWED = new Set(['resumeAt', 'wakeAt']);
+const FUTURE_ALLOWED = new Set(['resumeAt', 'wakeAt', 'resetsAt']);
 const TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const RUN_ID_MAX = 40;
@@ -316,7 +321,8 @@ function walkTimes(value, at, now, errors) {
       const key = at.split('.').pop().replace(/\[\d+\]$/, '');
       const t = Date.parse(value);
       if (Number.isNaN(t)) errors.push(`${at}: "${value}" is not a real time`);
-      else if (!FUTURE_ALLOWED.has(key) && t > now.getTime()) errors.push(`${at}: ${value} is in the future (now ${nowIso(now)})`);
+      // `spend.warnedAt.<counter>` is the reset of the counter a push warned of (12, D-115).
+      else if (!FUTURE_ALLOWED.has(key) && !at.startsWith('spend.warnedAt.') && t > now.getTime()) errors.push(`${at}: ${value} is in the future (now ${nowIso(now)})`);
     }
     return;
   }
@@ -384,7 +390,13 @@ function lastFix(state) {
   return top;
 }
 
+/** A part's size (22, D-115): the letter of the table, which weighs its rows for the spend; none in a state of before 0.8. */
+function checkSize(p, label, errors) {
+  if (p.size !== undefined && p.size !== null && !PART_SIZES.includes(p.size)) errors.push(`${label}.size: ${PART_SIZES.join(', ')}, the "Weight" of its row in the table; got ${JSON.stringify(p.size)}`);
+}
+
 function checkAddedRow(p, label, errors) {
+  checkSize(p, label, errors);
   checkRow(p.implementer, `${label}.implementer`, errors);
   checkRow(p.reviewer, `${label}.reviewer`, errors);
   if (p.critic !== null && p.critic !== undefined) checkRow(p.critic, `${label}.critic`, errors);
@@ -786,14 +798,17 @@ function checkUpgrades(state, errors) {
 
 /**
  * `scheduledWake` (L2, D-99): null, or the one wake this chat scheduled for the usage limit's reset,
- * `{ id, resumeAt, wakeAt, scheduledAt, status, endedAt, why }`. Scheduled only with the row
- * `usage-limit-wake` delegated, at a run paused for the usage limit with a known reset, five minutes
- * after it; then fired (its turn came) or cancelled (the person's word before it, a stop or a pause).
+ * `{ id, resumeAt, wakeAt, scheduledAt, status, endedAt, why, early }`. Scheduled only with the row
+ * `usage-limit-wake` delegated, five minutes after a known reset: the one of the limit the run is paused for, or, with
+ * `early: true`, the week's, from the launch on and with the run at work (D-115), since a limit of the account stops this
+ * chat too. Then fired (its turn came) or cancelled: the delivery, a stop, or a word of the person that pauses the run,
+ * takes it up before, or says it is not to go on alone. Any other word leaves it.
  */
 function checkScheduledWake(state, errors) {
   const w = state.scheduledWake;
   if (w === undefined || w === null) return;
-  if (!isObj(w)) { errors.push('scheduledWake: null, or { id, resumeAt, wakeAt, scheduledAt, status, endedAt, why }'); return; }
+  if (!isObj(w)) { errors.push('scheduledWake: null, or { id, resumeAt, wakeAt, scheduledAt, status, endedAt, why, early }'); return; }
+  if (w.early !== undefined && typeof w.early !== 'boolean') errors.push('scheduledWake.early: true for the wake of the week\'s reset scheduled with the run at work, else left out (D-115)');
   if (typeof w.id !== 'string' || !w.id) errors.push('scheduledWake.id: the id CronCreate gave, which CronDelete takes');
   for (const k of ['resumeAt', 'wakeAt', 'scheduledAt']) if (typeof w[k] !== 'string' || !TIME_RE.test(w[k])) errors.push(`scheduledWake.${k}: a time in UTC`);
   if (!WAKE_STATUSES.includes(w.status)) { errors.push(`scheduledWake.status: one of ${WAKE_STATUSES.join(', ')}`); return; }
@@ -801,7 +816,10 @@ function checkScheduledWake(state, errors) {
   if (w.status === 'scheduled') {
     if (!rowDelegated(state, USAGE_LIMIT_WAKE)) errors.push(`scheduledWake: a wake is scheduled only with the row "${USAGE_LIMIT_WAKE}" delegated (authority.delegated or allow, by name; D-99)`);
     const p = state.paused;
-    if (state.status !== 'paused' || !isObj(p) || p.reason !== 'usage-limit') errors.push('scheduledWake: a wake is scheduled only while the run is paused for the usage limit (D-99)');
+    const limited = state.status === 'paused' && isObj(p) && p.reason === 'usage-limit';
+    if (!limited && w.early === true) {
+      if (!WAKE_AHEAD.includes(state.status)) errors.push(`scheduledWake: the run is "${state.status}" and its early wake is still scheduled: CronDelete ${w.id}, then "set" scheduledWake.status "cancelled", endedAt and why in this same event (${PLUGIN}/skills/event/limit.md, D-115)`);
+    } else if (!limited) errors.push('scheduledWake: a wake is scheduled only while the run is paused for the usage limit (D-99), or with "early": true, for the week\'s reset, while it is at work (D-115); a run taken up before it cancels it first: CronDelete, then "set" scheduledWake.status "cancelled", endedAt and why in this same event');
     else if (Date.parse(p.resumeAt) !== Date.parse(w.resumeAt)) errors.push('scheduledWake.resumeAt: the paused run\'s resumeAt; with none (null) no wake is scheduled (D-99)');
     if (w.endedAt !== null && w.endedAt !== undefined) errors.push('scheduledWake.endedAt: null while the wake is scheduled');
     // A reset seen late (the limit stops this chat too) leaves nothing to schedule: a wake already past never fires (review-3-r1, F-01).
@@ -810,6 +828,34 @@ function checkScheduledWake(state, errors) {
     if (typeof w.endedAt !== 'string' || !TIME_RE.test(w.endedAt)) errors.push(`scheduledWake.endedAt: when it ${w.status === 'fired' ? 'fired' : 'was cancelled'}`);
     if (w.status === 'cancelled' && (typeof w.why !== 'string' || !w.why)) errors.push('scheduledWake.why: what cancelled it (the person\'s word, a stop or a pause)');
   }
+}
+
+/**
+ * `spend` (22, D-115), what `spend.mjs estimate` printed at the proposal and what `spend.mjs check` adds at each part's
+ * change: the figures the correction starts from (`basis`), the counters at the launch, the cheaper versions and the one
+ * on (`version`), what each ended part spent (`parts`), what to do when the rest stops fitting (`ifShort`), whether the
+ * person chose to pay with credits, the part held for the reset, and the counters already warned of.
+ */
+function checkSpend(state, ids, errors) {
+  const sp = state.spend;
+  if (sp === undefined || sp === null) return;
+  const from = 'as `spend.mjs estimate` prints it';
+  if (!isObj(sp)) { errors.push(`spend: null, or the object "spend" ${from}`); return; }
+  const known = new Set([...ids, ...(isObj(state.addendum) && Array.isArray(state.addendum.parts) ? state.addendum.parts.map((p) => p?.id) : [])]);
+  const positive = (n) => Number.isFinite(n) && n > 0;
+  const b = sp.basis;
+  if (!isObj(b) || !isCount(b.runs) || !(b.usdPerWeight === null || positive(b.usdPerWeight)) || !(Number.isFinite(b.rest) && b.rest >= 0) || !positive(b.pace)) errors.push(`spend.basis: { runs, usdPerWeight, rest, pace }, ${from}; "usdPerWeight" null in a repo with no earlier run`);
+  if (!IF_SHORT.includes(sp.ifShort)) errors.push(`spend.ifShort: one of ${IF_SHORT.join(', ')}`);
+  if (typeof sp.payCredits !== 'boolean') errors.push('spend.payCredits: true only when the person chose, by name, to pay with credits; else false');
+  if (!Array.isArray(sp.versions) || !sp.versions.every((v) => isObj(v) && isText(v.name) && isObj(v.parts))) errors.push('spend.versions: [{ "name", "parts": { "<part>": { "<role>": { "model", "effort" } } } }], the cheaper versions, or an empty list');
+  else {
+    for (const v of sp.versions) for (const id of Object.keys(v.parts)) if (!known.has(id)) errors.push(`spend.versions, ${v.name}: "${id}" is not a part`);
+    if (sp.version !== 'recommended' && !sp.versions.some((v) => v.name === sp.version)) errors.push(`spend.version: "recommended", or the name of one of spend.versions; got ${JSON.stringify(sp.version ?? null)}`);
+  }
+  if (sp.holdBefore !== undefined && sp.holdBefore !== null && !known.has(sp.holdBefore)) errors.push(`spend.holdBefore: "${sp.holdBefore}" is not a part; the one before which the run waits for the reset, or null`);
+  for (const [id, x] of Object.entries(isObj(sp.parts) ? sp.parts : {})) if (!known.has(id) || !isObj(x) || !(Number.isFinite(x.usd) && x.usd >= 0)) errors.push(`spend.parts.${id}: { "usd", "fableUsd" } of a part of the run, as \`spend.mjs check\` prints it`);
+  if (sp.parts !== undefined && !isObj(sp.parts)) errors.push('spend.parts: { "<part>": { "usd", "fableUsd" } }, what each ended part spent');
+  if (sp.warnedAt !== undefined && (!isObj(sp.warnedAt) || !Object.entries(sp.warnedAt).every(([k, t]) => ['all', 'fable'].includes(k) && (t === 'unknown' || (typeof t === 'string' && TIME_RE.test(t)))))) errors.push('spend.warnedAt: { "all", "fable" }, each the reset of the counter a push warned of, or "unknown"');
 }
 
 function checkCriticRounds(state, part, label, errors) {
@@ -1037,6 +1083,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (typeof pid !== 'string' || !pid) errors.push(`${at}.id: missing`);
     else if (ids.has(pid)) errors.push(`${label}: the id is used twice`);
     else ids.add(pid);
+    checkSize(part, label, errors);
     if (!PART_STATUSES.includes(part.status)) errors.push(`${label}.status: "${part.status}" is not one of ${PART_STATUSES.join(', ')}`);
     checkRow(part.implementer, `${label}.implementer`, errors);
     checkRow(part.reviewer, `${label}.reviewer`, errors);
@@ -1143,6 +1190,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     }
   }
   checkScheduledWake(state, errors);
+  checkSpend(state, ids, errors);
   checkUpgrades(state, errors);
   if (state.status === 'closing') {
     const notDone = state.parts.find((p) => isObj(p) && p.id === state.current && p.status !== 'done');
@@ -1780,11 +1828,6 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     // A new question in the same `waiting` by its path (a `prep` pause's next step, a machine check's second file) needs its own push (15a, D-103).
     const asked = isObj(state?.waiting) ? state.waiting : null;
     if (asked && isObj(s.waiting) && 'push' in s.waiting && !('waiting' in ev.set) && !('waiting.push' in ev.set) && ['kind', 'part', 'step', 'file'].some((k) => asked[k] !== s.waiting[k])) delete s.waiting.push;
-  }
-  // The person's word cancels the usage limit's scheduled wake (L2, D-99): CronDelete first, then the
-  // same STATE says so. A word that leaves it scheduled is refused, so the wake never resumes a run the person spoke in.
-  if (ev.person !== undefined && isObj(s.scheduledWake) && s.scheduledWake.status === 'scheduled') {
-    throw new StateError('the person spoke while the usage limit\'s wake is scheduled: CronDelete it, then "set" scheduledWake.status "cancelled", endedAt and why in this same event (D-99)');
   }
   if (ev.parts !== undefined) {
     if (!isObj(ev.parts)) throw new StateError('"parts" is an object of part id → { "dotted.path": value }');

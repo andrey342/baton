@@ -2187,13 +2187,14 @@ test('the usage limit\'s scheduled wake: only with usage-limit-wake delegated by
   assert.ok(wakeErrors(scheduledEnded).some((e) => e.startsWith('scheduledWake.endedAt: null')));
   // A new run starts with none.
   assert.equal(proposedState().scheduledWake, null);
-  // The person's word cancels it in the same event, or is refused.
+  // A question of the person leaves it (D-115); the word that takes the run up before it cancels it in the same event.
   const spoken = delegate(pausedForLimit(), 'usage-limit-wake');
   spoken.scheduledWake = WAKE();
-  assert.throws(() => applyEvent(spoken, { event: 'update', person: '¿cómo va?' }, { now: NOW }), /CronDelete it/);
-  const after = applyEvent(spoken, { event: 'update', person: '¿cómo va?', set: { 'scheduledWake.status': 'cancelled', 'scheduledWake.endedAt': '$now', 'scheduledWake.why': 'the person\'s word: ¿cómo va?' } }, { now: NOW });
-  assert.equal(after.scheduledWake.status, 'cancelled');
-  assert.equal(after.status, 'paused');
+  assert.deepEqual(v(applyEvent(spoken, { event: 'update', person: '¿cómo va?' }, { now: NOW })), []);
+  const go = { status: 'running', paused: null };
+  assert.ok(wakeErrors(applyEvent(spoken, { event: 'update', person: 'sigue', set: go }, { now: NOW })).some((e) => /CronDelete/.test(e)));
+  const after = applyEvent(spoken, { event: 'update', person: 'sigue', set: { ...go, 'scheduledWake.status': 'cancelled', 'scheduledWake.endedAt': '$now', 'scheduledWake.why': 'the person\'s word: sigue' } }, { now: NOW });
+  assert.deepEqual([after.scheduledWake.status, wakeErrors(after)], ['cancelled', []]);
 });
 
 test('the scheduled wake\'s turn counts as a wake, resets no count, writes no presses entry and is traced as scheduled (L2, D-99)', () => {
@@ -4574,4 +4575,58 @@ test('reviewerUsage takes a round of the audit by batches that ran by claude -p,
   for (const own of ['a2 14.10 USD', 'a2 41200 tokens', 'a2 ?']) assert.throws(() => parseReviewerUsage(`r1 1 USD; r2 ?; c1 ?; ${own}`, at), /only when it ran by claude -p/);
   const s = applyEvent(runningState(), { event: 'done', part: 'A', inventory: INVENTORY, endSha: { root: SHA('b') }, rounds: 1, reviewerUsage: `${USAGE(1)}; a1 2 USD (claude -p)`, auditRounds: 1 }, { now: NOW });
   assert.equal(s.parts[0].reviewerUsage.at(-1).round, 'a1');
+});
+
+test("the wake for the week's reset is scheduled from the launch on, with the run at work, and one at a time (22, D-115)", () => {
+  const wakes = (s) => validateState(s).filter((e) => e.startsWith('scheduledWake'));
+  const week = WAKE({ early: true, scheduledAt: NOW });
+  const at = (s) => applyEvent(s, { event: 'update', set: { scheduledWake: week } }, { now: NOW });
+  const run = at(delegate(runningState(), 'usage-limit-wake'));
+  assert.deepEqual(wakes(run), []);
+  // Without the row in the yes there is none, and without `early` it is the pause's.
+  assert.ok(wakes(at(runningState())).some((e) => e.includes('"usage-limit-wake" delegated')));
+  assert.ok(wakes({ ...run, scheduledWake: { ...week, early: undefined } }).some((e) => e.includes('or with "early": true')));
+  assert.ok(wakes({ ...run, scheduledWake: { ...week, early: 'yes' } }).some((e) => e.startsWith('scheduledWake.early')));
+  // The person's words leave it, but one that pauses the run has to cancel it.
+  const pause = { status: 'paused', paused: { at: '$now', from: 'running', parts: ['A'], next: null, held: [], waiting: null } };
+  const asked = applyEvent(run, { event: 'update', person: '¿cómo va?' }, { now: NOW });
+  assert.deepEqual([asked.scheduledWake.status, wakes(asked)], ['scheduled', []]);
+  assert.ok(wakes(applyEvent(run, { event: 'update', person: 'para', set: pause }, { now: NOW })).some((e) => /the run is "paused" and its early wake.*CronDelete cron_1/.test(e)));
+  const stopped = applyEvent(run, { event: 'update', person: 'para', set: { ...pause, 'scheduledWake.status': 'cancelled', 'scheduledWake.endedAt': '$now', 'scheduledWake.why': 'para' } }, { now: NOW });
+  assert.deepEqual(wakes(stopped), []);
+  // A nearer limit puts its own in its place, and taken up, the week's comes back.
+  const near = applyEvent(run, { event: 'update', set: { ...pause, paused: { ...pause.paused, reason: 'usage-limit', resumeAt: '2999-01-01T01:00:00Z' }, scheduledWake: WAKE({ id: 'cron_2', resumeAt: '2999-01-01T01:00:00Z', wakeAt: '2999-01-01T01:05:00Z', scheduledAt: NOW }) } }, { now: NOW });
+  assert.deepEqual(wakes(near), []);
+  const back = applyEvent(near, { event: 'update', set: { status: 'running', paused: null, scheduledWake: { ...week, id: 'cron_3' } } }, { now: NOW });
+  assert.deepEqual([back.scheduledWake.id, wakes(back)], ['cron_3', []]);
+  // The delivery cancels it.
+  assert.ok(wakes({ ...run, status: 'delivered' }).some((e) => /the run is "delivered".*CronDelete/.test(e)));
+});
+
+test('the state keeps the spend the table said, a part its size, and a wrong field is named (22, D-115)', () => {
+  const spend = {
+    at: NOW, plan: 'Ultra', basis: { runs: 5, usdPerWeight: 4.2, rest: 0.09, pace: 11.5 }, estimate: null,
+    counters: { all: { percent: 40, resetsAt: '2999-01-01T03:00:00Z' }, fable: null }, version: 'recommended',
+    versions: [{ name: 'cheaper 1', parts: { B: { implementer: { model: 'opus', effort: 'medium' } } } }],
+    ifShort: 'cheaper', payCredits: false, holdBefore: null, parts: {}, warnedAt: {},
+  };
+  const s = runningState();
+  s.parts[0].size = 'M';
+  s.spend = spend;
+  assert.deepEqual(validateState(s), []);
+  // What a part's change writes: the reset it warned of is ahead.
+  const later = applyEvent(s, { event: 'update', set: { 'spend.version': 'cheaper 1', 'spend.parts': { A: { usd: 12.5, fableUsd: 0 } }, 'spend.warnedAt.all': '2999-01-01T03:00:00Z', 'spend.holdBefore': 'B' } }, { now: NOW });
+  assert.deepEqual(validateState(later), []);
+  assert.equal(later.spend.warnedAt.all, '2999-01-01T03:00:00Z');
+  const wrong = (change, re) => { const e = validateState({ ...s, spend: { ...spend, ...change } }); assert.ok(e.length === 1 && re.test(e[0]), JSON.stringify(e)); };
+  wrong({ ifShort: 'stop' }, /^spend\.ifShort: one of cheaper, wait, go-on/);
+  wrong({ version: 'cheaper 9' }, /^spend\.version: .*"cheaper 9"/);
+  wrong({ versions: [{ name: 'cheaper 1', parts: { Z: {} } }] }, /"Z" is not a part/);
+  wrong({ payCredits: 'yes' }, /^spend\.payCredits/);
+  wrong({ holdBefore: 'Z' }, /^spend\.holdBefore/);
+  wrong({ parts: { A: 12 } }, /^spend\.parts\.A/);
+  wrong({ warnedAt: { all: 'today' } }, /^spend\.warnedAt/);
+  wrong({ basis: { runs: 5 } }, /^spend\.basis/);
+  assert.ok(validateState({ ...s, spend: 'none' }).some((e) => e.startsWith('spend: null, or')));
+  assert.ok(validateState({ ...s, parts: s.parts.map((p) => ({ ...p, size: 'XL' })) }).some((e) => e.startsWith('parts.A.size: S, M, L')));
 });

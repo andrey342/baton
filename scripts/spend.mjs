@@ -563,7 +563,8 @@ export function main(argv) {
         }
       }
       out = check(state, input);
-      if (spent) out.set[`spend.parts.${part}`] = spent;
+      // Whole: a part's id may hold a dot, which a path of `set` would split.
+      if (spent) out.set['spend.parts'] = state.spend.parts;
       else if (spent === null) out.notMeasured = `part ${part}'s transcript was not found: its spend is not in the correction`;
     }
     process.stdout.write(`${JSON.stringify(out, null, 1)}\n`);

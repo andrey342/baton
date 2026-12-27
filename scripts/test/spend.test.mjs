@@ -449,7 +449,7 @@ test('check on the command line adds what the part that ended spent, and writes 
   const out = l.run(['check', l.stateFile, '--part', 'B'], account());
   assert.equal(out.status, 0, out.stderr);
   const printed = JSON.parse(out.stdout);
-  assert.deepEqual(printed.set['spend.parts.B'], { usd: 72, fableUsd: 48 });
+  assert.deepEqual(printed.set['spend.parts'], { A: { usd: 24, fableUsd: 0 }, B: { usd: 72, fableUsd: 48 } });
   // B has ended for it, before the state says so: C alone is left.
   assert.equal(printed.left.usd.mid, Math.round(14.4 * 5 * 1.09));
   assert.equal(fs.readFileSync(l.stateFile, 'utf8'), before_);
