@@ -341,7 +341,9 @@ test('their word on a part that does not fit holds until the reset it was said f
   assert.deepEqual(['limit', 'credits'].map((a) => said(a, { week: 97 }).do), ['nothing', 'nothing']);
   assert.deepEqual(['limit', 'credits'].map((a) => said(a, { week: 97, credits: true }).do), ['wait', 'nothing']);
   assert.equal(said('limit', { week: 97 }).set['spend.accept'], undefined);
-  assert.match(said('credits', { week: 97, credits: true }).push[0], /past the limit it spends your credits until that reset, as you chose/);
+  assert.match(said('credits', { week: 97, credits: true }).push[0], /if it goes past the limit, it spends your credits/);
+  // As get_usage gives it, to the millisecond.
+  assert.equal(at(running({ accept: { word: 'limit', resetsAt: '2027-03-08T20:59:59.893Z' } }), { week: 97 }).do, 'nothing');
   // The next week's wait is another one.
   const next = { week: 97, credits: true, resetsAt: '2027-03-15T21:00:00Z' };
   for (const word of ['limit', 'credits']) {
@@ -409,7 +411,7 @@ test('the push: what happens next and what to say, once for each counter and res
   assert.equal(at(s, { week: 95 }).push, undefined);
   assert.equal(at(s, { week: 95, resetsAt: '2027-03-15T21:00:00Z' }).push.length, 1);
   // Warned already, a wait still says itself.
-  assert.match(at(s, { week: 97 }).push[0], /^Your week is at 97 %, and part B does not fit in what is left\. It waits for your «go on» after the reset, on Mon \d\d:00\. To start it now, say «go on»: nothing else waits until that reset\.$/);
+  assert.match(at(s, { week: 97 }).push[0], /^Your week is at 97 %, and part B does not fit in what is left\. It waits for your «go on» after the reset, on Mon \d\d:00\. To start it now, say «go on»: it spends what is left of your week, and nothing else waits until that reset\.$/);
   // With the wake in the yes, it starts alone, if the app is still open.
   const alone = { ...s, authority: { delegated: [{ row: 'usage-limit-wake' }] } };
   assert.match(at(alone, { week: 97 }).push[0], /I start it alone after the reset, on Mon \d\d:05, if the app is open; if it was not, say «go on»\. To start it now/);

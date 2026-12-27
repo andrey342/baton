@@ -234,7 +234,7 @@ export function hoursOf(state, events = []) {
 }
 
 const PART_ROLES = ['implementer', 'work', 'explorer', 'reviewer', 'critic'];
-const partCost = (u, id, key = 'usd') => sum(PART_ROLES.map((r) => u.parts[id]?.[r]?.[key] ?? 0));
+const partCost = (u, id) => sum(PART_ROLES.map((r) => u.parts[id]?.[r]?.usd ?? 0));
 
 /** When a run's work ended: its last part's end. */
 const endOf = (state) => list(state.parts).map((p) => p.doneAt).filter(Boolean).sort().at(-1) ?? null;
@@ -303,7 +303,6 @@ export function basisOf(history) {
     usdPerWeight: median(last.map((l) => l.usd / l.weight)),
     rest,
     pace: paces.length >= PACE_RUNS ? median(paces) : PACE,
-    measured: { rest: rests.length > 0, pace: paces.length >= PACE_RUNS },
   };
 }
 
@@ -407,6 +406,9 @@ function versionLine(v, n, first) {
   return `${v.name[0].toUpperCase()}${v.name.slice(1)} · ${v.what}: ${takes}. ${ends(v.loses)}`;
 }
 
+/** The app gives one same reset a moment apart, and the coordinator writes it as it read it. */
+const sameReset = (a, b) => a === b || Math.abs(Date.parse(a) - Date.parse(b)) < 60_000;
+
 /** The first part that waits when they start one after another, at the pace; -1 when none does before the reset. */
 function firstWait(parts, basis, counters, now, reserve) {
   const week = { ...counters.all };
@@ -476,7 +478,7 @@ export function estimate(input, history, { now = Date.now() } = {}) {
     spend: {
       at: nowIso(new Date(now)),
       plan: counters?.plan ?? null,
-      basis: { runs: basis.runs, usdPerWeight: basis.usdPerWeight, rest: basis.rest, pace: basis.pace },
+      basis,
       estimate: said(first),
       counters: { all: counters?.all ?? null, fable: counters?.fable ?? null },
       versions: cheaper.map((v) => ({ name: v.name, parts: v.rows, estimate: said(v) })),
@@ -508,7 +510,7 @@ export function check(state, answer, { now = Date.now() } = {}) {
   out.counters = counters && { plan: counters.plan, all: week, fable, credits };
 
   // Their word is for the reset it was said for.
-  const said = week && isObj(spend.accept) && spend.accept.resetsAt === week.resetsAt ? spend.accept.word : null;
+  const said = week && isObj(spend.accept) && sameReset(spend.accept.resetsAt, week.resetsAt) ? spend.accept.word : null;
   const pays = credits && said === 'credits';
   if (isObj(spend.accept) && week && !said) out.set['spend.accept'] = null;
   const reserve = onReserve(counters, pays);
@@ -517,14 +519,13 @@ export function check(state, answer, { now = Date.now() } = {}) {
   const figure = spend.basis?.usdPerWeight > 0;
   if (figure && next) out.takes = takesOf(next, spend.basis, counters, now, reserve);
   const left = week && Math.max(0, 100 - week.percent);
-  const launch = parts.every((p) => !p.startedAt);
   if (!next) out.why = 'nothing is left to start';
   else if (!week) out.why = "the week's counter could not be read";
   else if (said && (pays || !credits)) out.why = pays ? 'the person chose to pay with credits until this reset' : 'the person said to go on until the limit';
   else if (!out.takes) out.why = figure ? 'no figure for this plan' : 'no earlier run to estimate with';
   else if (!isShort(out.takes, week, credits)) out.why = out.takes[credits ? 'high' : 'mid'] > left ? `the week has just started: part ${next.id} would fit no better after another reset` : `part ${next.id} fits: ${out.takes.mid} % of the week, and ${left} % is left`;
   // The turn of the launch is the person's, the one that opens sessions, and with no credits the limit costs nothing.
-  else if (launch && !credits) out.why = `the launch starts part ${next.id} though it does not fit`;
+  else if (!credits && parts.every((p) => !p.startedAt)) out.why = `the launch starts part ${next.id} though it does not fit`;
   else {
     out.do = 'wait';
     out.why = `part ${next.id} takes ${out.takes.mid} % of the week, up to ${out.takes.high} %, and ${left} % is left${credits ? ', and nobody chose to pay with credits' : ''}`;
@@ -535,22 +536,21 @@ export function check(state, answer, { now = Date.now() } = {}) {
   const alone = week?.resetsAt && rowDelegated(state, USAGE_LIMIT_WAKE);
   const resetOf = (counter) => counter.resetsAt ?? 'unknown';
   const due = (k, counter) => counter?.percent >= FULL && spend.warnedAt?.[k] !== resetOf(counter);
-  const push = [];
+  const push = {};
   const atWeek = `Your week is at ${week?.percent} %`;
   if (out.do === 'wait') {
     const then = alone ? `I start it alone after the reset, ${wakeOf(week)}, if the app is open; if it was not, say «go on».` : `It waits for ${handOf(week)}.`;
     const over = credits && overOf(parts.filter((p) => p.status !== 'done'), counters, spend.basis, now);
-    push.push(['all', `${atWeek}, and part ${next.id} ${credits ? 'might go past the limit, which your credits would pay' : 'does not fit in what is left'}. ${then} To start it now, say ${credits ? `«go on, and pay with credits»: until that reset, ${moneyOf(over)}` : '«go on»: nothing else waits until that reset'}.`]);
+    push.all = `${atWeek}, and part ${next.id} ${credits ? 'might go past the limit, which your credits would pay' : 'does not fit in what is left'}. ${then} To start it now, say ${credits ? `«go on, and pay with credits»: until that reset, ${moneyOf(over)}` : '«go on»: it spends what is left of your week, and nothing else waits until that reset'}.`;
   } else if (due('all', week)) {
-    const goes = pays ? 'The run goes on, and past the limit it spends your credits until that reset, as you chose.'
-      : !credits ? `The run goes on; if the limit stops it, ${alone ? `I pick it up alone ${wakeOf(week)}, if the app is open` : `it waits for ${handOf(week)}`}.`
-        : next ? `Part ${next.id} starts; if it goes past the limit, it spends your credits. To stop it, say «pause».`
-          : 'The final review and the delivery go on, and past the limit they spend your credits. To hold them, turn the credits off in the app: the limit then stops them until the reset.';
-    push.push(['all', `${atWeek}. ${goes}`]);
+    const goes = !credits ? `The run goes on; if the limit stops it, ${alone ? `I pick it up alone ${wakeOf(week)}, if the app is open` : `it waits for ${handOf(week)}`}.`
+      : next ? `Part ${next.id} starts; if it goes past the limit, it spends your credits. To stop it, say «pause».`
+        : 'The final review and the delivery go on, and past the limit they spend your credits. To hold them, turn the credits off in the app: the limit then stops them until the reset.';
+    push.all = `${atWeek}. ${goes}`;
   }
-  if (due('fable', fable) && !reserve && parts.some((p) => p.status !== 'done' && onFable(p))) push.push(['fable', `Fable is at ${fable.percent} %: at 100 %, its rows run on their reserve, and the run goes on.`]);
-  for (const [k] of push) out.set[`spend.warnedAt.${k}`] = resetOf(counters[k]);
-  if (push.length) out.push = push.map(([, text]) => text);
+  if (due('fable', fable) && parts.some((p) => p.status !== 'done' && onFable(p))) push.fable = `Fable is at ${fable.percent} %: at 100 %, its rows run on their reserve, and the run goes on.`;
+  for (const k of Object.keys(push)) out.set[`spend.warnedAt.${k}`] = resetOf(counters[k]);
+  if (Object.keys(push).length) out.push = Object.values(push);
   return out;
 }
 
