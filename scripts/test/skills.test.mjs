@@ -630,6 +630,12 @@ test('a step whose id was not written is never launched again on what the chat r
   assert.match(texts['SKILL.md'], /or, for an id that no part holds, the one whose part has a `subagent` with `id` null/);
 });
 
+test('a subagent that a limit cut goes on at once when the reset is past, and pauses only for one ahead (D-107, D-114)', () => {
+  const rule = texts['subagent.md'].split('\n').find((l) => l.startsWith('- **The usage limit** cut it'));
+  assert.match(rule, /the pause's writes of `limit\.md`.*With that reset past already when the notice is read.*nothing is paused.*the go-on message goes in this turn, as `send` in `limit\.md`; not in a run already `paused`/);
+  assert.match(texts['limit.md'], /- \*\*`send`\*\*: the reset is past/);
+});
+
 test('a silent subagent has its own button, whose way takes it out before anything starts (D-109, D-114)', () => {
   const way = texts['stops.md'].split('\n').find((l) => l.includes('- «Stop it and start again»'));
   const at = ['`TaskStop` with its id', 'one STATE takes it out before anything starts', '`"subagent": null`', 'down the chain again from its first step'].map((w) => way.indexOf(w));
