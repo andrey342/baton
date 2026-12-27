@@ -1900,7 +1900,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   if (isObj(awaited) && isObj(was) && isObj(ev.set?.['pauseWorker.call']) && !(isText(awaited.replaces) && (was.id === null || awaited.replaces === was.id))) {
     throw new StateError(`the pause worker is called already (${was.id ?? 'its id not written yet'}), for "${was.for}", and one at a time: this work is added to that "for" ("set": { "pauseWorker.call.for": … }, and its part in "pauseWorker.call.part"), and the write that decides the first answer makes the next call, after an event with "pauseWorker.call": null. One in place of it says "replaces": "${was.id ?? '<its id>'}" ${settles}`);
   }
-  if (isObj(awaited) && awaited.part !== null && (ev.part ?? s.current) === awaited.part && (ev.event === 'next' || (ev.event === 'update' && (ev.sent > 0 || (isObj(ev.subagent) && ev.subagent.id === undefined))))) {
+  if (isObj(awaited) && awaited.part !== null && (ev.part ?? s.current) === awaited.part && (ev.event === 'next' || (ev.event === 'session' && ev.sent > 0 && ev.ahead !== true) || (ev.event === 'update' && (ev.sent > 0 || (isObj(ev.subagent) && ev.subagent.id === undefined))))) {
     throw new StateError(`part ${awaited.part} waits for the pause worker's answer ("${awaited.for}"): until the write that decides it ("set": { "pauseWorker.call": null }, in this event or before it) nothing is sent to it and it does not start, at a «para» or a «continúa» either ${settles}`);
   }
   // A message to a session goes out with nothing lent to the worker: the part recovers what it lent
@@ -1999,7 +1999,7 @@ const inboxUnreadOf = (state) => (Array.isArray(state.parts) ? state.parts : [])
 function countMonitorWait(s, ev, now) {
   if (ev.monitor !== true || ev.wake !== true) throw new StateError(`"monitor": true goes with "wake": true and "part": a turn end that opens with the line "${waitingLine('<X>')}" ("Turn ends that need no reads" in /baton:event)`);
   const part = atWorkPart(s, ev, 'monitor');
-  if (isObj(part.subagent)) throw new StateError(`part ${part.id} is in a subagent of this chat, whose turn ends only with its work: nothing of it runs on, and no turn end of it is silent. It is "noBlock": true ("Its notice and its messages" in ${PLUGIN}/skills/event/subagent.md)`);
+  if (isObj(part.subagent)) throw new StateError(`part ${part.id} is in a subagent of this chat, which writes no such line: one that left a command of its own running is told by cli-review.mjs, and any other turn end with no result is "noBlock": true ("Its notice and its messages" in ${PLUGIN}/skills/event/subagent.md)`);
   const old = isObj(part.monitorWait) ? part.monitorWait : {};
   part.monitorWait = { n: (old.n ?? 0) + 1, since: old.since ?? now, askedAt: old.askedAt ?? null };
   // The line answers the message that asked for a block.
@@ -2754,7 +2754,7 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     ...(asking ? { noBlock: noBlockOf(state, asking, at) } : {}),
     ...(inboxUnreadOf(state).length ? { inboxUnread: inboxUnreadOf(state) } : {}),
     // The pause worker's call whose answer is not decided yet: it may come in a later turn, as a notice (D-114).
-    ...(isObj(state.pauseWorker?.call) ? { pauseWorkerCall: { ...state.pauseWorker.call, next: `the pause worker's answer is awaited${state.pauseWorker.call.part ? `, and part ${state.pauseWorker.call.part} waits for it` : ''}. Every turn settles it first: node "${PLUGIN}/scripts/cli-review.mjs" worker "<runDir>/state.json" ("The pause worker's call" in ${PLUGIN}/skills/event/stops.md)` } } : {}),
+    ...(isObj(state.pauseWorker?.call) ? { pauseWorkerCall: { ...state.pauseWorker.call, next: `the pause worker's answer is awaited${state.pauseWorker.call.part ? `, and part ${state.pauseWorker.call.part} waits for it` : ''}. Every turn but «para», «stop» and the quiet ones settles it first: node "${PLUGIN}/scripts/cli-review.mjs" worker "<runDir>/state.json" ("The pause worker's call" in ${PLUGIN}/skills/event/stops.md)` } } : {}),
     // Checks still running at the last look, and red ones the person has not answered (3, D-111).
     ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
     ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer goes in "ciAnswered", the repos it is for' } } : {}),

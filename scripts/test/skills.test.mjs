@@ -528,7 +528,7 @@ test('no count of baton\'s stops a run: the one wait of kind `quota` is a messag
 
 test('the pause worker\'s answer goes on with the run whether it comes in the turn or as a notice (D-89, D-114)', () => {
   const call = texts['stops.md'].split('- **The pause worker\'s call**')[1].split('\n  - **Any other delegated row**')[0];
-  const at = ['`run_in_background: false` where the tool takes it', '**It is written before it is made**', '`"pauseWorker.call": { "id": null, "at": "$now", "part":', '**While it is set, its `part` waits for it, and every turn of this chat settles it first**', 'cli-review.mjs" worker "<runDir>/state.json"`', '**Exit 0, answered:**', 'never asked for again', 'by message when it was opened ahead, else down the chain', '**Exit 3, at work:**', '**Exit 1, no answer:**', '**Until it is decided the script refuses**', '**«Para»** leaves it and its loan as they are, and sends that part nothing', '**«Stop»**: `TaskStop`'].map((w) => call.indexOf(w));
+  const at = ['`run_in_background: false` where the tool takes it', '**It is written before it is made**', '`"pauseWorker.call": { "id": null, "at": "$now", "part":', '**While it is set, its `part` waits for it, and every turn of this chat but «para», «stop» and the quiet ones settles it first**', 'cli-review.mjs" worker "<runDir>/state.json"`', '**Exit 0, answered:**', 'never asked for again', 'by message when it was opened ahead, else down the chain', '**Exit 3, at work:**', '**Exit 1, no answer:**', '**Until it is decided the script refuses**', 'with the part that waits for it in `"pauseWorker.call.part"`', '**«Para»** leaves it and its loan as they are, and sends that part nothing', '**«Stop»**: `TaskStop`'].map((w) => call.indexOf(w));
   assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);
   // The rule is there alone, and every turn that finds the call is sent to it: an event, a resume, «continúa», the report.
   assert.match(texts['SKILL.md'], /\| \\\* `pauseWorker\.call` set, in any turn \| "The pause worker's call" in `stops\.md` goes first/);
@@ -579,7 +579,7 @@ test('a subagent of this chat is a session without a window: one call per piece 
   // The app tells a subagent to write no report file, and baton reads nothing else.
   assert.match(rules, /The files that `implementer\.md` names are the work itself\*\*[^\n]*which that chat reads from disk, not a report to it: write them/);
   const notice = text.split('## Its notice and its messages')[1].split('\n## ')[0];
-  for (const said of ['by `done.md` whole', 'Any other is no subagent of the run, or one whose work is decided: the quiet writes', '**With a word of the person in the same turn**, what they ask goes first', '`noBlock: true`', 'waits for that review to return']) assert.ok(notice.includes(said), said);
+  for (const said of ['by `done.md` whole', 'Any other is no subagent of the run, or one whose work is decided: the quiet writes', '**With a word of the person in the same turn**, what they ask goes first', '`noBlock: true`', 'sent during a review of its own waits for it to return']) assert.ok(notice.includes(said), said);
   // The quiet path is decided before `subagent.md` is read, so it says itself that a subagent has none.
   assert.match(texts['SKILL.md'], /- \*\*`status: reviewing`\*\* \(41\)[^\n]*of a session, never of a `subagent`/);
   const cut = text.split('## After a cut')[1];
@@ -592,6 +592,8 @@ test('a subagent of this chat is a session without a window: one call per piece 
   const status = read('skills/status/SKILL.md'), looked = status.split('- **a `subagent`** (D-114)')[1].split('\n\n')[0];
   for (const said of ['cli-review.mjs" subagent <its id> --model <its row\'s id>', '`calls "<runDir>/state.json" --part <X>`', 'on <`atWork.on`>', '«a result not read yet: "sigue" reads it»', 'and nothing sent since, or the run waiting on the person for it: what `waiting` says, and nothing else', 'the last exception below']) assert.ok(looked.includes(said), said);
   assert.match(status, /The exceptions are four\.[^\n]*The fourth is \*\*a `subagent` that stopped with no result\*\*: what "After a cut"[^\n]*once in the report/);
+  // A turn end while a command of its own still runs is not its last (D-114).
+  assert.match(text, /first `cli-review\.mjs subagent`, as below\. `background` in it: a command of its own still runs, and its end wakes it: the quiet writes/);
   assert.match(cut, /With a result later than `subagent\.at` handled and nothing sent since, or the run waiting on the person for it: nothing goes to it/);
   // The steps after the first go to the `-steps` session, and to no subagent.
   assert.match(texts['close.md'], /goes before the start and without `sent`\. It is the session of `current` from then on[^\n]* each step is a subagent's call/);
