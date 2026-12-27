@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
+import { addRows } from '../decisions.mjs';
 import { ORDER, comparePresses, modelName, obsKind, observationsBlock, oldNames, personMessages, rebuild, report } from '../report.mjs';
 import { applyEvent } from '../state.mjs';
 
@@ -142,6 +143,31 @@ test('each kind of `obs:` row is one line, with its count, its parts and an exam
   assert.deepEqual(observationsBlock(null, 'x'), ['None.']);
   const kinds = { "FIX-2's start_session refused in this turn": 'start_session', 'P3 started in a session of its own': 'part started', 'quiet wake, part P2 (reviewing)': 'quiet wake', 'turn end 2 in a row with no result; asked for the block': 'turn end with no result', '3 turn ends with its own work running; told to go on in the foreground': 'turn ends with its own work running', 'the stack was down': null };
   assert.deepEqual(Object.fromEntries(Object.keys(kinds).map((t) => [t, obsKind(t)])), kinds);
+});
+
+test('an `obs:` label in the Stop column counts as one in the Decision, in one table as decisions.mjs writes it (the round of 0.8)', () => {
+  const row = (part, stop, decision) => ({ part, stop, decision, why: 'w' });
+  const table = addRows(null, [
+    row('A', 'obs', 'obs: start_session refused in an automated turn'),
+    row('B', 'obs: start_session', 'refused; no live session of the run to take it'),
+    row('C', 'obs: start_session', 'obs: start_session refused again'),
+    row('A', 'obs: usage', 'all models 40 %, at the start of A'),
+    row('B', 'obs', 'usage: all models 41 %'),
+    row('B', 'obs: effort', 'the chat is at medium'),
+    row('B', 'obs: result-B.md taken from C:/notes', 'as it was'),
+    row(null, 'obs:', 'the stack was down'),
+    row('A', 'start', 'decided under delegation'),
+    row('A', 'observed', 'no observation'),
+  ], { now: '2026-12-27T10:00:00Z' });
+  assert.deepEqual(observationsBlock(table, 'd.md'), [
+    '- `obs: start_session` × 3 (parts A, B, C): refused in an automated turn',
+    '- `obs: usage` × 2 (parts A, B): all models 40 %, at the start of A',
+    '- `obs: effort` × 1 (part B): the chat is at medium',
+    '- `obs: file taken from the notes folder` × 1 (part B): as it was',
+    '- Other notes × 1: the stack was down',
+    '',
+    'The rows themselves: `d.md`',
+  ]);
 });
 
 test('the presses against the chat: a message with none is in the report by its time alone (7, D-111)', () => {

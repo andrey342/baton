@@ -272,13 +272,14 @@ export function obsKind(text) {
   return tool ?? KINDS.find(([re]) => re.test(text))?.[1] ?? null;
 }
 
+/** The label of an observation is written in its Stop («obs: usage») or opens its Decision; the first is then its kind. */
 export function observationsBlock(decisions, file) {
   const kinds = new Map();
   for (const r of tableRows(decisions)) {
-    const tagged = /^obs:\s*/i.test(r.decision);
-    if (r.stop !== 'obs' && !tagged) continue;
+    const stop = /^obs(?::\s*(.*))?$/i.exec(r.stop);
+    if (!stop && !/^obs:/i.test(r.decision)) continue;
     const text = r.decision.replace(/^obs:\s*/i, '');
-    const kind = obsKind(text);
+    const kind = stop?.[1] ? obsKind(stop[1]) ?? stop[1] : obsKind(text);
     const k = kinds.get(kind) ?? { n: 0, parts: [], example: null };
     k.n += 1;
     if (r.part && r.part !== '—' && !k.parts.includes(r.part)) k.parts.push(r.part);
