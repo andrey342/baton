@@ -500,7 +500,8 @@ function growingLab() {
     g('commit', '-q', '-m', file);
     return g('rev-parse', 'HEAD').trim();
   };
-  return { dir, base, repo: `root=${dir}@${base}`, head: g('rev-parse', 'HEAD').trim(), write };
+  const commit = (...cmd) => { g(...cmd); g('commit', '-q', '-m', cmd.join(' ')); };
+  return { dir, base, repo: `root=${dir}@${base}`, head: g('rev-parse', 'HEAD').trim(), write, commit };
 }
 const bare = (file) => path.basename(file);
 
@@ -599,6 +600,33 @@ test('a file added after the last round allowed holds by its row in the last rev
   assert.equal(run('check', folder, 'P1', '--at-split', '--review', 'none.md').code, 2);
 });
 
+test('a file that a fix removes or renames has a way out with rounds left and at the last one (D-116)', () => {
+  const lab = growingLab();
+  const folder = tmpDir();
+  lab.write('src/old.mjs', 'export const old = 1;\n');
+  lab.write('src/was.mjs', 'export const was = 2;\n');
+  const check = (...extra) => run('check', folder, 'P1', ...extra);
+  run('split', folder, 'P1', '--repo', lab.repo, '--limit', '1');
+  lab.commit('rm', '-q', 'src/old.mjs');
+  const extra = check();
+  assert.equal(extra.code, 1);
+  assert.deepEqual([extra.out.extra, extra.out.missing], [['root:src/old.mjs'], []]);
+  assert.match(extra.out.next, /--same-round.*--at-split --review/);
+  // The last one: a removed file asks for no row, and the new name of a renamed one does.
+  const save = (...more) => fs.writeFileSync(path.join(folder, 'review-P1-r1.md'), reviewOf([...LAB_ROWS, ...more]));
+  save('root | src/was.mjs | 1 | `export const was = 2;`');
+  const last = () => check('--at-split', '--review', 'review-P1-r1.md', '--limit', '1');
+  assert.equal(last().code, 0);
+  lab.commit('mv', 'src/was.mjs', 'src/now.mjs');
+  assert.deepEqual([last().code, last().out.added], [1, ['root:src/now.mjs']]);
+  save('root | src/now.mjs | 1 | `export const was = 2;`');
+  assert.equal(last().code, 0);
+  // With rounds left, the same round takes the old names out and deals the new one.
+  const same = run('split', folder, 'P1', '--repo', lab.repo, '--limit', '3', '--same-round');
+  assert.deepEqual([same.code, same.out.audit], [0, [2]]);
+  assert.equal(check().code, 0);
+});
+
 test('globRe reads the globs of a profile', () => {
   const hits = (glob, ...paths) => paths.map((p) => globRe(glob).test(p));
   assert.deepEqual(hits('Templates/**', 'Templates/Mail/a.html', 'Templates/a', 'src/Templates/a', 'Templates2/a'), [true, true, false, false]);
@@ -683,4 +711,11 @@ test('batches.mjs inventory with two repos asks each for its own skills, from it
   const second = inventory();
   assert.equal(second.code, 0, JSON.stringify(second.out));
   assert.deepEqual(second.out.skills.notAsked, ['back-review']);
+  // The round before with the line of one repo of two: the other's skills are asked for in full, whatever an older round read.
+  const now = two.write('src/d.mjs', 'export const d = 4;\n');
+  rows.push('web | src/d.mjs | 1 | `export const d = 4;`');
+  save(1, rows, { skills: 'back-review, web-review', heads: `Head: root ${one.head}\nHead: web ${now}\n` });
+  save(2, rows, { skills: 'back-review, web-review', heads: `Head: root ${one.head}\n` });
+  save(3, rows, { skills: 'none' });
+  assert.deepEqual([inventory().code, inventory().out.skills.missing, inventory().out.skills.notAsked], [1, ['web-review'], ['back-review']]);
 });

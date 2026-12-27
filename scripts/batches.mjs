@@ -159,7 +159,7 @@ export function auditRounds(runFolder, part) {
   return [...byRound].map(([round, file]) => ({ round, file })).sort((a, b) => a.round - b.round);
 }
 
-const AT_LIMIT = (part, limit) => `the audit of part ${part} has run its ${limit} round${limit === 1 ? '' : 's'}. With a P1 or a P2 open (not fixed, or fixed and read by no one since), end with status: blocked and reason: audit rounds exhausted. A file added after the last split is covered by the last review: check <run folder> ${part} --at-split --review review-${part}-r<n>.md --limit ${limit} ("An audit by batches" in implementer.md)`;
+const AT_LIMIT = (part, limit) => `the audit of part ${part} has run its ${limit} round${limit === 1 ? '' : 's'}. With a P1 or a P2 open (not fixed, or fixed and read by no one since), end with status: blocked and reason: audit rounds exhausted. A file added, removed or renamed after the last split is settled with the last review: check <run folder> ${part} --at-split --review review-${part}-r<n>.md --limit ${limit} ("An audit by batches" in implementer.md)`;
 
 /** One round more of a part's audit, or the files its last one lacks (`sameRound`), written in the run folder. */
 export function splitRound(runFolder, part, repos, { size = 25, only = null, limit = null, sameRound = false } = {}) {
@@ -270,11 +270,12 @@ export function checkRound(runFolder, part, overrides = [], { limit = null, ...o
   const last = auditRounds(runFolder, part).at(-1);
   if (!last) return { applies: false, part };
   if (opts.review && limit !== null && last.round < limit) {
-    return { applies: true, file: last.file, round: last.round, limit, ok: false, reasons: [`round ${last.round} of ${limit}: a file added after the split is dealt with split <run folder> ${part} --same-round, and audited; --review is for the last round alone`] };
+    return { applies: true, file: last.file, round: last.round, limit, ok: false, reasons: [`round ${last.round} of ${limit}: a file added, removed or renamed after the split is dealt with split <run folder> ${part} --same-round, and audited; --review is for the last round alone`] };
   }
   const { applies, file, ...verdict } = check(last.file, overrides, opts);
-  const lacks = applies && !opts.atSplit && verdict.missing.length > 0;
-  return { applies, file, round: last.round, ...verdict, ...(lacks ? { next: `split <run folder> ${part} --same-round deals the files added after the split into new batches, to audit and check again; at the limit, where no split is left, check it with --at-split --review <the last review>` } : {}) };
+  // A file the fixes added, took out or renamed: the same way out for each.
+  const lacks = applies && !opts.atSplit && verdict.missing.length + verdict.extra.length > 0;
+  return { applies, file, round: last.round, ...verdict, ...(lacks ? { next: `split <run folder> ${part} --same-round deals the files added after the split into new batches, to audit, and takes out those no longer in the diff; then check again; at the limit, where no split is left, check it with --at-split --review <the last review>` } : {}) };
 }
 
 export function check(file, overrides = [], { atSplit = false, review = null } = {}) {
