@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
-import { applyEvent, applyFile, atLeast, effortsOf, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf, loadedPluginVersion } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, effortsOf, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf, loadedPluginVersion, yesIncludesOf } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -3073,6 +3073,13 @@ test('yesIncludes: what the yes delegates, and what it writes (5, D-113)', () =>
   // Nothing to delegate where the plan never meets it: no such pause, a prep pause, one session for the plan, one part.
   const without = (change) => { const s = base(); change(s); return rows(propose(s).out); };
   assert.ok(!without((s) => { partOf(s, 'B').pauseStep = 'choose'; }).includes('plan-pause'));
+  // A step left out says nothing in a run of 0.8, so its pause is asked, one inside a part too; a run of 0.7 reads it as none.
+  assert.ok(!without((s) => { delete partOf(s, 'B').pauseStep; }).includes('plan-pause'));
+  assert.ok(!without((s) => { Object.assign(partOf(s, 'B'), { pauseBefore: false, pauses: [{ before: 'B.2', text: 'look' }] }); }).includes('plan-pause'));
+  assert.ok(without((s) => { Object.assign(partOf(s, 'B'), { pauseBefore: false, pauses: [{ before: 'B.2', text: 'look', step: null }] }); }).includes('plan-pause'));
+  const from07 = { ...proposedState(), pluginVersion: '0.7.0' };
+  partOf(from07, 'B').pauseBefore = true;
+  assert.ok(yesIncludesOf(from07, from07.parts).some((d) => d.row === 'plan-pause'));
   assert.ok(!without((s) => { partOf(s, 'B').prep = { steps: [{ text: 'sign in', expires: false, doneAt: null }] }; }).includes('plan-pause'));
   assert.ok(!without((s) => { s.sessions = 'per-plan'; }).includes('next-part'));
   assert.ok(!without((s) => { s.parts.pop(); }).includes('next-part'));

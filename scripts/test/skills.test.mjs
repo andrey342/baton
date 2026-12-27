@@ -367,6 +367,9 @@ test('the five rows of the yes are said in one line of the block, and offered no
   assert.match(planned, /with `next-part` out too, in its place, «[^»]*tarjeta[^»]*»; `next-part` alone, nothing/);
   // «Pregúntame antes de cada parte» is a pause before each, in the table and after the yes.
   for (const f of ['skills/run/SKILL.md', 'prompts/supervisor.md']) assert.match(read(f), /`pauseBefore: true` with `pauseStep: "your go-ahead"` in each later part with no step of theirs before it, whether or not it has a pause/, f);
+  // A later «sigue sin parar» takes them out, one pause alone gets one too, and an added part says whether its pause has a step.
+  assert.match(read('prompts/supervisor.md'), /\(«pregúntame antes de D»: in D alone\)\. A later word that the run goes on by itself \(«sigue sin parar»\) also puts back, in the same STATE, `pauseStep: null` in each part whose step is `your go-ahead`/);
+  assert.match(run, /one STATE `addendum` with[^\n]*`addParts` \([^)]*`pauseBefore`, `pauseStep`, `pauseDeliver`/);
   // The proposal's row ids beside the sentences of `alwaysAsk` outlive the launch, and a table of 0.7 asks for no click.
   assert.match(run, /`authority\.alwaysAsk` stays as the proposal wrote it, with its row ids/);
   assert.match(run, /\*\*A table of 0\.7\*\* is one with no `yesIncludes` of its own \(`proposal\.yesIncludes`, or `addendum\.yesIncludes` in an addendum\)[^\n]*nothing is called and it goes on as "Still below"/);

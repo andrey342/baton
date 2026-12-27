@@ -171,6 +171,14 @@ export function atLeast(version, min) {
 }
 
 /**
+ * Whether the run was proposed with `min` or later (D-116). An `upgrade` raises `pluginVersion` and not the prompts
+ * of a run alive, so what its sessions have to say asks for this, and not for `atLeast` of the state's version.
+ */
+export function proposedSince(state, min) {
+  return atLeast(Array.isArray(state.upgrades) && state.upgrades.length ? state.upgrades[0]?.from : state.pluginVersion, min);
+}
+
+/**
  * An old copy of baton (D-112): after an update, the app may bring back in a compaction the skill of before, which
  * names the old folder, still on disk with its scripts. Such a script would write by the old rules and offer an
  * `upgrade` backwards, so it writes nothing. Reading (`validate`) works from any copy.
@@ -664,11 +672,17 @@ export function rowDelegated(state, row) {
 /** Whether the person's word lets the run go on without stopping between parts (`next-part`, D-109), by its row or with every row. */
 export const nextPartDelegated = (state) => rowDelegated(state, NEXT_PART) || (isObj(state.authority) && Array.isArray(state.authority.delegated) && state.authority.delegated.some((d) => isObj(d) && d.row === '*'));
 
-/** The pauses of these parts whose text asks no step of the person, each by what it goes before: a part, or an item inside one. */
-const freePauses = (parts) => parts.filter(isObj).flatMap((p) => [
-  ...(p.pauseBefore === true && !isObj(p.prep) && (p.pauseStep ?? null) === null ? [p.id] : []),
-  ...(Array.isArray(p.pauses) ? p.pauses : []).filter((x) => isObj(x) && isText(x.before) && (x.step ?? null) === null).map((x) => x.before),
-]);
+/**
+ * The pauses of these parts whose text asks no step of the person, each by what it goes before: a part, or an item inside one.
+ * From 0.8 a null says so; a step left out says nothing, and its pause is asked (D-113).
+ */
+const freePauses = (state, parts) => {
+  const free = (step) => step === null || (step === undefined && !proposedSince(state, '0.8.0'));
+  return parts.filter(isObj).flatMap((p) => [
+    ...(p.pauseBefore === true && !isObj(p.prep) && free(p.pauseStep) ? [p.id] : []),
+    ...(Array.isArray(p.pauses) ? p.pauses : []).filter((x) => isObj(x) && isText(x.before) && free(x.step)).map((x) => x.before),
+  ]);
+};
 
 /**
  * What the yes to a table delegates (D-113): the rows of YES_ROWS that these parts can meet and nobody has settled, as
@@ -688,7 +702,7 @@ export function yesIncludesOf(state, parts) {
     const mine = list('delegated').filter((d) => isObj(d) && d.row === row);
     if (list('allow').includes(row) || mine.some((d) => !Array.isArray(d.pauses))) return [];
     const gone = [...mine.flatMap((d) => d.pauses), ...list('declined').filter((d) => isObj(d) && d.row === row).map((d) => d.pause)];
-    const pauses = freePauses(parts).filter((p) => !gone.includes(p));
+    const pauses = freePauses(state, parts).filter((p) => !gone.includes(p));
     return pauses.length ? [{ row, scope: pauseScope(pauses), pauses }] : [];
   });
 }
