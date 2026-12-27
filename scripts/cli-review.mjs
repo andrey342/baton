@@ -101,7 +101,8 @@ export function silentMinutes(transcript, fileTime = 0, now = Date.now()) {
 /**
  * Checks the transcript of a round run by the Agent tool against the row (D-110): the fields of `checkRun`, with
  * `answers` per model, `limit` and `atWork`. A subagent has ended when it handed its answer back, when its last
- * answer closed the turn, or when the app wrote an error or an interruption in its place. Until then `atWork` says
+ * answer closed the turn, or when the app wrote an error or an interruption in its place; and a message sent to it
+ * after that has it at work again (D-114), its last hand-back still its answer. Until then `atWork` says
  * what it is on, and nothing else is judged; `quiet` in it, that it has been quiet for QUIET_MINUTES.
  */
 export function checkSubagent(transcript, { model, effort = null, silent = 0 } = {}) {
@@ -114,6 +115,7 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
   let on = 'its first answer'; // what a subagent that has not ended is on; null once it has
   let cut = false; // the app wrote an error or an interruption in the answer's place
   let handback = null;
+  let back = false; // handed back, and nothing sent to it since
   let last = { id: null, text: '' };
   let usd = 0;
   for (const d of rowsOf(transcript)) {
@@ -121,6 +123,7 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
     const blocks = Array.isArray(d.message?.content) ? d.message.content : [];
     if (d.type === 'user' && d.toolDenialKind) for (const b of blocks) if (calls.has(b.tool_use_id)) out.denials.push(calls.get(b.tool_use_id));
     if (d.type === 'user' && blocks.some((b) => b.type === 'text' && /^\[Request interrupted/.test(b.text))) [on, cut] = [null, true];
+    else if (d.type === 'user' && on === null && (typeof d.message?.content === 'string' || blocks.some((b) => b.type === 'text'))) [on, cut, back] = ['its next answer', false, false];
     if (d.type !== 'assistant') continue;
     const said = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
     if (d.message.model === '<synthetic>') {
@@ -136,14 +139,14 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
     }
     // A line of an answer still being written has no stop_reason, or `tool_use` when a call follows.
     const stop = d.message.stop_reason;
-    on = handback !== null || (stop && stop !== 'tool_use') ? null : 'its next answer';
+    on = back || (stop && stop !== 'tool_use') ? null : 'its next answer';
     cut = false;
     if (said) last = { id: d.message.id, text: last.id === d.message.id ? last.text + said : said };
     for (const b of blocks) {
       if (b.type !== 'tool_use') continue;
       calls.set(b.id, `${b.name}${b.input?.command ? `: ${b.input.command}` : ''}`);
       on = calls.get(b.id);
-      if (b.name === 'SubagentHandback' && typeof b.input?.message === 'string') [handback, on] = [b.input.message, null];
+      if (b.name === 'SubagentHandback' && typeof b.input?.message === 'string') [handback, back, on] = [b.input.message, true, null];
     }
   }
   for (const m of answers.values()) out.answers[m] = (out.answers[m] || 0) + 1;

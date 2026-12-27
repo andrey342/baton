@@ -221,6 +221,17 @@ test('a subagent that has not ended is at work, no failed round, and is sent a m
     assert.match(r.problems[0], /has no verdict/);
     assert.equal(at([request(), gate, end, request(), gate]).atWork.on, 'Bash: npm test'); // it went on after it
   }
+  // Sent a message after it ended, it is at work again before its first call; what it hands back then is its answer.
+  const sent = { type: 'user', isMeta: true, message: { role: 'user', content: 'The coordinator sent a message: your inventory does not hold.' } };
+  const handed = [...oneModel, result];
+  assert.equal(at(handed).ok, true);
+  for (const more of [[sent], [sent, request()], [sent, request(), line('m4', null, text('I look again.'))]]) assert.equal(at([...handed, ...more]).atWork?.on, 'its next answer');
+  assert.equal(at([...handed, sent, request(), gate]).atWork.on, 'Bash: npm test');
+  const second = line('m5', 'tool_use', [{ type: 'tool_use', id: 't5', name: 'SubagentHandback', input: { message: REVIEW.replace('Verdict: OK', 'Verdict: NO') } }]);
+  assert.equal(at([...handed, sent, request(), second]).verdict, 'NO');
+  // One that closes that turn with words, or stays quiet after a notification that was no question, answered already.
+  assert.equal(at([...handed, sent, line('m6', 'end_turn', text('Delivered.'))]).ok, true);
+  assert.equal(at([...handed, sent], QUIET_MINUTES.call).ok, true);
   // How long it has been quiet: from its last line, or from the file's own time when that is later.
   const now = Date.parse('2026-12-22T10:30:00Z');
   const lines = jsonl([{ type: 'user', timestamp: '2026-12-22T10:00:00Z' }, { type: 'attachment', timestamp: '2026-12-22T09:00:00Z' }]);
