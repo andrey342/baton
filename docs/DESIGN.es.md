@@ -174,6 +174,7 @@ La 0.8 sale de `docs/analysis/backlog-0.8.es.md` y de su plan, `docs/PLAN-0.8.es
   - **Se abren por adelantado hasta 4 sesiones**, las que quepan en la memoria que se puede reservar (`scripts/memory.mjs`), y se reponen en cada turno de la persona.
   - **Una parte sin sesión tiene una sola cadena**: `start_session`, una sesión viva en su fila, y un subagente del chat en segundo plano.
   - **Ese subagente es una sesión sin ventana.** Hace la parte entera, con sus reviews, y deja los mismos archivos. El chat atiende a la persona mientras tanto. También la entrega y el cierre pueden ir así.
+  - **La respuesta del trabajador de pausas puede llegar en un turno posterior**, como un aviso. La llamada se escribe antes de hacerla (`pauseWorker.call`), con la parte que la espera. Mientras falta, esa parte no sigue, y cada turno mira primero si ya está, con una sola orden (`cli-review.mjs worker`).
 - **Lo que gasta, antes del «sí»** (D-115). `scripts/spend.mjs` lo estima con los últimos runs del repo, y dice si cabe en lo que queda de la semana, con una o dos versiones más baratas y lo que pierde cada una. La tabla no cambia por ello.
   - **Antes de cada parte se vuelve a mirar.** Si la siguiente no cabe, el run espera al reinicio y sigue solo.
   - **Los créditos son dinero que nadie ha aprobado**: solo «paga con créditos» los usa para arrancar una parte. Una ya en marcha que pase del límite sí los gasta, y el bloque lo dice.
