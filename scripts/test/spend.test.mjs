@@ -423,8 +423,10 @@ test('with nothing left of the week and credits that may pay, a part waits with 
     const c = check(s, usage(100, plan), { now: NOW });
     assert.deepEqual([c.do, c.next, c.resumeAt, c.push.length], ['wait', 'A', RESET, 1]);
     assert.match(c.why, /nothing is left of the week, and part A has no figure, and nobody chose to pay with credits/);
-    assert.match(c.push[0], /^Your week is at 100 %, and part A would go past the limit, which your credits would pay(, if they are on)?\. .*To start it now, say «go on, and pay with credits», which holds until that reset; I cannot estimate how much\.$/);
-    assert.doesNotMatch(c.push[0], /USD|NaN|undefined/);
+    assert.match(c.push[0], /^Your week is at 100 %, and part A would go past the limit, which your credits would pay(, if they are on)?\. .*To start it now, say «go on, and pay with credits», which holds until that reset; (I cannot estimate how much|what is left of the run is about \d+ USD at the API price)\.$/);
+    // Its USD where the block has them, on a plan not in the table (critic of 0.8, N-2).
+    assert.equal(/at the API price\.$/.test(c.push[0]), history.length > 0);
+    assert.doesNotMatch(c.push[0], /NaN|undefined/);
     assert.match(r.block[0], /You are at 100 % of the week; it resets on Mon/);
     assert.match(r.block.at(-1), /^As it is: A waits for the reset, and I start it by myself on Mon \d\d:05\. Or «pay with credits»(, if they are on,)? until that reset; or a saved limit reset/);
     // Short of it, it starts, and the block says no more than before.
@@ -441,8 +443,17 @@ test('with nothing left of the week and credits that may pay, a part waits with 
   // Credits off: the launch starts, and the limit is what stops it.
   const off = launching({ usage: account({ week: 100 }) }, []);
   assert.deepEqual([check(off.s, account({ week: 100 }), { now: NOW }).do, off.r.block.some((l) => l.startsWith('As it is'))], ['nothing', false]);
+  // A part that is not the launch's waits, as with a figure (N-3); «go on» starts it.
+  const change = running({ history: [], usage: account({ week: 40 }) });
+  const held = check(change, account({ week: 100 }), { now: NOW });
+  assert.equal(held.do, 'wait');
+  assert.match(held.push[0], /part B does not fit in what is left\. .*say «go on»: it spends/);
+  assert.doesNotMatch(held.push[0], /credits/);
+  assert.equal(check(change, account({ week: 99 }), { now: NOW }).do, 'nothing');
+  change.spend.accept = { word: 'limit', resetsAt: RESET };
+  assert.equal(check(change, account({ week: 100 }), { now: NOW }).do, 'nothing');
   // A FIX goes, and says it; so do the final review and what follows.
-  const fix = running({ history: [], usage: on(40), status: ['done', 'done', 'done'] });
+  const fix = { ...running({ history: [], usage: on(40), status: ['done', 'done', 'done'] }), finalReview: opus('high') };
   assert.match(check(fix, on(100), { now: NOW }).push[0], /From here the final review, the delivery and the close go on past the limit, paid by your credits\./);
   fix.parts.push({ ...part('FIX-1'), status: 'working', startedAt: null });
   const goes = check(fix, on(100), { now: NOW });
@@ -507,6 +518,45 @@ test('their word on a part that does not fit holds until the reset it was said f
     const later = said(word, next, Date.parse(RESET) + 3600_000);
     assert.deepEqual([later.do, later.set['spend.accept']], ['wait', null], word);
   }
+});
+
+test('check prints the same with the ended part\'s `done` in the state or not, since it goes in one STATE with the `next` (final review 4, F-1)', () => {
+  const [START, END] = ['2027-03-05T00:00:00Z', new Date(NOW).toISOString().replace('.000Z', 'Z')];
+  const parts = [part('A', 'M', opus('high'), FABLE), part('B', 'L', opus('high'), FABLE), part('C', 'S', opus('medium'), FABLE)];
+  const early = { status: 'done', startedAt: '2027-03-01T00:00:00Z', doneAt: '2027-03-02T00:00:00Z' };
+  const reviewedAt = { finalReview: [{ at: '2027-03-03T00:00:00Z', rounds: 1 }] };
+  const row = { finalReview: { ...FABLE } };
+  /** The part that ends in each moment, the ones before it done, and what the run holds then. */
+  const moments = [
+    ...parts.map((p, n) => [parts, n, { ...row, status: 'running', delivery: { mode: 'pr' } }]),
+    [parts, 2, { status: 'running', delivery: { mode: 'branch' } }],
+    [[...parts, part('FIX-1')], 3, { ...row, status: 'reopened', delivery: { mode: 'pr', ...reviewedAt } }],
+    [[...parts, part('FIX-1')], 3, { ...row, status: 'running', delivery: { mode: 'merge', ...reviewedAt } }],
+    [[...parts, part('FIX-1'), part('FIX-2')], 3, { ...row, status: 'reopened', delivery: { mode: 'pr', ...reviewedAt } }],
+    [[...parts, part('D', 'M')], 2, { ...row, status: 'reopened', delivery: { mode: 'pr', ...reviewedAt } }],
+  ];
+  const seen = { cases: 0, wait: 0, reserve: 0, push: 0, ended: 0 };
+  for (const [table, n, run] of moments) for (const history of [past(5), []]) for (const plan of ['Pro', 'Max', 'Ultra', 'Team']) for (const credits of [true, false, null]) {
+    const from = propose({ parts: table.map((p) => ({ ...p, size: p.size ?? 'M' })), versions: [], usage: account({ plan, credits: credits === true }) }, history).spend;
+    for (const accept of [null, 'limit', 'credits', ...table.map((p) => p.id)]) for (const week of [20, 90, 97, 100, null]) for (const fable of [30, 95, 100]) {
+      const usage = week === null ? {} : account({ plan, week, fable, credits: credits === true });
+      if (credits === null && usage.plan) delete usage.plan.extraUsage;
+      const word = accept && { word: accept === 'limit' ? 'limit' : 'credits', resetsAt: RESET, ...(table.some((p) => p.id === accept) ? { until: accept } : {}) };
+      const state = (ended) => ({ ...run, authority: { allow: [], delegated: [] }, spend: { ...from, accept: word }, parts: table.map((p, k) => ({ ...p, ...(k < n ? early : k === n ? ended : { status: 'pending', startedAt: null }) })) });
+      const [written, not] = [{ status: 'done', startedAt: START, doneAt: END }, { status: 'working', startedAt: START, doneAt: null }].map((ended) => check(state(ended), usage, { now: NOW }));
+      assert.deepEqual(not, written, `${table[n].id} of ${table.length}, ${plan} ${week} % ${fable} % ${credits} ${accept}`);
+      seen.cases += 1;
+      seen.wait += not.do === 'wait';
+      seen.reserve += not.reserve === true;
+      seen.push += Boolean(not.push);
+      if (week === 100 && credits && accept === table[n].id && table[n + 1] && !/^FIX/.test(table[n + 1].id)) { seen.ended += 1; assert.deepEqual([not.do, not.set['spend.accept']], ['wait', null]); }
+    }
+  }
+  assert.ok(Object.values(seen).every((v) => v > 50), JSON.stringify(seen));
+  // Checked by name: the USD of a wait leaves the ended part out, and a FIX's final review is still ahead.
+  const on = account({ week: 97, credits: true });
+  const wait = (ended) => check({ ...running({ parts: TABLE, usage: account({ credits: true }) }), parts: TABLE.map((p, k) => ({ ...p, ...(k ? { status: 'pending', startedAt: null } : ended) })) }, on, { now: NOW }).push[0];
+  assert.equal(wait({ status: 'working', startedAt: START }), wait(early));
 });
 
 test('a word up to a part ends when that part is done (six readers)', () => {
@@ -592,7 +642,7 @@ test('with the credits on, the push at 90 % never says that the limit stops the 
   const table = { usage: account({ credits: true }) };
   const next = at(running(table), on).push[0];
   assert.match(next, /Part B starts; if it goes past the limit, it spends your credits\. To stop it, say «pause»\.$/);
-  const last = at(running({ ...table, status: ['done', 'done', 'done'] }), { ...on, week: 96 }).push[0];
+  const last = at({ ...running({ ...table, status: ['done', 'done', 'done'] }), finalReview: opus('high') }, { ...on, week: 96 }).push[0];
   assert.match(last, /From here the final review, the delivery and the close go on, and what goes past the limit spends your credits\. To hold it, turn the credits off in the app/);
   for (const l of [next, last]) assert.doesNotMatch(l, /if the limit stops it/);
 });
@@ -622,9 +672,18 @@ test('the pushes say what is still ahead: at Fable\'s 100 %, with credits chosen
   assert.deepEqual(says(100), ['Fable is at 100 %: its rows run on their reserve.']);
   const word = { word: 'credits', resetsAt: RESET };
   assert.deepEqual([says(100, word), says(95, word)], [['Fable is at 100 %: its rows stay on it, and your credits pay, as you chose.'], ['Fable is at 95 %: at 100 %, its rows stay on it, and your credits pay, as you chose.']]);
+  // Credits not read: as every other push says it (final review 4, F-4).
+  const unread = account({ fable: 100 });
+  delete unread.plan.extraUsage;
+  const chose = running({ parts, versions: [], usage: unread });
+  chose.spend.accept = word;
+  assert.deepEqual(check(chose, unread, { now: NOW }).push, ['Fable is at 100 %: its rows stay on it, and your credits pay, if they are on, as you chose.']);
   assert.match(propose({ parts, versions: [], usage: account({ fable: 100, credits: true }) }).block[0], / Fable's limit is at 100 %: its rows run on their reserve\. Your credits/);
   const on = account({ week: 96, credits: true });
   const last = (more, usage = on) => check({ ...running({ usage: account({ credits: true }), status: ['done', 'done', 'done'] }), ...more }, usage, { now: NOW }).push[0];
+  // No final review runs with no row for it, nor in a delivery that publishes nothing (final review 4, F-4).
+  for (const more of [{ finalReview: null, delivery: { mode: 'pr' } }, { finalReview: opus('high'), delivery: { mode: 'branch' } }]) assert.match(last(more), /From here the delivery and the close go on,/);
+  assert.match(last({ finalReview: opus('high'), delivery: { mode: 'pr' } }), /From here the final review, the delivery and the close go on,/);
   assert.match(last({ status: 'delivered', delivery: { mode: 'pr' } }), /From here the close goes on, and what goes past the limit spends your credits\./);
   assert.match(last({ closing: { phase: 'steps' }, delivery: { mode: 'merge' } }), /From here the delivery and the close go on,/);
   assert.match(last({ status: 'delivered' }, {}), /^I could not read your limits, and the close goes on: past any limit, your credits pay\./);

@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { USAGE_LIMIT_WAKE, finalReviewSince, nowIso, rowDelegated } from './state.mjs';
+import { USAGE_LIMIT_WAKE, finalReviewSince, needsFinalReview, nowIso, rowDelegated } from './state.mjs';
 import { UsageError, usage } from './usage.mjs';
 
 /** USD that 1 % of the week takes, by the plan's name in get_usage: Opus's, Fable's, and Fable's of 1 % of its own limit. */
@@ -563,10 +563,12 @@ export function estimate(input, history, { now = Date.now() } = {}) {
  * on Fable go on their reserve: its meter is full, or the plan does not include it and nobody chose to pay. What may be
  * charged and nobody was told goes in a push.
  */
-export function check(state, answer, { now = Date.now() } = {}) {
+export function check(before, answer, { now = Date.now() } = {}) {
+  // The part that has just ended is still `working` where its `done` goes in one STATE with the `next` (start.md): it counts as done, now.
+  const state = { ...before, parts: list(before.parts).map((p) => (p.status === 'working' && p.startedAt ? { ...p, status: 'done', doneAt: nowIso(new Date(now)) } : p)) };
   const spend = isObj(state.spend) ? state.spend : null;
   const counters = countersOf(answer, now);
-  const parts = list(state.parts);
+  const { parts } = state;
   // A launch has its first part `working` before its session starts; at a part's change the next one is still pending.
   const next = parts.find((p) => !p.status || p.status === 'pending' || (p.status === 'working' && !p.startedAt)) ?? null;
   const out = { do: 'nothing', why: null, next: next?.id ?? null, takes: null, counters: null, set: {} };
@@ -590,9 +592,11 @@ export function check(state, answer, { now = Date.now() } = {}) {
   if (read !== null && read !== told) out.set['spend.counters.credits'] = read;
   const reserve = onReserve(counters, pays);
   const over = !next && reviewed(state);
+  // None runs with no row for it, nor in a delivery that publishes nothing.
+  const review = !over && isObj(state.finalReview) && needsFinalReview(state);
 
   const figure = spend.basis?.usdPerWeight > 0;
-  const spent = isSpent({ all: week, credits });
+  const spent = week?.percent >= 100;
   let fix = false;
   if (figure && next) out.takes = takesOf(next, spend.basis, counters, now, reserve);
   const left = week && Math.max(0, 100 - week.percent);
@@ -610,19 +614,20 @@ export function check(state, answer, { now = Date.now() } = {}) {
     out.resumeAt = week.resetsAt;
   }
   // Left for the start: the reset that ends a wait mostly empties both meters.
-  if (reserve && out.do !== 'wait' && (next ? onFable(next) : onFinal(state) && !over)) out.reserve = true;
+  if (reserve && out.do !== 'wait' && (next ? onFable(next) : review && onFinal(state))) out.reserve = true;
 
   // One push for each counter and each reset (12), at 90 %; a wait always says itself, and what happens next.
   const alone = week?.resetsAt && rowDelegated(state, USAGE_LIMIT_WAKE);
   const resetOf = (counter) => counter.resetsAt ?? 'unknown';
   const due = (k, counter) => counter?.percent >= FULL && spend.warnedAt?.[k] !== resetOf(counter);
   const push = {};
-  const rest = !over ? 'the final review, the delivery and the close go' : state.delivery?.mode === 'merge' ? 'the delivery and the close go' : 'the close goes';
+  const rest = review ? 'the final review, the delivery and the close go' : !over || state.delivery?.mode === 'merge' ? 'the delivery and the close go' : 'the close goes';
   const atWeek = `Your week is at ${week?.percent} %`;
   if (out.do === 'wait') {
     const then = alone ? `I start it by myself after the reset, ${wakeOf(week)}, if the app is open; if it was not, say «go on».` : `It waits for ${handOf(week)}.`;
-    const cost = pay && out.takes && overOf(parts.filter((p) => p.status !== 'done'), counters, spend.basis, now);
-    push.all = `${atWeek}, and part ${next.id} ${pay ? `${spent ? 'would' : 'might'} go past the limit, which your credits would pay${ifOn(credits)}` : 'does not fit in what is left'}. ${then} To start it now, say ${pay ? `«go on, and pay with credits»${cost ? `: until that reset, ${moneyOf(cost, counters, parts.filter((p) => p.status !== 'done'))}` : ', which holds until that reset; I cannot estimate how much'}` : '«go on»: it spends what is left of your week, and nothing else waits until that reset'}.`;
+    const undone = parts.filter((p) => p.status !== 'done');
+    const cost = pay && out.takes && overOf(undone, counters, spend.basis, now);
+    push.all = `${atWeek}, and part ${next.id} ${pay ? `${spent ? 'would' : 'might'} go past the limit, which your credits would pay${ifOn(credits)}` : 'does not fit in what is left'}. ${then} To start it now, say ${pay ? `«go on, and pay with credits»${cost ? `: until that reset, ${moneyOf(cost, counters, undone)}` : `, which holds until that reset; ${figure ? `what is left of the run is about ${spendOf(weightOf(undone), spend.basis, counters, now).usd.mid} USD at the API price` : 'I cannot estimate how much'}`}` : '«go on»: it spends what is left of your week, and nothing else waits until that reset'}.`;
   } else if (fix) {
     push.all = `${atWeek}, and ${next.id} starts all the same: it ${spent ? 'goes' : 'might go'} past the limit, which your credits would pay${ifOn(credits)}. To stop it, say «pause».`;
   } else if (due('all', week)) {
@@ -638,7 +643,7 @@ export function check(state, answer, { now = Date.now() } = {}) {
   }
   const full = fable?.percent >= 100;
   if (due('fable', fable) && !(full && out.do === 'wait') && parts.some((p) => p.status !== 'done' && onFable(p))) {
-    const off = pays ? 'its rows stay on it, and your credits pay, as you chose' : `${offFable({ ...state, parts: parts.filter((p) => p.status !== 'done') })}${full ? '' : crossedOf(credits)}`;
+    const off = pays ? `its rows stay on it, and your credits pay${ifOn(credits)}, as you chose` : `${offFable({ ...state, parts: parts.filter((p) => p.status !== 'done') })}${full ? '' : crossedOf(credits)}`;
     push.fable = `Fable is at ${fable.percent} %: ${full ? '' : 'at 100 %, '}${off}.`;
   }
   // Turned on, or known to be, after the table said otherwise.
