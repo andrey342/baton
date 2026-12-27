@@ -558,6 +558,7 @@ test('with the yes that names the subagent no refusal of a start stops the run, 
   assert.match(start, /With the subagent's own call refused, the question goes without that button/);
   assert.match(texts['subagent.md'], /Refused again, step 4 of the chain, whose question then has no «Run it in this chat as a subagent»; `"subagent": null` goes first/);
   // The machine check counts the sessions opened ahead as the run's to free, after the rest.
+  assert.match(start, /Below, the sessions opened ahead, one at a time[^\n]*`set` `\{ "openAhead": <the sessions opened ahead that are left, but for <part>'s> \}`/);
   assert.match(start, /A session opened ahead whose part has not started is too \(D-114\), but never <part>'s own, and after all the others/);
   for (const [f, said] of [['skills/event/archive.md', /the machine check alone may free one/], ['prompts/supervisor.md', /- \*\*Yes:\*\*[^\n]*the ones opened ahead whose part has not started/], ['skills/run/SKILL.md', /`machine-environment`, «cerrar sesiones del run que no trabajan si falta memoria»/]]) assert.match(read(f), said, f);
 });

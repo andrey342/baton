@@ -3644,6 +3644,34 @@ test('a run whose every start is refused reaches its close, each piece of work i
   assert.deepEqual(validateFile(file), []);
 });
 
+test('what the machine check freed is not opened again by the turn that freed it, nor by a later one (59, D-114)', () => {
+  const base = proposedState();
+  const of = (id) => ({ ...structuredClone(base.parts[1]), id });
+  let s = applyEvent(null, { event: 'propose', state: { ...structuredClone(base), parts: ['A', 'B', 'C', 'D', 'E'].map(of), status: undefined } }, { now: NOW });
+  const on = (ev) => { s = applyEvent(s, ev, { now: NOW }); };
+  const ahead = (id) => on({ event: 'session', part: id, session: { id: `local_${id}`, name: `baton-demo-${id.toLowerCase()}` }, ahead: true, sent: 1, coordinator: COORD });
+  on({ event: 'approve', words: 'sí, lanza' });
+  on({ event: 'launch', part: 'A', startSha: { root: SHA('a') }, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } });
+  on({ event: 'session', part: 'A', session: { id: 'local_A', name: 'baton-demo-a' }, coordinator: COORD });
+  for (const id of ['B', 'C', 'D', 'E']) ahead(id);
+  on(END_A);
+  on({ event: 'update', set: { status: 'waiting', waiting: { kind: 'machine', part: 'B', file: 'machine-B.md', push: '$now' } } });
+  // «Free the run's sessions and check again»: E and D go, the plan's last first, and B starts with C still open.
+  const free = (id, left) => ({ event: 'update', parts: { [id]: { session: { name: `baton-demo-${id.toLowerCase()}`, id: null } } }, set: { openAhead: left } });
+  const turn = (state) => applyTo(state, [
+    { event: 'update', person: "Free the run's sessions and check again", coordinator: COORD, set: { status: 'running', waiting: null } },
+    { event: 'next', part: 'B', startSha: { root: SHA('b') }, coordinator: COORD, sent: 1, trace: { start: 'message' } },
+  ], NOW).openDue;
+  const kept = structuredClone(s);
+  on(free('E', 2));
+  on(free('D', 1));
+  assert.deepEqual([s.openAhead, s.parts.filter((p) => p.session?.openedBy).map((p) => p.id)], [1, ['B', 'C']]);
+  assert.equal(turn(s), undefined);
+  // With `openAhead` as it was, that same turn opened them again.
+  for (const id of ['E', 'D']) kept.parts.find((p) => p.id === id).session = { name: 'x', id: null };
+  assert.deepEqual(turn(kept)?.parts.map((p) => p.part), ['D', 'E']);
+});
+
 test('a session opened ahead that the machine check frees leaves its part to start as one with none (59, D-114)', () => {
   let s = applyEvent(runningState(), { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, ahead: true, sent: 1, coordinator: COORD }, { now: NOW });
   assert.equal(partOf(s, 'B').session.openedBy, COORD.sessionId);
