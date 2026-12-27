@@ -678,6 +678,9 @@ test('the week\'s wake: set at the launch, put back at a part\'s change, cancell
   assert.match(cancels, /only their words that stop or pause the run, that take it up before the wake[^\n]*or that say it must not go on alone[^\n]*Any other \(«¿cómo va\?», an answer, a change\) leaves it/);
   for (const [f, text] of [['answer.md', texts['answer.md']], ['status', read('skills/status/SKILL.md')]]) assert.doesNotMatch(text, /their word cancels it before anything|any word of the person before it cancels it|this word of theirs cancelled it/, f);
   assert.match(read('skills/status/SKILL.md'), /a report leaves the wake as it is/);
+  // The push says the words that cancel it, and promises it of no other.
+  assert.match(limit, /«baton resumes it at <wakeAt, their time>; say «no lo retomes solo» to cancel that\.»/);
+  for (const text of [...Object.values(texts), read('skills/status/SKILL.md'), read('README.md')]) assert.doesNotMatch(text, /a word of yours before then/i);
   // Its turn takes up what the limit cut, a subagent's part too, and leaves what is at work.
   const turn = limit.split('- **The wake\'s turn**')[1].split('\n## ')[0];
   assert.match(turn, /a part or a phase with `subagent` and no new result[^\n]*gets the go-on message unless it is at work\. A session at work, its reviews included, and a question that waits for the person are left as they are/);
