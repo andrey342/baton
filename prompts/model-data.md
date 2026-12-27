@@ -96,7 +96,7 @@ Read: 2026-12-27. What `scripts/spend.mjs` estimates a run's share of the week w
 - **Sonnet and Haiku** count as Opus for each dollar: not measured.
 - **The promotion:** use takes half of the limit until 2027-01-04T00:00Z. Measured since 2026-12-21: Opus 64 to 68 USD for each point on Ultra.
 - **The margin:** what a run really spent is between 0.7 and 1.9 times its estimate. Over the 21 measured runs (`scripts/test/fixtures/spend-runs.json`), 19 have an earlier one of their repo: the median is 1.04, and 14 fall inside; the worst, 2.86.
-- **The pace:** 11.5 USD an hour, the median of 5 runs (9.6 to 23.9, waits included), until the repo has 3 of its own, whose waits are taken out.
+- **The pace:** 11.5 USD an hour, the median of 5 runs (9.6 to 23.9, waits included), until the repo has 3 of its own, whose waits are taken out. The hours it gives, over the same 19: the median is 0.81, and 15 are within double.
 - **The coordinator:** 9 % over the parts (7 to 9 % of a run), until a run of the repo has it measured.
 - **A part with no size written** (a run of before 0.8) counts 3, the mean of the 140 measured: with it in place of every size of the earlier runs, the median is 0.96 and 14 of 19 fall inside, as with the sizes.
 - **The next part's figure** is the launch's, not corrected by what the run has spent: replayed over the 21 runs, a correction spared the limit's cut to 0 to 3 parts of some 80 (D-115).
