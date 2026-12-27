@@ -22,7 +22,7 @@ They are in `PLUGIN/skills/event/`; those the event asks for go in its first mes
 | a part's `done` | `done.md`; `limit.md` with `spend` or a wake in the state; `start.md` when the next part starts in this turn or its pause has `prep`; `archive.md` when `tabs` is not empty or, in a `per-part` run with `archiveSessions` true, when the next part starts or `archiveDue` lists a session; for the last part, `deliver.md` as step 1 says |
 | a `question`, `blocked` or `failed` | `stops.md` |
 | any with the usage limit as `reason` | `limit.md`, with those of its status |
-| the notice of a subagent of this chat, or any event that sends to, resumes or stops one (`subagent` in the part or in `current`) | `subagent.md`, with those of what it decides; for the pause worker's (`pauseWorker.call`), `stops.md`, with those of the route it names |
+| the notice of a subagent of this chat, or any event that sends to, resumes or stops one (`subagent` in the part or in `current`) | `subagent.md`, with those of what it decides |
 | the first event of a card's session | `start.md`, with those of its status |
 | a phase's result (`closing.phase`, step 1) | `deliver.md`, `close.md` and `PLUGIN/skills/run/hooks.md` as step 1 says; `done.md` too for the final review's `done` |
 | the person's word | `answer.md`, and \* the files its table names for that answer |
@@ -31,6 +31,7 @@ They are in `PLUGIN/skills/event/`; those the event asks for go in its first mes
 | \* a session to start, a message that starts a part, a start refused, a machine check, a `prep` step; STATE prints `openDue` | `start.md` |
 | \* the chain ends in a subagent of this chat | `subagent.md` |
 | \* a call of `limit.mjs`, or the account's usage limit | `limit.md` |
+| \* `pauseWorker.call` set, in any turn | "The pause worker's call" in `stops.md` goes first; then the files of what it decides |
 | \* a part stopped without a result, or its session gone or waiting in its own window ("The watchdog"), or its silence, when STATE says to escalate it; a file missing from workerRunDir; work for `baton:worker`; a `done` the script refuses because the Critic's rounds ran out | `stops.md` |
 | \* a result found by "Reconciling", or held while the run was paused | those of its status |
 | \* `resources` not empty, when a part that `uses` one starts or `baton:worker` needs one | `resources.md` |
