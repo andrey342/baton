@@ -167,6 +167,13 @@ test('the rounds run by claude -p are added from the parts\' reviewerUsage, the 
   assert.deepEqual(u.claudeP, { usd: 19.1, rounds: ['A r1', 'A c1', 'A a2'], unmeasured: ['A r3'], audits: { usd: 14.1, rounds: ['A a2'] } });
   // A state of 0.7 has none.
   assert.deepEqual(before.claudeP, { usd: 0, rounds: [], unmeasured: [], audits: { usd: 0, rounds: [] } });
+  // Fable's share, for its own limit: the Critic's subagent, and a round by claude -p by its row (22, D-115).
+  const onFable = usage({ ...state, parts: state.parts.map((p) => ({ ...p, critic: { model: 'claude-fable-5-2', effort: 'high' }, reviewer: { model: 'opus', effort: 'high' } })) }, { projects });
+  assert.deepEqual([onFable.parts.A.critic.fable, onFable.parts.A.reviewer.fable, before.parts.A.critic.fable, before.roles.critic.fable], [51, 0, 48, 48]);
+  // One part alone: its transcripts and no other's, the coordinator's neither.
+  const alone = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'], only: 'A' });
+  assert.deepEqual(alone.parts.A, u.parts.A);
+  assert.deepEqual([...new Set(alone.transcripts.map((t) => path.basename(t.file)))], ['a1.jsonl']);
   // The command line reads them from the state file.
   fs.writeFileSync(stateFile, JSON.stringify(state));
   const r = spawnSync(process.execPath, [script, stateFile, '--projects', projects], { encoding: 'utf8' });
@@ -334,6 +341,8 @@ test('a session that took several parts is charged to each from its start messag
   assert.deepEqual(Object.fromEntries(Object.entries(u.parts).map(([id, p]) => [id, [p.implementer.messages, p.reviewer.messages, p.transcripts]])), { P1: [3, 1, 1], P2: [3, 1, 1], P3: [2, 1, 1] });
   assert.deepEqual(u.partsWithoutTranscript, []);
   cents(u.total, 11 * 24); // neither x nor s4
+  // One part alone, of a session another one opened: the same figures as in the whole (22, D-115).
+  assert.deepEqual(usage(state, { projects, only: 'P2' }).parts.P2, u.parts.P2);
   // A per-plan run's one session, the same way.
   const plan = sessions([['plan', 'baton · Demo', prompt(dir, 'P1'), [peer(sent('P2'), T('13:00')), by('q2', T('13:05'))]]]);
   assert.deepEqual(kept({ ...state, sessions: 'per-plan' }, plan), ['P1 plan', 'P2 plan']);

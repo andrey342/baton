@@ -291,11 +291,21 @@ export function findTranscripts(state, { projects = null, coordinatorTitles = []
   return found;
 }
 
-const zero = () => ({ usd: 0, messages: 0, models: {} });
+const zero = () => ({ usd: 0, fable: 0, messages: 0, models: {} });
+// Fable's family has a limit of its own beside the week's (22, D-115): each role's `fable` is its share of `usd`.
+const ofFable = (model) => /fable|mythos/i.test(String(model ?? ''));
 
-/** The cost of a run by role and by part, from the transcripts found. */
+/**
+ * The cost of a run by role and by part, from the transcripts found. With `only`, a part's id, just the transcripts
+ * that hold its work are read, and its entry of `parts` is the one that is whole (scripts/spend.mjs, D-115).
+ */
 export function usage(state, opts = {}) {
-  const transcripts = findTranscripts(state, opts);
+  let transcripts = findTranscripts(state, opts);
+  if (opts.only) {
+    const inChatOf = (Array.isArray(state.parts) ? state.parts : []).find((p) => p?.id === opts.only)?.subagentIds?.length > 0;
+    // A session that took several parts is found by its first one: the start of this one is in its text.
+    transcripts = transcripts.filter((t) => (t.role === 'coordinator' ? inChatOf : t.part === opts.only || fs.readFileSync(t.file).includes(`part ${opts.only} `)));
+  }
   const roles = Object.fromEntries(ROLES.map((r) => [r, zero()]));
   const parts = {};
   const ids = new Set();
@@ -306,6 +316,7 @@ export function usage(state, opts = {}) {
     const usd = messageCost(m.usage, m.model);
     for (const b of bucket) {
       b.usd += usd;
+      if (ofFable(m.model)) b.fable += usd;
       b.messages += 1;
       if (m.model) b.models[m.model] = (b.models[m.model] || 0) + 1;
     }
@@ -363,13 +374,15 @@ export function usage(state, opts = {}) {
       const name = `${p.id} ${e.round}`;
       if (!Number.isFinite(e.usd)) { cli.unmeasured.push(name); continue; }
       const kind = String(e.round).startsWith('c') ? 'critic' : 'reviewer';
-      for (const b of [roles[kind], partBucket(p.id, kind)]) b.usd += e.usd;
+      // Its JSON gives no model here: the row's says whose limit it spent.
+      const row = kind === 'critic' ? p.critic : p.reviewer;
+      for (const b of [roles[kind], partBucket(p.id, kind)]) { b.usd += e.usd; if (ofFable(row?.model)) b.fable += e.usd; }
       cli.usd += e.usd;
       cli.rounds.push(name);
       if (String(e.round).startsWith('a')) { cli.audits.usd += e.usd; cli.audits.rounds.push(name); }
     }
   }
-  const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100 });
+  const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100, fable: Math.round(b.fable * 100) / 100 });
   const missing = (Array.isArray(state.parts) ? state.parts : [])
     .filter((p) => p && p.status !== 'pending' && !(parts[p.id]?.transcripts) && !doneInChat.has(p.id))
     .map((p) => p.id);
