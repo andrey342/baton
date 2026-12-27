@@ -3423,7 +3423,7 @@ test('startChain: a live session at the row, then the subagent the yes names; wi
   }
   const [, live, inChat] = applyTo(by061(withRow), REFUSED, R1_AT).startChain.steps;
   assert.match(live, /set_session_title to "baton · <plan title> · FIX-2" when the session's label says "\(title set by an agent\)"/);
-  assert.match(inChat, /in the background.*"The call" in \S+\/skills\/event\/subagent\.md.*"subagent": \{ "step": "part" \}, "trace": \{ "start": "subagent" \}.*"run_in_background": true.*"subagent": \{ "id".*a push notification.*No card, no question, and no start below the row/);
+  assert.match(inChat, /in the background.*"The call" in \S+\/skills\/event\/subagent\.md.*"subagent": \{\}, "trace": \{ "start": "subagent" \}.*"run_in_background": true.*"subagent": \{ "id".*a push notification.*No card, no question, and no start below the row/);
   assert.doesNotMatch(applyTo(by061(withRow), REFUSED, R1_AT).startChain.steps.join('\n'), /own_initiative|"taskId"/);
   // A card or a question written all the same leaves the chain said: with that yes neither ends it. Without it, the card taken does.
   for (const taskId of ['task_1', null]) {
@@ -3433,7 +3433,7 @@ test('startChain: a live session at the row, then the subagent the yes names; wi
   }
   // The step that takes it, in the same list: a live session, or the subagent. Alone, a refusal leaves a part with no session.
   assert.throws(() => applyTo(withRow, REFUSED, R1_AT), (e) => /leaves part FIX-2 with no session/.test(e.message) && /\(2\)[\s\S]*\n\(3\)/.test(e.errors.join('\n')) && !/taskId/.test(e.errors.join('\n')));
-  const goes = { event: 'update', part: 'FIX-2', subagent: { step: 'part' }, trace: { origin: 'session', start: 'subagent' } };
+  const goes = { event: 'update', part: 'FIX-2', subagent: {}, trace: { origin: 'session', start: 'subagent' } };
   const o = applyTo(withRow, [REFUSED, goes], R1_AT);
   assert.deepEqual([o.status, o.startChain], ['reopened', undefined]);
   // The app refused the subagent's own call too: what is left is what a run without that yes does, and no question offers it again.
@@ -3444,9 +3444,9 @@ test('startChain: a live session at the row, then the subagent the yes names; wi
   // The close's work goes down the same chain, with the run closing.
   const closing = delegate(closingStates().review, 'subagent-implementer');
   const steps = applyTo(by061(closing), { event: 'update', trace: { origin: 'session', start: 'refused' } }, LATER2).startChain.steps;
-  assert.match(steps[2], /^\(3\) .*the work is done in a subagent.*"part": "B", "subagent": \{ "step": "review" \}.*"status": "closing", "waiting": null/);
+  assert.match(steps[2], /^\(3\) .*the work is done in a subagent.*"part": "B", "subagent": \{\}.*"status": "closing", "waiting": null/);
   const close = delegate(closingStates().steps, 'subagent-implementer');
-  assert.match(applyTo(by061(close), { event: 'update', trace: { origin: 'session', start: 'refused' } }, LATER2).startChain.steps[2], /"subagent": \{ "step": "steps qaMatrix" \}/);
+  assert.match(applyTo(by061(close), { event: 'update', trace: { origin: 'session', start: 'refused' } }, LATER2).startChain.steps[2], /the work is done in a subagent.*"subagent": \{\}/);
   // No part to name: words, never "null".
   assert.throws(() => applyTo({ ...deliveredState(), current: null }, { event: 'update', set: { waiting: { kind: 'start', taskId: null } } }, LATER2), (e) => /Part <part> has not started/.test(e.errors.join('\n')) && !/\bnull has/.test(e.errors.join('\n')));
 });
@@ -3473,7 +3473,7 @@ test('startChain with this chat below the part: printed by its `next`, with no s
   // What was started already, by message or in the subagent, prints none.
   const live = [...next('medium', { origin: 'session' }), { event: 'session', part: 'B', session: { id: 'local_a', name: 'baton-demo-a' }, coordinator: chat('medium'), sent: 1, trace: { start: 'message' } }];
   assert.equal(applyTo(yes, live).startChain, undefined);
-  assert.equal(applyTo(yes, [...next('medium', { origin: 'session' }), { event: 'update', part: 'B', subagent: { step: 'part' }, trace: { start: 'subagent' } }]).startChain, undefined);
+  assert.equal(applyTo(yes, [...next('medium', { origin: 'session' }), { event: 'update', part: 'B', subagent: {}, trace: { start: 'subagent' } }]).startChain, undefined);
   // The close's work too, once its phase and the session it lost are written.
   const closing = delegate(closingStates().review, 'subagent-implementer');
   partOf(closing, 'B').implementer.effort = 'high';
@@ -3490,7 +3490,7 @@ test('subagent: the part whole in one call, its id kept, no session beside it, a
     return { on: (ev, at = LATER) => applyFile(file, { event: 'update', part: 'B', trace: { origin: 'notification' }, ...ev }, { now: new Date(at) }), b: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B'), file };
   })();
   assert.throws(() => r.on({ subagent: { id: 'a1' } }), /goes before the Agent call, and its "id" after it/);
-  r.on({ subagent: { step: 'part' }, trace: { origin: 'session', start: 'subagent' } });
+  r.on({ subagent: {}, trace: { origin: 'session', start: 'subagent' } });
   assert.deepEqual(r.b().subagent, { id: null, step: 'part', at: LATER });
   assert.equal(r.b().startedAt, LATER, 'its start is the moment the work goes out');
   r.on({ subagent: { id: 'a1' } });
@@ -3498,11 +3498,11 @@ test('subagent: the part whole in one call, its id kept, no session beside it, a
   assert.deepEqual([r.b().subagent.id, r.b().subagentIds], ['a1', ['a1']]);
   // Never two at once: another id, the work again, or a session.
   assert.throws(() => r.on({ subagent: { id: 'a2' } }), /already has the subagent a1 on "part", and never two at once/);
-  assert.throws(() => r.on({ subagent: { step: 'part' } }), /a message to that id resumes it.*Only when the app says that it does not exist.*"gone"/);
+  assert.throws(() => r.on({ subagent: {} }), /a message to that id resumes it.*Only when the app says that it does not exist.*"gone"/);
   assert.throws(() => r.on({ event: 'session', session: { id: 'local_b', name: 'baton-demo-b' } }), /part B is at work in a subagent of this chat.*no session takes it.*"After a cut" in \S+\/skills\/event\/subagent\.md/);
   assert.throws(() => r.on({ event: 'session', session: { id: null, name: 'baton-demo-b' } }), /and none starts for it/);
   // The app does not know the id: another takes the work, and both are kept for the cost.
-  r.on({ subagent: { step: 'part', gone: 'No agent a1 found' } });
+  r.on({ subagent: { gone: 'No agent a1 found' } });
   assert.equal(r.b().subagent.id, null);
   r.on({ subagent: { id: 'a2' } });
   // The person's word is attended meanwhile, and leaves it as it is.
@@ -3514,16 +3514,16 @@ test('subagent: the part whole in one call, its id kept, no session beside it, a
   // No other field writes it, and a shape nobody can read is refused.
   assert.throws(() => r.on({ parts: { B: { subagent: null } } }), /may not set "subagent"/);
   assert.throws(() => r.on({ parts: { B: { subagentIds: [] } } }), /may not set "subagentIds"/);
-  for (const bad of ['a1', { step: 'nap' }, {}]) assert.throws(() => r.on({ subagent: bad }), StateError, JSON.stringify(bad));
-  // Its reviews are its own: the part has no other work to give one.
-  for (const step of ['work', 'review', 'critic', 'fix', 'audit b1']) assert.throws(() => r.on({ subagent: { step, gone: 'x' } }), /here it is "part", the part whole, its reviews in it/, step);
+  for (const bad of ['a1', { id: 7 }, { gone: 7 }]) assert.throws(() => r.on({ subagent: bad }), StateError, JSON.stringify(bad));
+  // What it does is the script's to say, right or wrong.
+  for (const step of ['part', 'review']) assert.throws(() => r.on({ subagent: { step, gone: 'x' } }), /"subagent" is \{\} before the Agent call, \{ "id" \} after it.*its "step" is the script's to write/, step);
   r.on({ event: 'done', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 2, reviewerUsage: USAGE(2), set: { status: 'running', paused: null } });
   assert.deepEqual([r.b().subagent, r.b().subagentIds.length], [undefined, 2]);
   assert.deepEqual(validateFile(r.file), []);
   // Done, only a phase gives it work; and one that has not started, or holds a session, takes none.
-  assert.throws(() => r.on({ subagent: { step: 'part' } }), /part B is "done"/);
-  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'B', subagent: { step: 'part' } }), /part B is "pending"/);
-  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'A', subagent: { step: 'part' } }), /part A has its session \(local_a\).*cleared first/);
+  assert.throws(() => r.on({ subagent: {} }), /part B is "done"/);
+  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'B', subagent: {} }), /part B is "pending"/);
+  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'A', subagent: {} }), /part A has its session \(local_a\).*cleared first/);
   assert.throws(() => applyTo(r1State(), { event: 'update', part: 'FIX-2', subagent: null, set: { subagent: 1 }, parts: { 'FIX-2': { subagent: { id: 'x' } } } }, R1_AT), StateError);
 });
 
@@ -3533,8 +3533,7 @@ test('subagent of a phase: one for what each message asks, in the part already d
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   const b = () => partOf(read(), 'B');
   const was = b().startedAt;
-  assert.throws(() => on({ subagent: { step: 'part' } }), /here it is "review", the work of the phase that is on/);
-  on({ subagent: { step: 'review' } });
+  on({ subagent: {} });
   on({ subagent: { id: 'x1' } });
   assert.deepEqual([b().subagent.step, b().subagentIds, b().startedAt], ['review', ['x1'], was]);
   const session = { event: 'session', part: 'B', session: { id: 'local_x', name: 'baton-demo-final' } };
@@ -3543,38 +3542,38 @@ test('subagent of a phase: one for what each message asks, in the part already d
   on({ set: { 'closing.phase': 'review' }, sent: 1, wake: true });
   assert.equal(b().subagent.id, 'x1');
   // The phase that follows takes its own, and one whose phase is over holds nobody back: a session may take what comes.
-  on({ set: { 'closing.phase': 'deliver' }, subagent: { step: 'deliver' } });
+  on({ set: { 'closing.phase': 'deliver' }, subagent: {} });
   assert.deepEqual([b().subagent.step, b().subagent.id], ['deliver', null]);
   on({ subagent: { id: 'x2' } });
   // The close's steps, each with its name and its own.
   on([{ event: 'update', set: { 'closing.phase': 'steps' }, closeStep: { steps: ['clientTests', 'qaMatrix'] } }, { event: 'update', closeStep: { step: 'clientTests', status: 'working' } }]);
   assert.equal(b().subagent, undefined);
-  assert.throws(() => on({ subagent: { step: 'steps qaMatrix' } }), /here it is "steps clientTests"/);
-  on({ subagent: { step: 'steps clientTests' } });
+  on({ subagent: {} });
+  assert.equal(b().subagent.step, 'steps clientTests');
   on({ subagent: { id: 'x3' } });
-  on([{ event: 'update', closeStep: { step: 'clientTests', status: 'done' } }, { event: 'update', part: 'B', closeStep: { step: 'qaMatrix', status: 'working' }, subagent: { step: 'steps qaMatrix' } }]);
+  on([{ event: 'update', closeStep: { step: 'clientTests', status: 'done' } }, { event: 'update', part: 'B', closeStep: { step: 'qaMatrix', status: 'working' }, subagent: {} }]);
   assert.deepEqual([b().subagent, b().subagentIds], [{ id: null, step: 'steps qaMatrix', at: LATER2 }, ['x1', 'x2', 'x3']]);
   on({ closeStep: { step: 'qaMatrix', status: 'done' }, set: { status: 'running', 'closing.phase': null } });
   assert.equal(b().subagent, undefined);
   assert.deepEqual(validateFile(file), []);
-  assert.throws(() => on({ subagent: { step: 'close' } }), /part B is "done"/);
+  assert.throws(() => on({ subagent: {} }), /part B is "done"/);
 });
 
 test('«Stop it and start again» sends the work down the whole chain, the subagent in it: only the wait for a start says that the app refused its call (D-109, D-114)', () => {
   // The app closed the chat for memory and brought it back below the row, the usual reason for a subagent.
   const LOW = { ...COORD, effort: 'medium' };
   const out = (state, part, set) => applyTo(state, { event: 'update', part, person: 'Stop it and start again', coordinator: LOW, subagent: null, set }, LATER2).startChain?.steps;
-  const at = (state, part, step) => applyEvent(applyEvent(state, { event: 'update', part, subagent: { step } }, { now: LATER2 }), { event: 'update', part, subagent: { id: 'a1' } }, { now: LATER2 });
+  const at = (state, part) => applyEvent(applyEvent(state, { event: 'update', part, subagent: {} }, { now: LATER2 }), { event: 'update', part, subagent: { id: 'a1' } }, { now: LATER2 });
   const never = delegate(applyEvent(applyEvent(runningState(), END_A, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW }), 'subagent-implementer');
   const had = applyEvent(structuredClone(never), { event: 'update', parts: { B: { session: { name: 'baton-demo-b', id: null } } } }, { now: NOW });
   const phase = delegate(closingStates().review, 'subagent-implementer');
   delete partOf(phase, 'B').session;
-  for (const [what, state, step, status] of [['a part with no session before', never, 'part', 'running'], ['a part that lost one', had, 'part', 'running'], ['a phase', phase, 'review', 'closing']]) {
-    const s = at(state, 'B', step);
+  for (const [what, state, status] of [['a part with no session before', never, 'running'], ['a part that lost one', had, 'running'], ['a phase', phase, 'closing']]) {
+    const s = at(state, 'B');
     const again = out(s, 'B', { status, waiting: null });
     assert.equal(again?.length, 3, what);
     assert.match(again[0], /\(1\) is not tried: this chat is at medium/, what);
-    assert.match(again[2], new RegExp(`^\\(3\\) no session at the row: .*"subagent": \\{ "step": "${step}" \\}`), what);
+    assert.match(again[2], /^\(3\) no session at the row: .*"subagent": \{\}, /, what);
     // The app refused its call twice: the question, and no call in the chain.
     const refused = out(s, 'B', { status: 'waiting', waiting: { kind: 'start', part: 'B', taskId: null, push: '$now' } });
     assert.match(refused[2], /^\(4\) no session at the row, and the app refused the subagent's call too/, what);
@@ -3589,7 +3588,7 @@ test('a subagent that ends with no result is asked by its id, and its silence ha
   const at = (minutes) => new Date(Date.parse(NOW) + minutes * 60000);
   const on = (minutes, ev) => applyFile(file, { event: 'update', part: 'B', trace: { origin: 'notification' }, ...ev }, { now: at(minutes) });
   const silent = (minutes) => on(minutes, { wake: true, noBlock: true }).noBlock;
-  on(1, { subagent: { step: 'part' } });
+  on(1, { subagent: {} });
   on(1, { subagent: { id: 'a1' } });
   const first = silent(10);
   assert.equal(first.escalate, false);
@@ -3604,7 +3603,7 @@ test('a subagent that ends with no result is asked by its id, and its silence ha
   assert.doesNotMatch(over.next, /new session|session's link/);
   on(16, { set: { status: 'waiting', waiting: { kind: 'blocked', part: 'B', noResult: true, question: 'Part B ended 2 turns in a row without a result.', push: '$now' } } });
   // The app no longer knows it: the one that takes the work owes nothing of that silence.
-  on(20, { person: 'sigue', trace: { origin: 'person', turn: nowIso(at(20)) }, subagent: { step: 'part', gone: 'No agent a1' }, set: { status: 'running', waiting: null } });
+  on(20, { person: 'sigue', trace: { origin: 'person', turn: nowIso(at(20)) }, subagent: { gone: 'No agent a1' }, set: { status: 'running', waiting: null } });
   on(20, { subagent: { id: 'a2' } });
   assert.deepEqual([silent(40).n, silent(40.1).escalate], [1, false]);
 });
@@ -3617,9 +3616,9 @@ test('a run whose every start is refused reaches its close, each piece of work i
   const step = (...events) => applyFile(file, events.map((ev) => ({ event: 'update', trace: NOTE, ...ev })), { now: new Date(LATER) });
   const refused = { trace: { ...NOTE, start: 'refused' } };
   let n = 0;
-  // The refusal and the call in one STATE, then the id of the call; what is out, and that the run waits for nobody.
+  // The refusal and the call in one STATE, then the id of the call; what is out, its work named by the script, and that the run waits for nobody.
   const goes = (part, work, ...before) => {
-    step(...before, refused, { part, subagent: { step: work }, trace: { ...NOTE, start: 'subagent' } });
+    step(...before, refused, { part, subagent: {}, trace: { ...NOTE, start: 'subagent' } });
     step({ part, subagent: { id: `s${++n}` } });
     const s = read();
     assert.deepEqual([partOf(s, part).subagent.step, partOf(s, part).subagent.id, s.waiting ?? null], [work, `s${n}`, null], work);
@@ -4553,7 +4552,7 @@ test('a subagent has no inbox: what the session before it left unread goes in it
   const unread = (state) => summary(state).inboxUnread?.[0];
   // A session attended one of its two entries, and is gone.
   const gone = put(put(runningState(), { inboxSent: 2, inbox: 1 }), { parts: { A: { session: { name: 'baton-demo-a', id: null } } } });
-  const called = put(gone, { subagent: { step: 'part' } });
+  const called = put(gone, { subagent: {} });
   assert.deepEqual([unread(called).inPrompt, unread(called).toSend], [{ from: 1, to: 2 }, undefined]);
   assert.match(unread(called).next, /they go whole in the prompt of its call, and count as read once STATE has that call's id/);
   assert.throws(() => applyEvent(called, END_A, { now: NOW }), /not done: inbox-A\.md goes to entry 2.*A subagent has no inbox: they went in its prompt, and its "id" marks them read/);
@@ -4573,7 +4572,7 @@ test('a subagent has no inbox: what the session before it left unread goes in it
   // The mark of an archive is no replacement.
   assert.equal(put(work, { parts: { A: { 'session.archived': true } } }).parts[0].session.archived, true);
   // Another in its place, a subagent or a session, was told nothing.
-  assert.deepEqual(unread(put(work, { subagent: { step: 'part', gone: 'No agent a1' } })).inPrompt, { from: 1, to: 2 });
+  assert.deepEqual(unread(put(work, { subagent: { gone: 'No agent a1' } })).inPrompt, { from: 1, to: 2 });
   assert.deepEqual(unread(put(work, { subagent: null })).toSend, { from: 1, to: 2 });
 });
 
@@ -4583,21 +4582,21 @@ test('a subagent lost in a phase leaves unsaid what its prompt took, and only th
   // The part attended one entry; the second came in its final review, whose session is gone before reading it.
   const done = applyEvent(put(runningState(), { inboxSent: 1 }), { ...END_A, inbox: 1 }, { now: NOW });
   const phase = put(put(done, { set: { status: 'closing', 'closing.phase': 'review' }, inboxSent: 2 }), { parts: { A: { session: { name: 'baton-demo-final', id: null } } } });
-  const called = put(phase, { subagent: { step: 'review' } });
+  const called = put(phase, { subagent: {} });
   assert.deepEqual(unread(called).inPrompt, { from: 2, to: 2 });
   const work = put(put(called, { subagent: { id: 'f1' } }), { subagent: { id: 'f1' } });
   assert.deepEqual([partOf(work, 'A').inbox, partOf(work, 'A').subagent.read, unread(work)], [2, 1, undefined]);
   assert.deepEqual(validateState(work, { now: new Date(NOW) }), []);
   // Lost, twice: the one that takes the work gets the second entry each time, and never the first.
-  const again = put(work, { subagent: { step: 'review', gone: 'No agent f1' } });
+  const again = put(work, { subagent: { gone: 'No agent f1' } });
   assert.deepEqual(unread(again).inPrompt, { from: 2, to: 2 });
-  assert.deepEqual(unread(put(put(again, { subagent: { id: 'f2' } }), { subagent: { step: 'review', gone: 'No agent f2' } })).inPrompt, { from: 2, to: 2 });
+  assert.deepEqual(unread(put(put(again, { subagent: { id: 'f2' } }), { subagent: { gone: 'No agent f2' } })).inPrompt, { from: 2, to: 2 });
   // Given up: a session of the phase gets it as a message.
   assert.deepEqual(unread(put(work, { subagent: null })).toSend, { from: 2, to: 2 });
   // Its work decided, nothing is left to say; and one that took nothing in its prompt gives nothing back.
-  const next = put(work, { set: { 'closing.phase': 'deliver' }, subagent: { step: 'deliver' } });
+  const next = put(work, { set: { 'closing.phase': 'deliver' }, subagent: {} });
   assert.deepEqual([partOf(next, 'A').inbox, unread(next)], [2, undefined]);
-  const gone = put(put(next, { subagent: { id: 'd1' } }), { subagent: { step: 'deliver', gone: 'No agent d1' } });
+  const gone = put(put(next, { subagent: { id: 'd1' } }), { subagent: { gone: 'No agent d1' } });
   assert.deepEqual([partOf(gone, 'A').inbox, unread(gone)], [2, undefined]);
 });
 

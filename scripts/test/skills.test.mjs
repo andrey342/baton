@@ -521,10 +521,12 @@ test('a subagent of this chat is a session without a window: one call per piece 
   const text = texts['subagent.md'];
   assert.match(text, /\*\*It is a session without a window\*\*[^\n]*this chat decides them the same way\. Its reviewers, Critics and auditors are subagents of its own/);
   assert.match(text, /\*\*One Agent call in the background does one piece of work, and the turn ends\*\*: a part whole, or what one message of a phase asks for/);
-  // Everything the script takes is taught, here and where its field is.
+  // What it does is the script's to write, and each value is named where the field is.
   const field = read('skills/run/SKILL.md').split('- `subagent`, with `part`: ')[1].split('\n')[0];
   const call = text.split('## The call')[1].split('\n## ')[0];
-  for (const step of SUBAGENT_STEPS) for (const [where, said] of [['subagent.md', call], ['run/SKILL.md', field]]) assert.match(said, new RegExp(`["\`]${step}["\` ]`), `${step} in ${where}`);
+  for (const step of SUBAGENT_STEPS) assert.match(field, new RegExp(`\`${step}[\` ]`), step);
+  assert.doesNotMatch(text, /"step"/);
+  assert.match(call, /`"subagent": \{\}`, whose `step`[^\n]*the script writes/);
   const at = ['1. **The STATE first**, in one message with the call', '2. **The Agent call**', '`run_in_background: true`', '3. **After it**, STATE `"subagent": { "id":', 'A call that the app refuses is made once more'].map((w) => call.indexOf(w));
   assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);
   // Its prompt is a session's and what changes with no window: how it is reached, and that its turn's end is its work's.
@@ -650,7 +652,7 @@ test('a subagent whose id was not written, or that the app says it cannot reach,
   assert.match(text, /- \*\*`id` null\*\*[^\n]*`node "PLUGIN\/scripts\/cli-review\.mjs" calls "<runDir>\/state\.json" --part <X>`[^\n]*with none, the call never went out, and is made now\. Exit 2 launches nothing/);
   assert.match(texts['SKILL.md'], /or, for an id that no part holds, the one whose part has a `subagent` with `id` null/);
   const error = text.split('\n').find((l) => l.startsWith('**An error of SendMessage**'));
-  const at = ['once more, in this turn', 'After a second one, or one that says so', '`node "PLUGIN/scripts/cli-review.mjs" subagent <id>', 'exit 3, for one whose notice did not open this turn, is still at work', 'nothing is launched', 'Anything else: `TaskStop`', '`"gone": "<the app\'s words>"`'].map((w) => error.indexOf(w));
+  const at = ['once more, in this turn', 'After a second one, or one that says so', '`node "PLUGIN/scripts/cli-review.mjs" subagent <id>', 'exit 3, for one whose notice did not open this turn, is still at work', 'nothing is launched', 'Anything else: `TaskStop`', '`"subagent": { "gone": "<the app\'s words>" }`'].map((w) => error.indexOf(w));
   assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);
 });
 
