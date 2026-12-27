@@ -4672,6 +4672,7 @@ test('the state keeps the spend the table said, a part its size, and a wrong fie
   wrong({ parts: { A: 12 } }, /^spend\.parts\.A/);
   wrong({ warnedAt: { all: 'today' } }, /^spend\.warnedAt/);
   wrong({ basis: { runs: 5 } }, /^spend\.basis/);
+  wrong({ counters: { all: { percent: 40, resetsAt: 'Monday' } } }, /^spend\.counters/);
   assert.ok(validateState({ ...s, spend: 'none' }).some((e) => e.startsWith('spend: null, or')));
   assert.ok(validateState({ ...s, parts: s.parts.map((p) => ({ ...p, size: 'XL' })) }).some((e) => e.startsWith('parts.A.size: S, M, L')));
 });

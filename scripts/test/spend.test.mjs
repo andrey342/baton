@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
+import { applyEvent, validateState } from '../state.mjs';
 import { MARGIN, SIZES, SIZE_UNKNOWN, basisOf, check, correctionOf, countersOf, estimate, hoursOf, lineOf, median, rangeOf, readHistory, spendOf, weightOf, withVersion, writeLine } from '../spend.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -118,7 +119,7 @@ test('a repo with no run says so, and the cheaper versions still say what they s
   assert.match(r.block[0], /^Spend: with no earlier run in this repo, it cannot be estimated\. You are at 40 %/);
   assert.deepEqual(r.versions.map((v) => [v.usd, v.verdict]), [[null, null], [null, null], [null, null]]);
   assert.deepEqual(r.versions.slice(1).map((v) => v.savesPercent), [29, 41]);
-  assert.match(r.block[1], /^cheaper 1 · a row lower: 29 % less than the table\. What it risks: a little\.$/);
+  assert.match(r.block[1], /^Cheaper 1 · a row lower: 29 % less than the table\. What it risks: a little\.$/);
   assert.equal(r.options, null);
   assert.equal(r.spend.basis.usdPerWeight, null);
   // A run whose transcripts are gone is no run to estimate with.
@@ -236,8 +237,8 @@ test('when it is tight or does not fit: what is cheaper, the parts of now, the w
 test('the block: a line for the spend and one for each cheaper version when it fits; the ways out only when it may not', () => {
   const fits = propose().block;
   assert.equal(fits.length, 3);
-  assert.match(fits[1], /^cheaper 1 · a row lower: 2 % less of your week\. What it risks: a little\.$/);
-  assert.match(fits[2], /^cheaper 2 · .* If it stops fitting half way, the parts left take the first cheaper one that fits\.$/);
+  assert.match(fits[1], /^Cheaper 1 · a row lower: 2 % less of your week\. What it risks: a little\.$/);
+  assert.match(fits[2], /^Cheaper 2 · .* If it stops fitting half way, the parts left take the first cheaper one that fits\.$/);
   for (const l of fits) assert.doesNotMatch(l, /weight|median|USD|\br\d\b/);
   // Little of the week is still a saving.
   assert.match(propose({}, past(5, 0.5)).block[1], /: under 1 % less of your week\./);
@@ -524,4 +525,46 @@ test('check on a part that a subagent of the chat did, with what it started itse
   assert.equal(printed.notMeasured, undefined);
   // With no title the chat is not found, and it says so.
   assert.match(JSON.parse(l.run(['check', l.stateFile, '--part', 'B'], account()).stdout).notMeasured ?? '', /part B/);
+});
+
+test("the run past its estimate at a part's change: what check prints goes in the state as it is, the week's wake serves the wait, and its turn goes on (22, D-115)", () => {
+  const at = '2026-11-01T12:00:00Z';
+  const RESETS = '2026-11-02T21:00:00Z';
+  const wake = (over = {}) => ({ id: 'cron_w', resumeAt: RESETS, wakeAt: '2026-11-02T21:05:00Z', scheduledAt: at, status: 'scheduled', endedAt: null, why: null, early: true, ...over });
+  const template = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'templates', 'state.json'), 'utf8'));
+  const launched = (spend = {}) => {
+    const s = structuredClone(template);
+    s.authority.delegated.push({ row: 'usage-limit-wake', scope: 'this run', at, words: 'sí, lanza' });
+    // P3 has a dearer row, which its cheaper version lowers.
+    Object.assign(s.parts[2].implementer, { model: 'opus', effort: 'max' });
+    s.spend = { ...s.spend, versions: [{ name: 'cheaper 1', parts: { P3: { implementer: opus('high') } } }], ...spend };
+    s.scheduledWake = wake();
+    return s;
+  };
+  const valid = (s, now) => assert.deepEqual(validateState(s, { now: new Date(now) }), []);
+  const ended = (s, answer, now = at) => check({ ...s, parts: s.parts.map((p) => (p.id === 'P2' ? { ...p, status: 'done' } : p)) }, answer, { now: Date.parse(now) });
+  const week = (percent, credits = false) => account({ week: percent, resetsAt: RESETS, credits });
+  valid(launched(), at);
+
+  // `cheaper`: P3 on its cheaper row, one push, and nothing to answer.
+  const s = launched();
+  const down = ended(s, week(97));
+  assert.deepEqual([down.do, down.version, down.push.length], ['cheaper', 'cheaper 1', 1]);
+  const lowered = applyEvent(s, { event: 'update', set: down.set, parts: down.parts }, { now: at });
+  valid(lowered, at);
+  assert.deepEqual([lowered.parts[2].implementer.effort, lowered.spend.version, lowered.spend.warnedAt.all, lowered.waiting], ['high', 'cheaper 1', RESETS, null]);
+
+  // Credits on, and nobody chose them: at 90 % it waits for the reset, and the wake of the launch is the one that ends the pause.
+  const paid = launched();
+  const hold = ended(paid, week(97, true));
+  assert.deepEqual([hold.do, hold.resumeAt], ['wait', RESETS]);
+  const paused = applyEvent(paid, { event: 'update', set: { ...hold.set, status: 'paused', paused: { at: '$now', from: 'running', parts: [], next: 'P3', held: [], waiting: null, reason: 'usage-limit', resumeAt: hold.resumeAt } } }, { now: at });
+  valid(paused, at);
+  const then = '2026-11-02T21:05:10Z';
+  const fired = applyEvent(paused, { event: 'update', wake: true, trace: { origin: 'scheduled' }, set: { 'scheduledWake.status': 'fired', 'scheduledWake.endedAt': '$now' } }, { now: then });
+  const on = applyEvent(fired, { event: 'update', set: { status: 'running', paused: null, scheduledWake: wake({ id: 'cron_x', resumeAt: '2026-11-09T21:00:00Z', wakeAt: '2026-11-09T21:05:00Z', scheduledAt: '$now' }) } }, { now: then });
+  valid(on, then);
+  assert.deepEqual([on.status, on.scheduledWake.id, on.scheduledWake.scheduledAt], ['running', 'cron_x', then]);
+  // The new week holds nothing back, and nothing is asked.
+  assert.equal(ended(on, account({ week: 1, credits: true, resetsAt: '2026-11-09T21:00:00Z' }), then).do, 'nothing');
 });

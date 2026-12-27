@@ -844,6 +844,8 @@ function checkSpend(state, ids, errors) {
   const positive = (n) => Number.isFinite(n) && n > 0;
   const b = sp.basis;
   if (!isObj(b) || !isCount(b.runs) || !(b.usdPerWeight === null || positive(b.usdPerWeight)) || !(Number.isFinite(b.rest) && b.rest >= 0) || !positive(b.pace)) errors.push(`spend.basis: { runs, usdPerWeight, rest, pace }, ${from}; "usdPerWeight" null in a repo with no earlier run`);
+  const time = (x) => x === undefined || x === null || (typeof x === 'string' && TIME_RE.test(x));
+  if (!['all', 'fable'].every((k) => time(sp.counters?.[k]?.resetsAt))) errors.push(`spend.counters: { "all", "fable" }, each { "percent", "resetsAt" } with the reset in UTC, or null, ${from}`);
   if (!IF_SHORT.includes(sp.ifShort)) errors.push(`spend.ifShort: one of ${IF_SHORT.join(', ')}`);
   if (typeof sp.payCredits !== 'boolean') errors.push('spend.payCredits: true only when the person chose, by name, to pay with credits; else false');
   if (!Array.isArray(sp.versions) || !sp.versions.every((v) => isObj(v) && isText(v.name) && isObj(v.parts))) errors.push('spend.versions: [{ "name", "parts": { "<part>": { "<role>": { "model", "effort" } } } }], the cheaper versions, or an empty list');

@@ -371,7 +371,7 @@ function blockFor(input, all, options, counters, basis, screen) {
   cheaper.forEach((v, n) => {
     const { what, loses } = input.versions[n];
     const own = first.fable && (v.fable?.total.mid ?? 0) < first.fable.total.mid ? ` and ${less(first.fable.total, v.fable?.total)} less of Fable's limit` : '';
-    out.push(`${v.name} · ${what}: ${v.week ? `${less(first.week.total, v.week.total)} less of your week${own}` : `${v.savesPercent} % less than the table`}. What it risks: ${loses}.`);
+    out.push(`${v.name[0].toUpperCase()}${v.name.slice(1)} · ${what}: ${v.week ? `${less(first.week.total, v.week.total)} less of your week${own}` : `${v.savesPercent} % less than the table`}. What it risks: ${loses}.`);
   });
   if (!cheaper.length) out.push('No cheaper version keeps what the parts need.');
   const credits = counters?.credits === true;
