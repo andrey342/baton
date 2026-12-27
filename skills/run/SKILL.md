@@ -229,8 +229,7 @@ Opened ahead: B and C: their sessions open now and wait for their start; each ho
 
 Spend: about 9 % of your week on Ultra (3 times in 4, between 6 and 17) and 8 % of Fable's limit, other chats not counted. You are at 51 % of the week and 54 % of Fable's; they reset on Mon 22:00. It fits. Your credits are off: nothing is charged.
 About 23 hours of work (16 to 44), without the stops and the waits.
-Cheaper 1 · C at medium: 8 % of your week instead of 9. The reviewer has more to catch.
-Cheaper 2 · B's Critic on Opus too: 6 % of your week, without using Fable's limit. It loses the second reader on another model than the one that writes.
+The cheaper one · B's Critic on Opus too: 5 % of your week instead of 9, without using Fable's limit. It loses the second reader on another model than the one that writes.
 This chat is at medium and C asks for high: with your «yes» I raise it, and the app will ask you for one click. If you raise it first in the selector, there is no click. If you say you are leaving, I don't raise it and C runs at medium. «C at medium» works too.
 Your «yes» includes: starting each part without asking you, going past the pause before B, which asks nothing of you, closing idle sessions of the run if memory runs short, going on in this chat with a subagent if the app won't open a session, and, if your week runs out or the next part does not fit in what is left, waiting for the reset and going on by myself, with the app open.
 Will stop you, planned: the pause before C (choose the retention period, ~14:30).

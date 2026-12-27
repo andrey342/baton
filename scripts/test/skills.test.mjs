@@ -729,7 +729,19 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   assert.match(run, /then the spend \("What is left, before a part's start" in `skills\/event\/limit\.md`\)/);
   // A push of the wait goes once the pause before the part is answered, the pause worker's answer too (review r2, F-9).
   assert.match(left, /\*\*A pause before the part comes first\*\*[^\n]*`pauseWorker\.call`[^\n]*nothing is checked or pushed/);
-  assert.match(left, /A `FIX`, the final review and the delivery start with no check/);
+  assert.match(left, /A `FIX`, the final review, the delivery and the close never wait: with credits on, the push says that they may be charged/);
+  // What may be charged is said before it is (final review of part 3).
+  assert.match(left, /the launch's first, a `FIX` and an addendum's too, after the last part's `done`, and before the close's first step/);
+  assert.match(left, /credits not read are not credits off/);
+  assert.match(left, /With no `spend` in the state\*\* \(a run proposed before 0\.8\), once: at its launch, or in the turn that writes its `upgrade`/);
+  const text = (...at) => fs.readFileSync(path.join(root, ...at), 'utf8');
+  for (const file of ['reopen.md', 'close.md', 'resume.md']) assert.match(text('skills', 'event', file), /"What is left, before a part's start" in `limit\.md`/, file);
+  assert.match(text('skills', 'event', 'limit.md'), /in `brief\.md` gets «· credits chosen until <reset>»/);
+  assert.match(text('prompts', 'implementer.md'), /\*\*Fable's limit\*\* is its meter at 100 % in that reading, unless the line says «credits chosen» until a reset still ahead/);
+  assert.match(text('prompts', 'models.md'), /A meter moves a row only at 100 %/);
+  assert.doesNotMatch(text('prompts', 'models.md'), /[Ss]hort meter|meter short|its meter \(/);
+  assert.doesNotMatch(text('skills', 'run', 'SKILL.md'), /Cheaper 1 · C at medium/);
+  assert.equal(JSON.parse(text('templates', 'state.json')).pluginVersion, '0.8.0');
   // A change at the table keeps the word already given (review r2, F-11), and no wake in the yes is said to the script.
   assert.match(run, /its `spend` in `set` with the `accept` they gave/);
   assert.match(run, /`wake`, `false` without `CronCreate` or with `usage-limit-wake` taken out by their words or the profile/);
@@ -746,7 +758,7 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   assert.match(row('«paga con créditos»'), /`"until": "B"` to `accept`: `check` ends it at B's `done`\. With a cap in money it is not written: the line says that baton cannot hold one/);
   // With no reset known it is a wait too, or «sigue» would go round (review r3, F-3).
   assert.match(words, /^\*\*The wait\*\* is a run that `check` paused:[^\n]*or null with `"unknown"` there\.$/m);
-  assert.match(left, /with `reserve: false`, asked, without «Wait for the reset»: with credits on, «Pay with credits»/);
+  assert.match(left, /with `reserve: false`, asked; with credits on, «Pay with credits» is one more answer, in place of «Wait for the reset» on a plan without Fable/);
   assert.ok(left.indexOf('first of all:') < left.indexOf('**A pause before the part'), 'what a launch does first is said first');
   assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`\), with its wake/);
   assert.match(row('«paga con créditos», at any time'), /word `"credits"`[^\n]*never a yes to something else/);
