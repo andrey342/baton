@@ -60,7 +60,7 @@ Read by the coordinator from `/baton:event` when the usage limit stopped a sessi
 
 | They say | What it does |
 |---|---|
-| a cheaper version, by its button or its name | `spend.versions` holds its rows, whole. At the table, `revise` with its `parts`, and `set` `spend.estimate` to its `estimate`. Later, its `parts` that have not started, as "What the yes to a raise writes" in `models.md` says; in the wait, then, `check` |
+| a cheaper version, by its button or its name, with its number or without | `spend.versions` holds its rows, whole. At the table, `revise` with its `parts`, and `set` `spend.estimate` to its `estimate`. Later, its `parts` that have not started, as "What the yes to a raise writes" in `models.md` says; in the wait, then, `check` |
 | «sigue», «continúa» or «ya», in the wait | word `"limit"`, and the part starts now, as "Resuming a paused run" in `resume.md` says. **With credits on it does not choose them**: the run stays paused, and the line gives the words, «sigue, y paga con créditos»; after a «para» of theirs the pause is the limit's again (`paused.reason: "usage-limit"`), with its wake |
-| «paga con créditos», at any time | word `"credits"`, and in the wait the part starts now; the line says until when. By the word itself, never a yes to something else |
+| «paga con créditos», at any time | word `"credits"`, and in the wait the part starts now; the line says until when. By the word itself, never a yes to something else. «Solo hasta B» adds `"until": "B"` to `accept`: `check` ends it at B's `done`. With a cap in money it is not written: the line says that baton cannot hold one, only a limit in their account's own settings, if it has one |
 | that there is room (a saved reset spent, credits off), in the wait | `check`, with a new `get_usage`: its `nothing` takes the run up |

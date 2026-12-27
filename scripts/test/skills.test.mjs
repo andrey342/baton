@@ -352,7 +352,9 @@ test('what a limit of the whole account stops is said where the row `usage-limit
   assert.match(texts['answer.md'], /The message the app writes by itself after a usage limit's reset[^\n]*is not theirs: "The account's usage limit" in `limit\.md`, with `limit\.mjs --app-continue`\. It ends no `waiting`, answers no question/);
   const run = read('skills/run/SKILL.md');
   // The yes says it with both of its conditions (D-113).
-  assert.match(run, /`usage-limit-wake`, «si se acaba tu semana, o la parte siguiente no cabe en lo que queda, esperar al reinicio y seguir solo, con la app abierta»/);
+  assert.match(run, /`usage-limit-wake`, «si se acaba tu semana, o la parte siguiente no cabe en lo que queda, esperar al reinicio y seguir por mi cuenta, con la app abierta»/);
+  // «Solo» was read as «only» (six readers).
+  assert.match(run, /«by myself» is «por mi cuenta», never «solo»/);
   assert.match(read('README.md'), /\*\*When it does not help\*\* \(D-107\): a limit of your whole account/);
 });
 
@@ -364,7 +366,10 @@ test('the five rows of the yes are said in one line of the block, and offered no
   const said = [...line.matchAll(/«([^»]*(?:«[^»]*»[^»]*)*)»/g)].map((m) => m[1]);
   assert.ok(said.length >= 6 && said.slice(1).every((x) => !/[`_]|\w-\w+-/.test(x)), said.join(' · '));
   assert.match(run, /«Te parará, previsto: nada\.»/);
-  assert.match(run, /\*\*Unplanned\*\*, always, whole: «Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión, si algo falla dos veces o si la app no deja pasar un mensaje\.»/);
+  assert.match(run, /\*\*Unplanned\*\*, always: «Imprevisto: te escribo, y esa parte espera tu respuesta, si pregunta algo que solo tú decides, si se le acaban las rondas de revisión, si algo falla dos veces o si la app no deja pasar un mensaje\.»/);
+  // A pause that asks nothing is gone past, and a go-ahead before each part is always offered (six readers).
+  assert.match(line, /`plan-pause`, [^;]*«pasar de largo la pausa antes de D, que no te pide nada»/);
+  assert.match(run, /«pregúntame antes de cada parte», «sin subagente»\.» The first always/);
   // A row that neither the yes nor a delegation covers is said among the planned stops, each with its words.
   const planned = run.split('**Planned:**')[1].split('\n')[0];
   for (const row of ['subagent-implementer', 'usage-limit-wake']) assert.match(planned, new RegExp(`\`${row}\`(?: \\([^)]*\\))?, «[^»]+`), row);
@@ -712,7 +717,7 @@ test('a subagent that a limit cut goes on at once when the reset is past, and pa
 test('the spend goes in the table by its script, and at each part\'s change nobody is asked (22, D-115)', () => {
   const run = read('skills/run/SKILL.md');
   assert.match(run, /`node PLUGIN\/scripts\/spend\.mjs estimate <runsDir>`/);
-  assert.match(run, /the lines of `block` in what `spend\.mjs` prints/);
+  assert.match(run, /the lines of `spend\.mjs`'s `block`/);
   assert.doesNotMatch(run, /quota line|weight line|^Weight: |^Quota: /m);
   assert.match(read('prompts/models.md'), /Never one that takes out a review or a Critic/);
   assert.match(texts['done.md'], /the last before the start, \*\*whether the part fits\*\*[^\n]*"What is left, before a part's start" in `limit\.md`[^\n]*after the pause below/);
@@ -727,11 +732,18 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   assert.match(left, /A `FIX`, the final review and the delivery start with no check/);
   // A change at the table keeps the word already given (review r2, F-11), and no wake in the yes is said to the script.
   assert.match(run, /its `spend` in `set` with the `accept` they gave/);
-  assert.match(run, /`false` without `usage-limit-wake` in the yes or `CronCreate`/);
+  assert.match(run, /`wake`, `false` without `CronCreate` or with `usage-limit-wake` taken out by their words or the profile/);
+  // What the chats that wrote the block could not tell: the versions' skills, the lines, and the event of a new reading.
+  assert.match(run, /whole rows, `skills` too/);
+  assert.match(run, /a paragraph or a bullet of its own/);
+  assert.match(run, /A counter read again with no change of theirs is an `update` with `set\.spend`, never a `revise`/);
+  assert.match(read('prompts/models.md'), /On a plan without Fable, or where its own limit does not reach, the row stays/);
   assert.doesNotMatch(read('prompts/models.md'), /`CronCreate`/);
   const words = texts['limit.md'].split('## Their words on the spend')[1];
   const row = (said) => words.split('\n').find((l) => l.startsWith(`| ${said}`)) ?? '';
   assert.match(words, /\*\*both words hold until that reset\*\*/);
+  // Up to a part, and no cap in money, which baton cannot hold (six readers).
+  assert.match(row('«paga con créditos»'), /`"until": "B"` to `accept`: `check` ends it at B's `done`\. With a cap in money it is not written: the line says that baton cannot hold one/);
   // With no reset known it is a wait too, or «sigue» would go round (review r3, F-3).
   assert.match(words, /^\*\*The wait\*\* is a run that `check` paused:[^\n]*or null with `"unknown"` there\.$/m);
   assert.match(left, /with `reserve: false`, asked, without «Wait for the reset»: with credits on, «Pay with credits»/);
