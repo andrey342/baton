@@ -366,7 +366,7 @@ test('the five rows of the yes are said in one line of the block, and offered no
 
 test('no turn raises above this chat on its own but the yes to a table that says so (2, D-113)', () => {
   const rule = texts['SKILL.md'].split('**What an automated turn never asks for**')[1].split('\n')[0];
-  assert.match(rule, /nor any turn on its own[^\n]*Two are made, each on their word: this chat's own, once, with the yes to a table[^\n]*«sube B»/);
+  assert.match(rule, /nor any turn on its own[^\n]*They are made only on their word: this chat's own, once, with the yes to a table[^\n]*«sube B»/);
   assert.match(rule, /\*\*Words that say they are leaving\*\* \(«me voy», «a dormir», «no estaré»\) ask for no click[^\n]*«Sin parar» does not say it, nor does `next-part`/);
   const run = read('skills/run/SKILL.md');
   assert.match(run, /\*\*A yes that says they are leaving\*\* \(«me voy», «a dormir», «no estaré»\): no call[^\n]*«sin parar» does not[^\n]*are opened all the same/);
