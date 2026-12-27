@@ -682,7 +682,7 @@ test('the pushes say what is still ahead: at Fable\'s 100 %, with credits chosen
   const on = account({ week: 96, credits: true });
   const last = (more, usage = on) => check({ ...running({ usage: account({ credits: true }), status: ['done', 'done', 'done'] }), ...more }, usage, { now: NOW }).push[0];
   // No final review runs with no row for it, nor in a delivery that publishes nothing (final review 4, F-4).
-  for (const more of [{ finalReview: null, delivery: { mode: 'pr' } }, { finalReview: opus('high'), delivery: { mode: 'branch' } }]) assert.match(last(more), /From here the delivery and the close go on,/);
+  for (const more of [{ finalReview: null, delivery: { mode: 'pr' } }, { finalReview: opus('high'), delivery: { mode: 'branch' } }, { finalReview: null, gates: [{ cmd: 'ci', ci: true }], delivery: { mode: 'pr' } }]) assert.match(last(more), /From here the delivery and the close go on,/);
   assert.match(last({ finalReview: opus('high'), delivery: { mode: 'pr' } }), /From here the final review, the delivery and the close go on,/);
   assert.match(last({ status: 'delivered', delivery: { mode: 'pr' } }), /From here the close goes on, and what goes past the limit spends your credits\./);
   assert.match(last({ closing: { phase: 'steps' }, delivery: { mode: 'merge' } }), /From here the delivery and the close go on,/);

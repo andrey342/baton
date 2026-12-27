@@ -3753,6 +3753,12 @@ test('wakeDue: a wait for the limit\'s reset with its row and no wake is said, u
   assert.equal(applyTo(paused, { event: 'update', set: { ...stopped, 'paused.resumeAt': '2999-01-08T03:00:00Z' } }, LATER).wakeDue, undefined);
   const para = applyEvent(paused, { event: 'update', set: { ...gone, 'paused.reason': 'person' } }, { now: LATER });
   assert.ok(applyTo(para, { event: 'update', set: { 'paused.reason': 'usage-limit', 'paused.at': '$now' } }, LATER2).wakeDue);
+  // «No lo retomes solo», with the row in the profile's `allow`: silent though the reset moves, until a later word gives it back (final review 5, F-3).
+  const moved = { event: 'update', set: { ...gone, 'paused.resumeAt': '2999-01-08T03:00:00Z' } };
+  const allowed = { ...paused, authority: { allow: ['usage-limit-wake'], delegated: [] } };
+  const no = { ...allowed, authority: { ...allowed.authority, declined: [{ row: 'usage-limit-wake', at: NOW, words: 'no lo retomes solo' }] } };
+  const back = { ...no, authority: { ...no.authority, delegated: [{ row: 'usage-limit-wake', scope: 's', at: LATER, words: 'retómalo solo' }] } };
+  assert.deepEqual([allowed, no, back].map((x) => Boolean(applyTo(x, moved, LATER).wakeDue)), [true, false, true]);
 });
 
 test('openDue: in a turn of the person, the parts with no session this chat may open, and never in another (1d, D-114)', () => {

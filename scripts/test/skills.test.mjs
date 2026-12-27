@@ -722,6 +722,8 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   assert.match(read('prompts/models.md'), /Never one that takes out a review or a Critic/);
   assert.match(texts['done.md'], /the last before the start, \*\*whether the part fits\*\*[^\n]*"What is left, before a part's start" in `limit\.md`[^\n]*after the pause below/);
   const left = texts['limit.md'].split("## What is left, before a part's start")[1].split('\n## ')[0];
+  assert.match(left, /not for a part started again \(a replacement, a retry\), nor for a `FIX` that waits behind a part at work\. \*\*An ended part that the state does not hold as `working` with its `startedAt` is written first\*\*, in a STATE of its own, then `check`/);
+  assert.match(texts['reopen.md'], /\nA FIX added while another part works starts nothing: it goes after it, and `check` waits for that turn\. Else, "What is left/);
   assert.match(left, /`node "PLUGIN\/scripts\/spend\.mjs" check "<runDir>\/state\.json"`/);
   // Each answer of the script has its way, and no other is named.
   assert.deepEqual([...left.matchAll(/^- \*\*`(\w+: \S+)`\*\*/gm)].map((m) => m[1]), ['do: "nothing"', 'do: "wait"', 'reserve: true']);
