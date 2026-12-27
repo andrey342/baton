@@ -134,7 +134,7 @@ const SESSION_NAME_MAX = 24;
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades', 'chatBelowDue']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait', 'noBlock', 'inboxSent', 'inbox', 'auditRounds']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait', 'noBlock', 'inboxSent', 'inbox', 'inboxMessaged', 'auditRounds']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -959,7 +959,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
     // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43);
     // `criticReviewRounds`, the review rounds among `rounds` that a Critic round opened (L13, D-88).
-    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'extraCriticRounds', 'auditRounds', 'extraAuditRounds', 'inboxSent', 'inbox', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'extraCriticRounds', 'auditRounds', 'extraAuditRounds', 'inboxSent', 'inbox', 'inboxMessaged', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (v05) checkCriticRounds(state, part, label, errors);
     const pastAudit = isCount(part.auditRounds) ? pastAuditLimit(state, part, part.auditRounds) : null;
     if (pastAudit) errors.push(`${label}.auditRounds: ${pastAudit}`);
@@ -1546,6 +1546,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
         delete p.monitorWait;
         delete p.noBlock;
         delete p.inbox;
+        delete p.inboxMessaged;
         if (isObj(p.implementer)) for (const k of ['raised', 'raiseOffered']) delete p.implementer[k];
       }
       retireSession(p, before);
@@ -1592,7 +1593,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       if (isObj(ev.batches) && ev.batches.applies !== false && !ev.auditRounds) throw new StateError(`part ${part.id} has an audit by batches: "done" needs "auditRounds", its rounds, the "round" that \`batches.mjs check\` printed ("The audit batches", check 3c, in ${PLUGIN}/skills/event/done.md)`);
       // The part did not see what the inbox holds (7, D-116).
       const read = Math.max(part.inbox ?? 0, isCount(ev.inbox) ? ev.inbox : 0);
-      if (read < (part.inboxSent ?? 0)) throw new StateError(`part ${part.id} is not done: inbox-${part.id}.md goes to entry ${part.inboxSent} and its result has attended ${read ? `to ${read}` : 'none'} ("inbox", the result's line, goes in this event). Send it the entries it lacks as a normal message ("The inbox" in ${PLUGIN}/skills/event/SKILL.md): this turn's STATE is an "update" with "part", "inbox": ${read} and "sent": 1`);
+      if (read < (part.inboxSent ?? 0)) throw new StateError(`part ${part.id} is not done: inbox-${part.id}.md goes to entry ${part.inboxSent} and its result has attended ${read ? `to ${read}` : 'none'} ("inbox", the result's line, goes in this event). ${(part.inboxMessaged ?? 0) >= part.inboxSent
+        ? `They went to it as a message already, so they are not sent again: ask it once for its "inbox:" line ("The inbox first" in ${PLUGIN}/skills/event/SKILL.md)`
+        : `Send it the entries it lacks as a normal message ("The inbox first" in ${PLUGIN}/skills/event/SKILL.md): this turn's STATE is an "update" with "part", "inbox": ${read}, "inboxMessaged": ${part.inboxSent} and "sent": 1`}`);
     }
     // The result's reviewer_usage, in its fixed shape, one entry per round (D-86); required in a 0.5 state.
     let usage = null;
@@ -1654,7 +1657,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (ev.sent > 0) s.lastSentAt = now;
     if (ev.sent > 0) messageEndsWaits(s, ev, now);
   }
-  if (ev.inboxSent !== undefined || ev.inbox !== undefined) applyInbox(s, ev);
+  if (ev.inboxSent !== undefined || ev.inbox !== undefined || ev.inboxMessaged !== undefined) applyInbox(s, ev);
   for (const k of ['rows', 'supervisorDecisions']) {
     if (ev[k] === undefined) continue;
     if (!isCount(ev[k])) throw new StateError(`"${k}" is a count`);
@@ -1763,7 +1766,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
 /**
  * The inbox of a part (7, D-116), `inbox-<part>.md`: a session at work reads no message until its turn ends, so what
  * this chat has for it is written there. `inboxSent` is its last entry; `inbox`, the last one a result of the
- * part says it attended, never past what was written.
+ * part says it attended, never past what was written; `inboxMessaged`, the last one that went as a normal message, at
+ * the end of a turn that had not attended it. Each entry goes so once: a turn end that brings no `inbox` line (a
+ * `waiting-monitor`, say) would send it again at every one, up to the hold of the messages.
  */
 function applyInbox(s, ev) {
   const part = findPart(s, ev.part, 'the inbox');
@@ -1777,12 +1782,32 @@ function applyInbox(s, ev) {
     if (!isCount(ev.inbox)) throw new StateError('"inbox" is the last entry of the inbox that the result says it attended, a count: its "inbox:" line ("The inbox" in /baton:event)');
     part.inbox = Math.max(part.inbox ?? 0, Math.min(ev.inbox, part.inboxSent ?? 0));
   }
+  if (ev.inboxMessaged !== undefined) {
+    const before = part.inboxMessaged ?? 0;
+    if (!isCount(ev.inboxMessaged) || ev.inboxMessaged > (part.inboxSent ?? 0)) throw new StateError(`"inboxMessaged" is the last entry of inbox-${part.id}.md that goes to its session as a message, a count up to "inboxSent" (${part.inboxSent ?? 0}) ("The inbox first" in /baton:event)`);
+    // A message the app refused never went: its "sent": -1 takes the mark back too.
+    if (ev.sent < 0) part.inboxMessaged = Math.min(before, ev.inboxMessaged);
+    else {
+      if (!(ev.sent > 0)) throw new StateError('"inboxMessaged" goes with the message that takes the entries: "sent": 1 in the same event ("The inbox first" in /baton:event)');
+      const gone = Math.max(before, part.inbox ?? 0);
+      if (ev.inboxMessaged <= gone) throw new StateError(`the entries of inbox-${part.id}.md up to ${gone} are attended or went as a message already, and each goes so once: send nothing for them ("The inbox first" in /baton:event)`);
+      part.inboxMessaged = ev.inboxMessaged;
+    }
+  }
 }
 
 /** The parts at work, or in a phase, with entries of their inbox that no result has attended. */
 const inboxUnreadOf = (state) => (Array.isArray(state.parts) ? state.parts : [])
   .filter((p) => isObj(p) && (p.inboxSent ?? 0) > (p.inbox ?? 0) && (['working', 'paused'].includes(p.status) || (p.id === state.current && phaseOn(state))))
-  .map((p) => ({ part: p.id, read: p.inbox ?? 0, sent: p.inboxSent, next: `entries ${(p.inbox ?? 0) + 1} to ${p.inboxSent} of inbox-${p.id}.md are not read: decide nothing as if part ${p.id} knew them, and list_events is no proof that it does. When its turn ends, with any result or none, they go to it as a normal message ("The inbox" in /baton:event)` }));
+  .map((p) => {
+    const [read, gone] = [p.inbox ?? 0, Math.max(p.inbox ?? 0, p.inboxMessaged ?? 0)];
+    return {
+      part: p.id, read, sent: p.inboxSent, toSend: gone < p.inboxSent ? { from: gone + 1, to: p.inboxSent } : null,
+      next: `entries ${read + 1} to ${p.inboxSent} of inbox-${p.id}.md are not read: decide nothing as if part ${p.id} knew them, and list_events is no proof that it does. ${gone < p.inboxSent
+        ? `When its turn ends, with any result or none, and get_session shows it at rest, ${gone + 1} to ${p.inboxSent} go to it as a normal message, once, with "inboxMessaged": ${p.inboxSent} ("The inbox first" in /baton:event)`
+        : 'They went to it as a message already: nothing is sent again, and only its done waits for its "inbox:" line'}`,
+    };
+  });
 
 /**
  * `monitorWait` (8, D-109): the turn ends in a row of a part at work, or of a phase, that open with the line of a

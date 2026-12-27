@@ -3983,7 +3983,7 @@ test('the inbox: the last entry written is kept, and a done that did not attend 
   assert.throws(() => applyEvent(s, { event: 'update', inboxSent: 2 }, { now: NOW }), StateError);
   for (const k of ['inboxSent', 'inbox']) assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { [k]: 1 } } }, { now: NOW }), /may not set/);
   // Less than the last, or a result with no line: not done, and it says what to send.
-  for (const inbox of [undefined, 0, 1]) assert.throws(() => applyEvent(two, { ...END_A, inbox }, { now: NOW }), /not done: inbox-A\.md goes to entry 2 .*"The inbox" in .*SKILL\.md.*"sent": 1/, String(inbox));
+  for (const inbox of [undefined, 0, 1]) assert.throws(() => applyEvent(two, { ...END_A, inbox }, { now: NOW }), /not done: inbox-A\.md goes to entry 2 .*"The inbox first" in .*SKILL\.md.*"inboxMessaged": 2 and "sent": 1/, String(inbox));
   // Equal: done. What an earlier result of the part attended counts, and a number past the last does not reach the next entry.
   const done = applyEvent(two, { ...END_A, inbox: 2 }, { now: NOW });
   assert.deepEqual([partOf(done, 'A').status, partOf(done, 'A').inbox], ['done', 2]);
@@ -3996,6 +3996,42 @@ test('the inbox: the last entry written is kept, and a done that did not attend 
   assert.throws(() => applyEvent(other, END_A, { now: NOW }), /has attended none/);
   // A part with no inbox says nothing of it.
   assert.equal(partOf(applyEvent(runningState(), END_A, { now: NOW }), 'A').inbox, undefined);
+});
+
+test('an entry of the inbox goes as a message once, however many turns end without attending it (D-116)', () => {
+  const ev = (fields) => ({ event: 'update', part: 'A', ...fields });
+  const put = (state, fields) => applyEvent(state, ev(fields), { now: NOW });
+  const toSend = (state) => summary(state).inboxUnread?.[0].toSend;
+  let s = put(runningState(), { inboxSent: 2 });
+  const count = s.messagesSinceUser;
+  assert.deepEqual(toSend(s), { from: 1, to: 2 });
+  s = put(s, { inbox: 0, inboxMessaged: 2, sent: 1 });
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  // Nine turns that say nothing of it: nothing is left to send, and a second time is refused whole.
+  for (let i = 0; i < 9; i++) {
+    s = applyEvent(s, { event: 'update', wake: true }, { now: NOW });
+    assert.equal(toSend(s), null);
+    assert.throws(() => put(s, { inboxMessaged: 2, sent: 1 }), /up to 2 are attended or went as a message already.*send nothing/);
+  }
+  assert.equal(s.messagesSinceUser, count + 1);
+  assert.match(summary(s).inboxUnread[0].next, /nothing is sent again, and only its done waits/);
+  // The done alone is held, and says that nothing goes again.
+  assert.throws(() => applyEvent(s, END_A, { now: NOW }), /not done.*went to it as a message already.*ask it once for its "inbox:" line/);
+  assert.equal(partOf(applyEvent(s, { ...END_A, inbox: 2 }, { now: NOW }), 'A').status, 'done');
+  // A new entry goes, and only it; one attended is never sent.
+  s = put(s, { inboxSent: 3 });
+  assert.deepEqual(toSend(s), { from: 3, to: 3 });
+  assert.throws(() => put(s, { inbox: 3, inboxMessaged: 3, sent: 1 }), /up to 3 are attended/);
+  // A message the app refused takes its mark back.
+  const refused = put(put(s, { inboxMessaged: 3, sent: 1 }), { inboxMessaged: 2, sent: -1 });
+  assert.deepEqual(toSend(refused), { from: 3, to: 3 });
+  assert.equal(put(refused, { inboxMessaged: 3, sent: 1 }).parts[0].inboxMessaged, 3);
+  // Its shape, its message, and another session of the part.
+  for (const bad of [4, -1, '3', null]) assert.throws(() => put(s, { inboxMessaged: bad, sent: 1 }), /"inboxMessaged" is the last entry/, String(bad));
+  assert.throws(() => put(s, { inboxMessaged: 3 }), /goes with the message/);
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { inboxMessaged: 1 } } }, { now: NOW }), /may not set/);
+  const other = applyEvent(s, { event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, coordinator: COORD }, { now: NOW });
+  assert.equal(partOf(other, 'A').inboxMessaged, undefined);
 });
 
 test('the output says which entries of an inbox nobody has read, while the part is at work or in a phase (7, D-116)', () => {
