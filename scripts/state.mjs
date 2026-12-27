@@ -97,6 +97,16 @@ export const LIVE_SESSION_CLEAR = 'live-session-clear';
 // The person's word not to stop between parts (D-109): a start refused in an automated turn goes to a live
 // session before the card, which waits for a click. A delegation of every row (`*`) covers it: it is no bet.
 export const NEXT_PART = 'next-part';
+// The rows the yes to a table carries (D-113), each with the scope it writes in `authority.delegated`; the scope of
+// `plan-pause` names the plan's own pauses. In the order the table says them.
+const PLAN_PAUSE = 'plan-pause';
+export const YES_ROWS = {
+  [NEXT_PART]: 'the run goes on from part to part without asking',
+  [PLAN_PAUSE]: 'the pauses that ask no step of the person',
+  'machine-environment': 'the recommended option of the machine check',
+  'subagent-implementer': 'a part the app starts no session for and no live session takes, run in this chat',
+  [USAGE_LIMIT_WAKE]: 'one wake when the usage limit resets',
+};
 // A turn end with the session's own Monitor at work (8, D-109) is silent up to here: the third in a row, or the
 // first that comes 30 minutes after the first one, gets a message.
 export const MONITOR_WAIT_MAX = 3;
@@ -133,7 +143,7 @@ const SESSION_NAME_MAX = 24;
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades', 'chatBelowDue']);
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'proposal.yesIncludes', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades', 'chatBelowDue']);
 const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait', 'noBlock']);
 
 export class StateError extends Error {
@@ -608,6 +618,13 @@ function checkDelegated(state, errors) {
       else if (Array.isArray(a.delegated) && a.delegated.some((d) => isObj(d) && d.from === 'profile' && d.row === r.row && d.scope === r.scope)) errors.push(`authority.revokedStanding[${n}]: the person took back the standing ${r.row} (${r.scope}) for this run, and authority.delegated still holds it`);
     });
   }
+  // A row the person took out of a table's yes, or one pause of `plan-pause` (D-113): no later table of the run carries it.
+  if (a.declined !== undefined) {
+    if (!Array.isArray(a.declined)) errors.push('authority.declined: must be a list');
+    else a.declined.forEach((r, n) => {
+      if (!isObj(r) || !['row', 'at', 'words'].every((k) => isText(r[k])) || (r.pause !== undefined && (r.row !== PLAN_PAUSE || !isText(r.pause)))) errors.push(`authority.declined[${n}]: must be { "row", "at": "$now", "words" }, the row the person took out of the yes and their words, with "pause": "<the part or item it goes before>" when they took out one pause of "${PLAN_PAUSE}" alone ("What the yes includes" in ${PLUGIN}/skills/run/SKILL.md)`);
+    });
+  }
   if (a.delegated === undefined) return;
   if (!Array.isArray(a.delegated)) { errors.push('authority.delegated: must be a list'); return; }
   const profileNever = new Set(Array.isArray(a.neverDelegate) ? a.neverDelegate : []);
@@ -646,6 +663,44 @@ export function rowDelegated(state, row) {
 
 /** Whether the person's word lets the run go on without stopping between parts (`next-part`, D-109), by its row or with every row. */
 export const nextPartDelegated = (state) => rowDelegated(state, NEXT_PART) || (isObj(state.authority) && Array.isArray(state.authority.delegated) && state.authority.delegated.some((d) => isObj(d) && d.row === '*'));
+
+/** The pauses of these parts whose text asks no step of the person, each by what it goes before: a part, or an item inside one. */
+const freePauses = (parts) => parts.filter(isObj).flatMap((p) => [
+  ...(p.pauseBefore === true && !isObj(p.prep) && (p.pauseStep ?? null) === null ? [p.id] : []),
+  ...(Array.isArray(p.pauses) ? p.pauses : []).filter((x) => isObj(x) && isText(x.before) && (x.step ?? null) === null).map((x) => x.before),
+]);
+
+/**
+ * What the yes to a table delegates (D-113): the rows of YES_ROWS that these parts can meet and nobody has settled, as
+ * `{ row, scope }`, and `pauses` in the one of `plan-pause`. Out: a row delegated already (the profile's, `allow`, the
+ * person's; every row, `*`, covers the three that need no name), one of `neverDelegate` or `alwaysAsk`, and what the
+ * person took out (`authority.declined`). `next-part` needs a part after another, in sessions of their own.
+ */
+export function yesIncludesOf(state, parts) {
+  const a = isObj(state.authority) ? state.authority : {};
+  const list = (k) => (Array.isArray(a[k]) ? a[k] : []);
+  const out = (row) => list('neverDelegate').includes(row) || list('alwaysAsk').includes(row) || list('declined').some((d) => isObj(d) && d.row === row && d.pause === undefined);
+  const every = list('delegated').some((d) => isObj(d) && d.row === '*');
+  return Object.entries(YES_ROWS).flatMap(([row, scope]) => {
+    if (out(row) || (every && [NEXT_PART, PLAN_PAUSE, 'machine-environment'].includes(row))) return [];
+    if (row !== PLAN_PAUSE) return rowDelegated(state, row) || (row === NEXT_PART && (state.sessions === 'per-plan' || parts.length < 2)) ? [] : [{ row, scope }];
+    // A yes names its pauses: those of an addendum are not in it. Any other delegation of the row stands as its words say.
+    const mine = list('delegated').filter((d) => isObj(d) && d.row === row);
+    if (list('allow').includes(row) || mine.some((d) => !Array.isArray(d.pauses))) return [];
+    const gone = [...mine.flatMap((d) => d.pauses), ...list('declined').filter((d) => isObj(d) && d.row === row).map((d) => d.pause)];
+    const pauses = freePauses(parts).filter((p) => !gone.includes(p));
+    return pauses.length ? [{ row, scope: `${scope}: before ${pauses.join(', before ')}`, pauses }] : [];
+  });
+}
+
+/** The yes writes what its table said it includes (D-113). A table of a version before 0.8 said nothing, and writes nothing. */
+function delegateYes(s, included, words, now) {
+  if (!Array.isArray(included) || !included.length) return;
+  s.authority = { ...(s.authority || {}), delegated: [...(s.authority?.delegated ?? []), ...included.map((d) => ({ ...d, at: now, words }))] };
+}
+
+/** The table that waits for its yes: the run's, or an addendum's. Null when none does. */
+const openTable = (s) => (s.status === 'proposed' ? { entry: s.proposal, parts: s.parts } : isObj(s.addendum) ? { entry: s.addendum, parts: s.addendum.parts } : null);
 
 /**
  * `pluginVersion` and `upgrades` (L11, D-101): the version of the plugin that proposed the run (null when its
@@ -960,6 +1015,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (miss !== undefined && miss !== null && (!isObj(miss) || !isCount(miss.n) || !isCount(miss.asked) || (miss.askedAt !== null && (typeof miss.askedAt !== 'string' || !TIME_RE.test(miss.askedAt))) || (miss.sentAt !== undefined && miss.sentAt !== null && (typeof miss.sentAt !== 'string' || !TIME_RE.test(miss.sentAt))) || (miss.skipped !== undefined && !isCount(miss.skipped)))) errors.push(`${label}.noBlock: { n, asked, askedAt, sentAt, skipped }, the turn ends in a row with no result, the messages that asked for it, when the first and the last went out, null or in UTC, and the "n" that came under a minute after one, if any (D-109)`);
     const raised = part.implementer?.raised;
     if (raised !== undefined && raised !== null && (!isObj(raised) || typeof raised.effort !== 'string' || typeof raised.at !== 'string' || !TIME_RE.test(raised.at))) errors.push(`${label}.implementer.raised: { "effort", "at": "$now" }, the effort the part's session was raised to after its start, with "refused": true when the raise was denied (D-109)`);
+    const accepted = part.implementer?.accepted;
+    if (accepted !== undefined && accepted !== null && !isText(accepted)) errors.push(`${label}.implementer.accepted: the effort, below its row, that the person let the part start at, written by the launch; null once they ask for its row ("The ceiling" in ${PLUGIN}/prompts/models.md)`);
     const offered = part.implementer?.raiseOffered;
     if (offered !== undefined && offered !== null && (typeof offered !== 'string' || !TIME_RE.test(offered))) errors.push(`${label}.implementer.raiseOffered: when the raise to the part's row was offered, in UTC, written by the script (D-109)`);
     const asked = part.implementer?.raiseAsked;
@@ -1336,6 +1393,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       s.authority = { ...(s.authority || {}), delegated: [...mine, ...given.filter((d) => !have.has(key(d)))] };
       if (revoked.length) s.authority.revokedStanding = revoked;
     }
+    // What the person took out of the yes stays out of every table of the run (D-113).
+    if (Array.isArray(before?.authority?.declined)) s.authority = { ...(s.authority || {}), declined: [...before.authority.declined, ...(s.authority?.declined ?? [])] };
     // An answer given to an earlier proposal stays with the same question (or item), same id and text (D-83).
     if (before) {
       for (const [key, text] of [['openQuestions', 'question'], ['sheetReview', 'text']]) {
@@ -1411,6 +1470,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     }
     s.proposal.approvedAt = now;
     s.proposal.words = ev.words;
+    delegateYes(s, s.proposal.yesIncludes, ev.words, now);
     personSpoke(s, 'approve', now, turn);
   }
 
@@ -1670,6 +1730,15 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       else throw new StateError(`"push" needs a list at "${k}"`);
     }
   }
+  // Last, with the rows, the pauses and the delegations as this event leaves them (D-113).
+  const table = openTable(s);
+  const written = ['propose', 'revise'].includes(ev.event) || (ev.event === 'addendum' && ev.words === undefined);
+  if (table && (written || (!table.entry?.approvedAt && Array.isArray(table.entry?.yesIncludes)))) {
+    table.entry.yesIncludes = yesIncludesOf(s, table.parts);
+    if (ev.event === 'propose' && s.proposal.approvedAt) delegateYes(s, s.proposal.yesIncludes, ev.words, now);
+  }
+  if (ev.event === 'launch') acceptEfforts(s, s.parts);
+  if (ev.event === 'reopen' && ev.kind === 'addendum') acceptEfforts(s, s.parts.filter((p) => s.reopens.at(-1).parts.includes(p.id)));
   applyCi(state, s, ev, now);
   // After `set`, so one event can put the run in `closing` with phase "steps" and start a step (D-94).
   if (ev.closeStep !== undefined) applyCloseStep(s, ev.closeStep, now);
@@ -2285,6 +2354,7 @@ function applyAddendum(s, ev, now) {
     if (!ev.words) throw new StateError('"words" is the person\'s yes, verbatim');
     s.addendum.approvedAt = now;
     s.addendum.words = ev.words;
+    delegateYes(s, s.addendum.yesIncludes, ev.words, now);
     personSpoke(s, 'approve addendum', now, isObj(ev.trace) && typeof ev.trace.turn === 'string' ? ev.trace.turn : null);
     return;
   }
@@ -2663,13 +2733,14 @@ function startChainSteps(state, partId, events) {
   const closing = closingStart(state, partId);
   const what = closing ? 'work' : 'part';
   const automated = !personTurn(events);
+  const { row, start } = effortsOf(state.parts.find((p) => p.id === partId));
   const liveFirst = automated && nextPartDelegated(state);
   const steps = [
     (state.status === 'paused' ? 'The run is still "paused": the "set" of the step that is taken also carries "paused": null, with the rest of step 3 of "Resuming a paused run" in PLUGIN/skills/event/resume.md. '.replace('PLUGIN', PLUGIN) : '')
       + (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in ${PLUGIN}/skills/event/start.md). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : `Part ${part} has not started.`)
       + ` What is left of "When the app will not start it" in ${PLUGIN}/skills/event/start.md, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written.${liveFirst ? ' (3) goes before (2) here: the person asked the run not to stop ("next-part" is delegated) and no one is in this turn, so the card, which waits for a click, is only for when no session takes it.' : ''} This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
     `(2) the card, ${liveFirst ? 'only when no session took it, and ' : ''}unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
-    `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row${automated ? ', never above this chat' : ''}: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference)${automated ? ', to this chat\'s own model id or a cheaper family alone (any other asks the person, and the run waits)' : ''}, each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
+    `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row${start !== row ? ` (its effort ${start}, as the person let it go)` : ''}, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), to this chat\'s own model id or a cheaper family alone (any other asks the person, and the run waits), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
       + (closing
         ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat's { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" } (a question of another part keeps its "status" and its "waiting");`
@@ -2770,20 +2841,66 @@ function archiveDueOf(state) {
   return due;
 }
 
-const START_BELOW = `Started below its row and below this chat: the ceiling of a start is this chat's effort, read with get_session in the turn that starts it. Raise it now to its "raiseTo", in any turn, since at or below this chat's effort the app asks no one: set_session_effort with ${LABEL} ("Started" in "The next part's session" of ${PLUGIN}/skills/event/start.md). A row still above that is raised in a turn of the person. Ask the next start for the lower of its row's effort and this chat's.`;
+const START_BELOW = `Started below its row and below this chat: the ceiling of a start is this chat's effort, read with get_session in the turn that starts it. Raise it now to its "raiseTo", in any turn, since at or below this chat's effort the app asks no one: set_session_effort with ${LABEL} ("Started" in "The next part's session" of ${PLUGIN}/skills/event/start.md). A row still above that stays there: its raise is made only when the person asks for it. Ask the next start for the lower of its row's effort and this chat's.`;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'];
+const effortRank = (effort) => EFFORTS.indexOf(effort);
+const familyRank = (model) => FAMILIES.findIndex((f) => typeof model === 'string' && model.toLowerCase().includes(f));
 
 /**
- * `startBelow` (2c, D-103): the effort the start asked for (`startEffort`) is below both the part's row and
- * this chat's effort (`coordinator`, read in that turn). A row above the chat starts at the chat's, and is
- * no lapse. An effort this list does not know compares with nothing.
+ * The efforts of a part's implementer (D-113): `row`, the one the person approved, and `start`, the one its session is
+ * started at and compared with: `accepted`, when they let the part go below its row, else the row. Every start, and every
+ * reminder of one, compares this chat with `start`; only the raise they are offered compares with `row`.
+ */
+export function effortsOf(part) {
+  const { effort: row, accepted } = part?.implementer ?? {};
+  return { row, start: effortRank(accepted) !== -1 && effortRank(accepted) < effortRank(row) ? accepted : row };
+}
+
+/**
+ * The launch goes with this chat below some rows (D-113): denied the raise, or gone to sleep, the person let those parts
+ * start at the chat's effort. Kept in `accepted`, so that no later turn raises them, nor stops, on its own.
+ */
+function acceptEfforts(s, parts) {
+  const chat = s.coordinator?.effort;
+  for (const p of parts) {
+    if (!isObj(p.implementer)) continue;
+    if (effortRank(chat) !== -1 && effortRank(p.implementer.effort) > effortRank(chat)) p.implementer.accepted = chat;
+    else delete p.implementer.accepted;
+  }
+}
+
+/**
+ * `chatNeeds` (2, D-113): what this chat lacks to start every implementer of a table at its row, since the app starts no
+ * session above its own effort, nor on a dearer family. `{ model, effort, parts }`: each value the highest row's, or null
+ * when the chat reaches it, and the parts above the chat. Reviewers and Critics are subagents, with no such ceiling.
+ * A model or an effort this list does not know compares with nothing.
+ */
+export function chatNeedsOf(state) {
+  const { parts } = openTable(state) ?? {};
+  if (!Array.isArray(parts) || !isObj(state.coordinator)) return null;
+  const above = (key, rank) => {
+    const chat = rank(state.coordinator[key]);
+    const rows = chat === -1 ? [] : parts.filter((p) => isObj(p) && rank(p.implementer?.[key]) > chat);
+    const top = rows.reduce((a, p) => (a === null || rank(p.implementer[key]) > rank(a) ? p.implementer[key] : a), null);
+    return { rows, top };
+  };
+  const [model, effort] = [above('model', familyRank), above('effort', effortRank)];
+  const ids = parts.filter((p) => model.rows.includes(p) || effort.rows.includes(p)).map((p) => p.id);
+  return ids.length ? { model: model.top, effort: effort.top, parts: ids } : null;
+}
+
+/**
+ * `startBelow` (2c, D-103): the effort the start asked for (`startEffort`) is below both what the part starts
+ * at (`effortsOf`) and this chat's effort (`coordinator`, read in that turn). A row above the chat starts at the chat's,
+ * and is no lapse. An effort this list does not know compares with nothing.
  */
 function startBelowOf(state, ev) {
   if (ev.event !== 'session' || !isObj(ev.coordinator)) return [];
-  const row = state.parts.find((p) => p.id === ev.part)?.implementer?.effort;
-  const [asked, rowRank, chat] = [ev.startEffort, row, ev.coordinator.effort].map((e) => EFFORTS.indexOf(e));
-  if (asked === -1 || rowRank === -1 || chat === -1 || asked >= Math.min(rowRank, chat)) return [];
-  return [{ part: ev.part, startEffort: ev.startEffort, row, coordinator: ev.coordinator.effort, raiseTo: EFFORTS[Math.min(rowRank, chat)] }];
+  const { row, start } = effortsOf(state.parts.find((p) => p.id === ev.part));
+  const [asked, due, chat] = [ev.startEffort, start, ev.coordinator.effort].map(effortRank);
+  if (asked === -1 || due === -1 || chat === -1 || asked >= Math.min(due, chat)) return [];
+  return [{ part: ev.part, startEffort: ev.startEffort, row, coordinator: ev.coordinator.effort, raiseTo: EFFORTS[Math.min(due, chat)] }];
 }
 
 const CHAT_BELOW = `This chat's effort dropped since its last reading, and these rows ask for more: their parts would start below their row. Say it in the line and ask the person to put this chat back at its effort; call set_session_effort on "self" only when they ask for it ("Started" in "The next part's session" of ${PLUGIN}/skills/event/start.md).`;
@@ -2820,12 +2937,12 @@ function criticLimitsOf(state, events) {
   });
 }
 
-/** The rows above an effort that have not started, or that `started` names while at work; one opened ahead has its effort already. */
+/** The parts that start above an effort and have not started, or that `started` names while at work; one opened ahead has its effort already. */
 function rowsAbove(state, effort, started) {
   return state.parts
     .filter((p) => (p.status === 'pending' && typeof p.session?.openedBy !== 'string') || (p.status === 'working' && started.includes(p.id) && typeof p.session?.openedBy !== 'string'))
-    .filter((p) => EFFORTS.indexOf(p.implementer?.effort) > effort)
-    .map((p) => ({ part: p.id, row: p.implementer.effort }));
+    .filter((p) => effortRank(effortsOf(p).start) > effort)
+    .map((p) => ({ part: p.id, row: effortsOf(p).start }));
 }
 
 /**
@@ -2846,10 +2963,11 @@ function keepChatBelow(state, events, dropped, stamp) {
   return rows.length ? { why: CHAT_BELOW, from: kept.from, to: EFFORTS[now], since: kept.at, rows } : null;
 }
 
-const RAISE_DUE = `This part works below its approved row. Its raise is offered, never made by itself: the app waits for their click with this turn open, and until then nothing of the run is handled. Unless this turn makes it (a start's own raise, or their words ask for it), and unless get_session, read in this turn, shows the session at its row, say once, in this turn's line and in their language: «<part> works at <runs>, its row is <row>; say «raise <part>» and I ask the app, which waits for your click», with the button «Raise <part>» when the turn has a wrap_up. In a turn whose words say they are leaving, that line is the offer all the same, and no call goes; when those words ask for the raise too, write "implementer.raiseAsked": "$now" for the part, and it is offered again in their next turn. This state holds the offer ("implementer.raiseOffered"), so it is not printed again for this session and this row; without their word the part goes on as it is ("The pending raise" in ${PLUGIN}/skills/event/answer.md).`;
+const RAISE_DUE = `This part works below its approved row. Its raise is offered, never made by itself: the app waits for their click with this turn open, and until then nothing of the run is handled. Unless their words of this turn ask for it, and unless get_session, read in this turn, shows the session at its row, say once, in this turn's line and in their language: «<part> works at <runs>, its row is <row>; say «raise <part>» and I ask the app, which waits for your click», with the button «Raise <part>» when the turn has a wrap_up. In a turn whose words say they are leaving, that line is the offer all the same, and no call goes; when those words ask for the raise too, write "implementer.raiseAsked": "$now" for the part, and it is offered again in their next turn. This state holds the offer ("implementer.raiseOffered"), so it is not printed again for this session and this row; without their word the part goes on as it is ("The pending raise" in ${PLUGIN}/skills/event/answer.md).`;
 
 /**
  * `raiseDue` (2b, D-109): in a turn of the person, the current part at work in a session below its row, once per session and row.
+ * It compares with the row, though the part was let go below it (`accepted`): at the launch, its line is the offer.
  * It orders an offer and no call: a raise above this chat stops the run until they click, and the very message that
  * would bring it may be the one that says they are leaving. `applyFile` writes the offer with the state it prints it for.
  * `raiseAsked`, their word for it as they left, is not spent by an offer: a later turn of theirs brings it once more.
@@ -2864,22 +2982,25 @@ function raiseDueOf(state, events, stamp) {
     const turn = events.map((ev) => ev?.trace?.turn).find((x) => typeof x === 'string') ?? stamp;
     if (!(Date.parse(turn) > Date.parse(asked))) return null;
   } else if (part.implementer?.raiseOffered) return null;
-  const row = part.implementer?.effort;
+  const { row } = effortsOf(part);
   const runs = part.implementer?.raised?.effort ?? part.implementer?.actual?.effort;
   if (EFFORTS.indexOf(runs) === -1 || EFFORTS.indexOf(runs) >= EFFORTS.indexOf(row)) return null;
   return { part: part.id, id: part.session.id, runs, row, why: RAISE_DUE };
 }
 
 /**
- * A row whose effort went up is another raise (D-109): what was offered, or denied, for the one before it does not
- * answer it. What these same events wrote is of the new row, and stays.
+ * A row whose effort went up is another raise (D-109): what was offered, denied or let go, for the one before it does not
+ * answer it. What these same events wrote is of the new row, and stays. A session raised, by the person's word, above what
+ * they had let go takes the part with it: another session of the part starts there (D-113).
  */
 function forgetOldRaise(before, state) {
   for (const part of state.parts ?? []) {
     const old = before?.parts?.find((p) => p.id === part.id)?.implementer;
     const mine = part.implementer;
+    if (isText(mine?.accepted) && isObj(mine.raised) && mine.raised.refused !== true && effortRank(mine.raised.effort) > effortRank(effortsOf(part).start)) mine.accepted = mine.raised.effort;
     if (!isObj(old) || !isObj(mine) || EFFORTS.indexOf(old.effort) === -1 || EFFORTS.indexOf(mine.effort) <= EFFORTS.indexOf(old.effort)) continue;
     if (mine.raiseOffered === old.raiseOffered) delete mine.raiseOffered;
+    if (mine.accepted === old.accepted) delete mine.accepted;
     if (mine.raised?.refused === true && mine.raised.at === old.raised?.at) delete mine.raised.refused;
   }
 }
@@ -2965,8 +3086,11 @@ function writeAtomic(file, state) {
   fs.renameSync(tmp, file);
 }
 
-/** Apply one event, or a list of events in order, to a state file: validated once, written once. */
-export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
+/**
+ * Apply one event, or a list of events in order, to a state file: validated once, written once. With `write` false
+ * (`preview`, a dry run's table), all the same but the writing.
+ */
+export function applyFile(stateFile, eventOrList, { now = new Date(), write = true } = {}) {
   const events = Array.isArray(eventOrList) ? eventOrList : [eventOrList];
   if (events.length === 0) throw new StateError('the list of events is empty');
   let state = null;
@@ -3017,10 +3141,17 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
   refuseSilentStartWait(next, events);
   refuseLoneRefusedStart(next, events);
-  writeAtomic(stateFile, next);
+  if (write) writeAtomic(stateFile, next);
   const out = summary(next, { at: Date.parse(stamp), noBlockOfPart: events.findLast((ev) => ev.noBlock === true)?.part ?? null });
   const updated = events.some((ev) => ev.event === 'upgrade');
   if (startsPart || updated) out.eventSkill = `${updated ? EVENT_SKILL_UPDATED : ''}${EVENT_SKILL} PLUGIN is ${PLUGIN}`;
+  // A table proposed, changed or approved, or this chat read again before the launch (D-113).
+  const table = openTable(next);
+  if (table && events.some((ev) => ['propose', 'revise', 'approve', 'addendum'].includes(ev.event) || ev.coordinator !== undefined)) {
+    const needs = chatNeedsOf(next);
+    if (needs) out.chatNeeds = needs;
+    if (!table.entry.approvedAt && Array.isArray(table.entry.yesIncludes)) out.yesIncludes = table.entry.yesIncludes;
+  }
   const chain = startChainOf(next, events);
   if (chain) out.startChain = chain;
   if (below.length) out.startBelow = { why: START_BELOW, starts: below };
@@ -3031,6 +3162,7 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   if (critics.length) out.criticLimit = critics;
   const said = [...repaired.map((k) => `duplicate key kept once: ${k}`), ...[...kept].map((id) => `part ${id} stays "done": it ended at ${next.parts.find((p) => p.id === id).doneAt}, and a phase's work or a pause does not reopen it (D-107)`)];
   if (said.length) out.repaired = said;
+  if (!write) return out;
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
   const traceFile = path.join(path.dirname(stateFile), 'events.jsonl');
   try {
@@ -3050,14 +3182,15 @@ export function validateFile(stateFile, { now = new Date() } = {}) {
 
 const USAGE = `usage:
   node state.mjs apply <state.json> <event.json | - | '{...}'>
+  node state.mjs preview <state.json> <event.json | - | '{...}'>   what apply would answer; nothing is written
   node state.mjs validate <state.json>
   node state.mjs runid <plan.md> [--suffix <n>] [--part <id>]`;
 
 export function main(argv) {
   const [cmd, ...args] = argv;
   try {
-    if (cmd === 'apply' && args.length === 2) {
-      const out = applyFile(args[0], readEvent(args[1]));
+    if ((cmd === 'apply' || cmd === 'preview') && args.length === 2) {
+      const out = applyFile(args[0], readEvent(args[1]), { write: cmd === 'apply' });
       process.stdout.write(`${JSON.stringify(out)}\n`);
       return 0;
     }

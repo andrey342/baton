@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
-import { applyEvent, applyFile, atLeast, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf, loadedPluginVersion } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, effortsOf, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf, loadedPluginVersion } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -41,8 +41,10 @@ const COORD = { sessionId: 'local_coord1', model: 'opus', effort: 'high' };
 // A result's reviewer_usage for n review rounds and c Critic rounds (D-86).
 const USAGE = (n, c = 0) => [...Array.from({ length: n }, (_, k) => `r${k + 1} 0.5 USD`), ...Array.from({ length: c }, (_, k) => `c${k + 1} ?`)].join('; ');
 
+// Its table said nothing of what the yes includes, as one of 0.7: the tests delegate what they need (D-113).
 function launchedState() {
   let s = proposedState();
+  delete s.proposal.yesIncludes;
   s = applyEvent(s, { event: 'approve', words: 'sí, lanza' }, { now: '2026-12-03T10:01:00Z' });
   return applyEvent(s, {
     event: 'launch', part: 'A', startSha: { root: SHA('a') },
@@ -2959,6 +2961,195 @@ test('startBelow: a start asked for less than its row and than this chat is said
   assert.deepEqual(both.starts.map((x) => x.part), ['A', 'B']);
 });
 
+test('chatNeeds: what this chat lacks to start every implementer at its row (2, D-113)', () => {
+  // A on sonnet medium, B on opus high; the chat on opus high.
+  const table = (rows = {}, coordinator = COORD) => {
+    const { status: _s, ...state } = proposedState();
+    for (const [id, row] of Object.entries(rows)) Object.assign(partOf(state, id), row);
+    return { event: 'propose', state: { ...state, coordinator } };
+  };
+  const needs = (rows, coordinator) => applyFile(path.join(tmpDir(), 'state.json'), table(rows, coordinator), { now: new Date(NOW) }).chatNeeds;
+  const row = (model, effort) => ({ implementer: { model, effort, skills: [] } });
+  // Above in effort, in model, in both by two parts, and the chat at the rows or above.
+  assert.deepEqual(needs({ B: row('opus', 'xhigh') }), { model: null, effort: 'xhigh', parts: ['B'] });
+  assert.deepEqual(needs({ B: row('claude-fable-5-2', 'high') }), { model: 'claude-fable-5-2', effort: null, parts: ['B'] });
+  assert.deepEqual(needs({ A: row('sonnet', 'max'), B: row('fable', 'high') }), { model: 'fable', effort: 'max', parts: ['A', 'B'] });
+  assert.equal(needs({}), undefined);
+  assert.equal(needs({}, { ...COORD, model: 'claude-fable-5-2', effort: 'max' }), undefined);
+  // The highest of several; another version of the family is no difference; an effort nobody knows compares with nothing.
+  assert.equal(needs({ A: row('opus', 'xhigh'), B: row('opus', 'max') }).effort, 'max');
+  assert.equal(needs({ B: row('claude-opus-5-6', 'high') }), undefined);
+  assert.equal(needs({ B: row('opus', 'xhigh') }, { ...COORD, effort: 'unknown' }), undefined);
+  // A reviewer, a Critic and the pause worker are subagents: no ceiling.
+  assert.equal(needs({ B: { ...row('opus', 'high'), reviewer: { model: 'fable', effort: 'max' }, critic: { model: 'claude-fable-5-2', effort: 'max' } } }), undefined);
+
+  // A `revise` that lowers the row ends it; the yes prints it, and so does this chat read again, until it reaches the rows.
+  const at = (sec) => ({ now: new Date(`2026-12-03T12:00:0${sec}Z`) });
+  const file = path.join(tmpDir(), 'state.json');
+  applyFile(file, table({ B: row('opus', 'xhigh') }), at(0));
+  assert.equal(applyFile(file, { event: 'revise', parts: { B: { 'implementer.effort': 'high' } } }, at(1)).chatNeeds, undefined);
+  assert.deepEqual(applyFile(file, { event: 'revise', parts: { B: { 'implementer.effort': 'xhigh' } } }, at(2)).chatNeeds.parts, ['B']);
+  assert.deepEqual(applyFile(file, { event: 'approve', words: 'sí, lanza' }, at(3)).chatNeeds.parts, ['B']);
+  assert.equal(applyFile(file, { event: 'update', coordinator: { ...COORD, effort: 'xhigh' } }, at(4)).chatNeeds, undefined);
+  const launched = applyFile(file, { event: 'launch', part: 'A', startSha: { root: SHA('a') }, coordinator: COORD, set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, at(5));
+  assert.equal(launched.chatNeeds, undefined);
+});
+
+test('accepted: the parts the launch lets go below their row start there, and nothing raises them (2, D-113)', () => {
+  const COORD_AT = (effort) => ({ ...COORD, effort });
+  const approved = () => {
+    let s = proposedState();
+    partOf(s, 'A').implementer.effort = 'xhigh';
+    partOf(s, 'B').implementer.effort = 'xhigh';
+    return applyEvent(s, { event: 'approve', words: 'sí' }, { now: NOW });
+  };
+  const launch = (effort) => applyEvent(approved(), { event: 'launch', part: 'A', startSha: { root: SHA('a') }, coordinator: COORD_AT(effort), set: { workerRunDir: 'C:/w', 'repos.root.baseSha': SHA('a') } }, { now: NOW });
+  // The raise went in: every part at its row, and nothing written. Denied: both let go at the chat's.
+  assert.equal(partOf(launch('xhigh'), 'A').implementer.accepted, undefined);
+  assert.equal(partOf(launch('unknown'), 'A').implementer.accepted, undefined);
+  const s = launch('high');
+  assert.deepEqual(s.parts.map((p) => p.implementer.accepted), ['high', 'high']);
+  assert.deepEqual(effortsOf(partOf(s, 'B')), { row: 'xhigh', start: 'high' });
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+
+  // startBelow compares with it: asked at it, with this chat raised since, is no lapse; asked below it is, up to it.
+  const start = (startEffort, effort) => ({ event: 'session', part: 'A', session: { id: 'local_a', name: 'baton-demo-a' }, actual: { model: 'claude-sonnet-5-6', effort: startEffort }, sent: 1, startEffort, coordinator: COORD_AT(effort), trace: { start: 'start_session' } });
+  assert.equal(applyTo(s, start('high', 'xhigh')).startBelow, undefined);
+  assert.deepEqual(applyTo(s, start('medium', 'xhigh')).startBelow.starts, [{ part: 'A', startEffort: 'medium', row: 'xhigh', coordinator: 'xhigh', raiseTo: 'high' }]);
+  assert.match(applyTo(s, start('medium', 'xhigh')).startBelow.why, /A row still above that stays there: its raise is made only when the person asks for it/);
+  // chatBelow too: this chat at what they let go is no drop below it; under it, it is.
+  const was = structuredClone(s);
+  was.coordinator.effort = 'xhigh';
+  assert.equal(applyTo(was, start('high', 'high')).chatBelow, undefined);
+  assert.deepEqual(applyTo(was, start('medium', 'medium')).chatBelow.rows, [{ part: 'A', row: 'high' }, { part: 'B', row: 'high' }]);
+  // startChain: a live session is set to it, whoever is in the turn.
+  const refused = (more = {}) => ({ event: 'update', part: 'A', trace: { start: 'refused' }, ...more, set: { status: 'waiting', waiting: { kind: 'start', part: 'A', taskId: null } } });
+  const live = (state, more) => applyTo(state, refused(more)).startChain.steps.find((x) => x.startsWith('(3)'));
+  for (const more of [{}, { person: 'sigue' }]) assert.match(live(s, more), /approved implementer row \(its effort high, as the person let it go\), never above this chat/);
+  assert.match(live(launch('xhigh')), /approved implementer row, never above this chat/);
+
+  // The raise is offered against the row, once.
+  const file = fileOf(applyEvent(s, start('high', 'high'), { now: NOW }));
+  const mine = (sec, more = {}) => applyFile(file, { event: 'update', person: 'sigue', trace: { origin: 'person', turn: `2026-12-03T12:00:0${sec}Z` }, ...more }, { now: new Date(`2026-12-03T12:00:0${sec}Z`) }).raiseDue;
+  assert.deepEqual([mine(0).runs, mine(1)], ['high', undefined]);
+  const impl = () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'A').implementer;
+  // Denied, it stays; raised by their word, another session of the part starts there; a row that goes up forgets it.
+  mine(2, { parts: { A: { 'implementer.raised': { effort: 'high', at: '$now', refused: true } } } });
+  assert.equal(effortsOf({ implementer: impl() }).start, 'high');
+  mine(3, { parts: { A: { 'implementer.raised': { effort: 'xhigh', at: '$now' } } } });
+  assert.equal(effortsOf({ implementer: impl() }).start, 'xhigh');
+  mine(4, { parts: { B: { 'implementer.effort': 'max' } } });
+  assert.equal(partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B').implementer.accepted, undefined);
+  assert.throws(() => mine(5, { parts: { B: { 'implementer.accepted': 3 } } }), (e) => /implementer\.accepted: the effort, below its row, that the person let the part start at.*"The ceiling" in \S+\/prompts\/models\.md/.test(e.errors.join('\n')));
+});
+
+test('yesIncludes: what the yes delegates, and what it writes (5, D-113)', () => {
+  const FIVE = ['next-part', 'plan-pause', 'machine-environment', 'subagent-implementer', 'usage-limit-wake'];
+  // B has a pause before it that asks nothing, and one inside that asks a step.
+  const base = (over = {}) => {
+    const { status: _s, proposal: _p, ...state } = proposedState();
+    Object.assign(partOf(state, 'B'), { pauseBefore: true, pauseStep: null, pauses: [{ before: 'B.2', text: 'look', step: 'look at the page' }] });
+    return { ...state, ...over };
+  };
+  const at = (sec) => ({ now: new Date(`2026-12-03T12:00:0${sec}Z`) });
+  const propose = (over, more = {}) => {
+    const file = path.join(tmpDir(), 'state.json');
+    return { file, out: applyFile(file, { event: 'propose', state: base(over), ...more }, at(0)) };
+  };
+  const rows = (x) => (x.yesIncludes ?? []).map((d) => d.row);
+  const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const delegated = (row, more = {}) => ({ row, scope: 'x', at: NOW, words: 'sí', ...more });
+  const five = propose();
+  assert.deepEqual(rows(five.out), FIVE);
+  assert.deepEqual(five.out.yesIncludes[1], { row: 'plan-pause', scope: 'the pauses that ask no step of the person: before B', pauses: ['B'] });
+  assert.deepEqual(read(five.file).proposal.yesIncludes, five.out.yesIncludes);
+  // Without what the profile delegates, allows, never delegates or always asks.
+  for (const row of FIVE) {
+    const left = FIVE.filter((r) => r !== row);
+    for (const authority of [{ delegated: [delegated(row, { from: 'profile' })] }, { allow: [row] }, { neverDelegate: [row] }, { alwaysAsk: [row] }, { declined: [{ row, at: NOW, words: 'no' }] }]) assert.deepEqual(rows(propose({ authority }).out), left, `${row}: ${JSON.stringify(authority)}`);
+  }
+  // Every row handed over covers the three that need no name.
+  assert.deepEqual(rows(propose({ authority: { delegated: [delegated('*')] } }).out), ['subagent-implementer', 'usage-limit-wake']);
+  // Nothing to delegate where the plan never meets it: no such pause, a prep pause, one session for the plan, one part.
+  const without = (change) => { const s = base(); change(s); return rows(propose(s).out); };
+  assert.ok(!without((s) => { partOf(s, 'B').pauseStep = 'choose'; }).includes('plan-pause'));
+  assert.ok(!without((s) => { partOf(s, 'B').prep = { steps: [{ text: 'sign in', expires: false, doneAt: null }] }; }).includes('plan-pause'));
+  assert.ok(!without((s) => { s.sessions = 'per-plan'; }).includes('next-part'));
+  assert.ok(!without((s) => { s.parts.pop(); }).includes('next-part'));
+
+  // The yes writes them, each with its scope and the words; one of neverDelegate is not among them, so it passes.
+  const yes = (file, sec = 5) => { applyFile(file, { event: 'approve', words: 'sí, lanza' }, at(sec)); return read(file); };
+  let s = yes(five.file);
+  assert.deepEqual(s.authority.delegated, five.out.yesIncludes.map((d) => ({ ...d, at: '2026-12-03T12:00:05Z', words: 'sí, lanza' })));
+  assert.equal(nextPartDelegated(s), true);
+  assert.deepEqual(yes(propose({ authority: { neverDelegate: ['machine-environment'] } }).file).authority.delegated.map((d) => d.row), FIVE.filter((r) => r !== 'machine-environment'));
+  // A yes to a dry run's table: proposed and approved at once, with the same.
+  const both = propose({}, { words: 'sí' });
+  assert.equal(both.out.yesIncludes, undefined);
+  assert.deepEqual(read(both.file).authority.delegated.map((d) => [d.row, d.words]), FIVE.map((r) => [r, 'sí']));
+
+  // What the person takes out stays out, of this table, of the next ones and of the yes; one pause goes alone.
+  const { file } = propose();
+  const gone = { row: 'subagent-implementer', at: '$now', words: 'sin subagente' };
+  assert.deepEqual(rows(applyFile(file, { event: 'revise', push: { 'authority.declined': gone } }, at(1))), FIVE.filter((r) => r !== 'subagent-implementer'));
+  assert.ok(!rows(applyFile(file, { event: 'revise', parts: { B: { 'implementer.effort': 'medium' } } }, at(2))).includes('subagent-implementer'));
+  assert.ok(!rows(applyFile(file, { event: 'propose', state: base() }, at(3))).includes('subagent-implementer'));
+  assert.ok(!rows(applyFile(file, { event: 'update', push: { 'authority.declined': { row: 'plan-pause', pause: 'B', at: '$now', words: 'pregúntame antes de B' } } }, at(4))).includes('plan-pause'));
+  assert.deepEqual(yes(file).authority.delegated.map((d) => d.row), ['next-part', 'machine-environment', 'usage-limit-wake']);
+  for (const bad of [{ row: 'next-part' }, { row: 'next-part', at: '$now', words: 'x', pause: 'B' }]) assert.throws(() => applyFile(propose().file, { event: 'revise', push: { 'authority.declined': bad } }, at(1)), (e) => /authority\.declined\[0\]: must be \{ "row", "at": "\$now", "words" \}.*"What the yes includes" in \S+\/skills\/run\/SKILL\.md/.test(e.errors.join('\n')));
+  // Only the script writes the list.
+  assert.throws(() => applyFile(propose().file, { event: 'revise', set: { 'proposal.yesIncludes': [] } }, at(1)), /yesIncludes/);
+
+  // A table of 0.7 said nothing of it: its yes writes nothing.
+  s = { ...proposedState(), pluginVersion: '0.7.0' };
+  delete s.proposal.yesIncludes;
+  const old = fileOf(s);
+  applyFile(old, { event: 'update', coordinator: COORD }, at(1));
+  assert.equal(yes(old).authority?.delegated, undefined);
+});
+
+test('an addendum\'s table prints chatNeeds and yesIncludes for its parts, and its yes writes them (D-113)', () => {
+  const at = (sec) => ({ now: new Date(`2026-12-03T23:00:0${sec}Z`) });
+  const part = (id, more = {}) => ({ id, title: id, repos: ['root'], implementer: { model: 'opus', effort: 'xhigh' }, reviewer: { model: 'opus', effort: 'high' }, critic: null, ...more });
+  const event = { event: 'addendum', sheet: 'docs/plans/x-addendum.md', hash: SHA('d'), addParts: [part('X'), part('Y', { pauseBefore: true, pauseStep: null })], coordinator: COORD };
+  const file = fileOf(deliveredState());
+  const out = applyFile(file, event, at(0));
+  assert.deepEqual(out.chatNeeds, { model: null, effort: 'xhigh', parts: ['X', 'Y'] });
+  assert.deepEqual(out.yesIncludes.map((d) => d.row), ['next-part', 'plan-pause', 'machine-environment', 'subagent-implementer', 'usage-limit-wake']);
+  assert.ok(!applyFile(file, { event: 'update', push: { 'authority.declined': { row: 'machine-environment', at: '$now', words: 'no' } } }, at(1)).yesIncludes?.some((d) => d.row === 'machine-environment'));
+  applyFile(file, { event: 'addendum', words: 'sí' }, at(2));
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(read().authority.delegated.map((d) => [d.row, d.words]), [['next-part', 'sí'], ['plan-pause', 'sí'], ['subagent-implementer', 'sí'], ['usage-limit-wake', 'sí']]);
+  // Its launch lets its parts go at this chat's effort, and touches no part of the plan.
+  applyFile(file, { event: 'reopen', kind: 'addendum', words: 'sí', startSha: { root: SHA('b') }, coordinator: COORD }, at(3));
+  assert.deepEqual(read().parts.map((p) => [p.id, p.implementer.accepted ?? null]).slice(-2), [['X', 'high'], ['Y', 'high']]);
+  assert.ok(read().parts.slice(0, -2).every((p) => p.implementer.accepted === undefined));
+
+  // After a plan whose yes named its pauses, the addendum's are its own; what stands is not asked again.
+  const s = deliveredState();
+  s.authority = { delegated: [{ row: 'plan-pause', scope: 'the pauses that ask no step of the person: before B', pauses: ['B'], at: NOW, words: 'sí' }, { row: 'next-part', scope: 'x', at: NOW, words: 'sí' }] };
+  const inc = applyTo(s, event, '2026-12-03T23:00:00Z').yesIncludes;
+  assert.deepEqual(inc.map((d) => d.row), ['plan-pause', 'machine-environment', 'subagent-implementer', 'usage-limit-wake']);
+  assert.deepEqual(inc[0].pauses, ['Y']);
+});
+
+test('preview answers what apply would, and writes nothing (D-113)', () => {
+  const file = path.join(tmpDir(), 'state.json');
+  const { status: _s, ...state } = proposedState();
+  partOf(state, 'B').implementer.effort = 'xhigh';
+  const event = { event: 'propose', state };
+  const out = applyFile(file, event, { now: new Date(NOW), write: false });
+  assert.equal(fs.existsSync(file), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), []);
+  assert.deepEqual(out, applyFile(file, event, { now: new Date(NOW) }));
+  assert.ok(out.chatNeeds && out.yesIncludes);
+  const before = fs.readFileSync(file, 'utf8');
+  const cli = spawnSync(process.execPath, [script, 'preview', file, JSON.stringify({ event: 'revise', parts: { B: { 'implementer.effort': 'high' } } })], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(JSON.parse(cli.stdout).chatNeeds, undefined);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
 test('archiveDue: the sessions due and not archived, by session, after every apply (5, D-103)', () => {
   // Four parts, each done in its own session but the last, at work; `held` gives another holder of a session.
   const base = (extra = {}) => {
@@ -3283,9 +3474,8 @@ test('with next-part delegated, an automated turn offers the live session before
   assert.match(steps[2], /^\(2\) the card, only when no session took it, and unless the app refused the card itself/);
   for (const ev of [REFUSED, R1_WRITE]) assert.throws(() => applyTo(delegate(r1State(), 'next-part'), ev, R1_AT), (e) => /\(3\)[\s\S]*\n\(2\)[\s\S]*\n\(4\)/.test(e.errors.join('\n')), JSON.stringify(ev.set));
   assert.match(steps[1], /set_session_title to "baton · <plan title> · FIX-2" when the session's label says "\(title set by an agent\)"/);
-  // The model: what an automated turn may set without asking anyone.
-  assert.match(steps[1], /to this chat's own model id or a cheaper family alone \(any other asks the person, and the run waits\)/);
-  assert.ok(!applyTo(by061(r1State()), mine, R1_AT).startChain.steps[2].includes('asks the person'));
+  // What any turn may set without asking anyone, the person's too: no turn raises above this chat on its own (D-113).
+  for (const step of [steps[1], applyTo(by061(r1State()), mine, R1_AT).startChain.steps[2]]) assert.match(step, /approved implementer row, never above this chat.*to this chat's own model id or a cheaper family alone \(any other asks the person, and the run waits\)/);
   // No part to name: words, never "null".
   assert.throws(() => applyTo({ ...deliveredState(), current: null }, { event: 'update', set: { waiting: { kind: 'start', taskId: null } } }, LATER2), (e) => /Part <part> has not started/.test(e.errors.join('\n')) && !/\bnull has/.test(e.errors.join('\n')));
 });
