@@ -778,7 +778,7 @@ test('the week\'s wake: set at the launch, put back at a part\'s change, cancell
   const limit = texts['limit.md'];
   assert.match(read('skills/run/SKILL.md'), /with `usage-limit-wake` delegated, "The week's wake" in `skills\/event\/limit\.md`/);
   // A wait's is the week's, so taking the run up swaps none; one whose turn was cut is taken out (critic of 0.8, F-5, F-8).
-  assert.match(limit, /and its wake, which is "The week's wake", with `"early": true`, and stays when they take the run up/);
+  assert.match(limit, /its row and its wake, as in any pause above, but with `"early": true`; the push/);
   assert.match(limit, /a wake still `scheduled` there is one whose turn the limit cut, and goes `cancelled`/);
   assert.match(read('skills/run/SKILL.md'), /and ends \(a `per-plan` run, none: at the wake each part goes down "When the app will not start it"/);
   const wake = limit.split("## The week's wake")[1].split('\n## ')[0];
