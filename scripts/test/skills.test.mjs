@@ -533,6 +533,8 @@ test('a subagent of this chat is a session without a window: one call per piece 
   // Its shell keeps no folder, which rule 5 counts on: the exception, for its own gates and for those of its reviewers.
   assert.match(call, /Your shell goes back to that chat's folder after every call\. So, an exception to rule 5, each gate, install, step or `claude -p`, those of your own folder too, runs as `cd "<its folder>" && <the command>`, in one call[^\n]*the prompt of each reviewer, Critic and auditor of yours gives every gate with its folder/);
   assert.match(read('prompts/implementer.md'), /do not join the `cd` to the gate, end with `status: question`/);
+  // The app tells a subagent to write no report file, and baton reads nothing else.
+  assert.match(call, /The files that `implementer\.md` names \(results, reviews\) are the work itself, which that chat reads from disk, not a report to it: write them/);
   const notice = text.split('## Its notice and its messages')[1].split('\n## ')[0];
   for (const said of ['by `done.md` whole', 'Any other is no subagent of the run, or one whose work is decided: the quiet writes', '**With a word of the person in the same turn**, what they ask goes first', '`noBlock: true`', 'waits for that review to return']) assert.ok(notice.includes(said), said);
   const cut = text.split('## After a cut')[1];
