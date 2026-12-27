@@ -49,7 +49,7 @@ export const CLOSE_STEP_STATUSES = ['pending', 'working', 'done', 'skipped'];
 export const REPLICA_STATES = ['none', 'sent', 'green', 'red', 'failed'];
 // What `delivery.mjs checks` says of a pull request's CI (its CHECK_STATES).
 const CHECK_STATES = ['unavailable', 'fail', 'pending', 'pass', 'none', 'error'];
-// A resource's holder that is not a part: the pause worker, in the foreground of the coordinator's turn (D-95).
+// A resource's holder that is not a part: the pause worker, until its answer is decided (D-95, D-114).
 export const WORKER = 'worker';
 // What the event field `lock` does with a resource (D-95): the worker takes and releases its own; a part
 // lends what it holds to the worker while it is stopped at a pause inside it, and recovers it.
@@ -891,7 +891,7 @@ function checkTabs(state, ids, errors) {
  * The run's resources and who holds them (D11 of 0.3, D-95). `resources` is the profile's, copied by the
  * proposal: `{ "<name>": "exclusive" | ["<item>", …] }`, a list being a pool. A part's `uses` names some
  * of them. `locks` is `{ "<name>": [{ holder, item, at, lent }] }`: the holder a part (from its start to
- * its done) or "worker" (the pause worker, within the coordinator's turn); `item` the pool's item it got,
+ * its done) or "worker" (the pause worker, until its answer is decided); `item` the pool's item it got,
  * null for an exclusive resource; `lent` null, or `{ to: "worker", pause, at }` while the part, stopped at
  * a pause inside it, lends it to the worker.
  */
@@ -948,10 +948,13 @@ function checkLocks(state, errors) {
       if (h.holder === WORKER || !part) { errors.push(`${hat}.lent: only a part lends what it holds, to the worker`); return; }
       if (!isObj(l) || l.to !== WORKER || typeof l.pause !== 'string' || typeof l.at !== 'string') { errors.push(`${hat}.lent: { to: "${WORKER}", pause, at }`); return; }
       if (!(Array.isArray(part.pauses) && part.pauses.some((p) => isObj(p) && p.before === l.pause))) errors.push(`${hat}.lent.pause: "${l.pause}" is not a pause inside part ${part.id}`);
-      if (state.current !== part.id || part.status !== 'working') errors.push(`${hat}.lent: lent while part ${part.id} is the part at work, stopped at its pause ${l.pause}`);
+      // With its answer awaited the worker may be at work past the turn that lent it, and the run be paused, or ask something else, meanwhile (D-114).
+      const awaited = isObj(state.pauseWorker?.call) && ['paused', 'waiting'].includes(state.status);
+      if (state.current !== part.id || !(part.status === 'working' || (awaited && part.status === 'paused'))) errors.push(`${hat}.lent: lent while part ${part.id} is the part at work, stopped at its pause ${l.pause}`);
+      if (awaited) return;
       const w = state.waiting;
       if (state.status === 'waiting') {
-        if (!(isObj(w) && w.kind === 'pause' && w.part === part.id && w.inside === l.pause)) errors.push(`${hat}.lent: the run waits on something other than part ${part.id}'s pause ${l.pause}; the worker's loan ends with the worker, in the turn that lent it (D-95)`);
+        if (!(isObj(w) && w.kind === 'pause' && w.part === part.id && w.inside === l.pause)) errors.push(`${hat}.lent: the run waits on something other than part ${part.id}'s pause ${l.pause}; the worker's loan ends with its answer (D-95)`);
       } else if (state.status !== 'running' && state.status !== 'reopened') errors.push(`${hat}.lent: a run "${state.status}" lends nothing; the part recovers ${name} when the worker ends (D-95)`);
     });
   }
@@ -1037,6 +1040,9 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     // The pause worker's approved row (L10, D-89). `worker` is the one session of a 0.2 state, never this.
     const w = state.pauseWorker;
     if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort }, the one the table recommended and the proposal wrote (D-89, D-97)');
+    // Its call, while the answer is awaited: the app may give it in a later turn, as a notice (D-114).
+    const call = isObj(w) ? w.call ?? null : null;
+    if (call !== null && (!isObj(call) || (call.id !== null && !isText(call.id)) || typeof call.at !== 'string' || !TIME_RE.test(call.at) || !isText(call.for))) errors.push('pauseWorker.call: { id, at, for }: the id the Agent call gave (null until it is written), when it was made, in UTC, and what goes on with its answer; null once that is decided (D-114)');
     if (state.worker !== undefined) errors.push('worker: the one session of a 0.2 state (version 1); the pause worker\'s row is pauseWorker (D-89)');
     checkDelegated(state, errors);
   }
@@ -1366,11 +1372,15 @@ function retireSession(part, before) {
  * What was said of the session a part lost is not its next one's (D-109, D-116): the counts of its silence, its raise
  * and what it attended of the inbox, which the next one reads from entry 1. A part already `done` keeps its raise and
  * `inbox`: the session of its delivery or its close takes its id, does no work of the part, and reads only what is
- * written after its start. So an entry that went to the one before it and that nobody attended is to send again.
+ * written after its start. So an entry that went to the one before it and that nobody attended is to send again; so too
+ * one that a lost subagent of the phase got in its prompt (`subagent.read`), and none of those before it.
  */
 function forgetSession(part) {
   for (const k of ['monitorWait', 'noBlock', 'inboxMessaged']) delete part[k];
-  if (part.status === 'done') return;
+  if (part.status === 'done') {
+    if (isCount(part.subagent?.read)) part.inbox = part.subagent.read;
+    return;
+  }
   delete part.inbox;
   if (isObj(part.implementer)) for (const k of ['raised', 'raiseOffered']) delete part.implementer[k];
 }
@@ -1637,7 +1647,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   }
 
   // The work of a phase that is over leaves with its subagent: what follows may find a session (D-114).
-  if (phaseMoves(state, ev)) for (const p of s.parts) if (isObj(p) && p.id === state.current) delete p.subagent;
+  if (phaseMoves(state, ev)) for (const p of s.parts) if (isObj(p) && p.id === state.current) { needsItsId(p); delete p.subagent; }
 
   if (ev.event === 'session') {
     const part = findPart(s, ev.part, 'session');
@@ -1743,6 +1753,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     let usage = null;
     if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0, auditRounds: isCount(ev.auditRounds) ? ev.auditRounds : null });
     else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
+    needsItsId(part);
     // What the coordinator's own two calls of batches.mjs answered (11, D-103), required from 0.6.1 on.
     const checks = checkDoneChecks(ev, part.id, atLeast(s.pluginVersion, '0.6.1'));
     newPartFields(part);
@@ -2018,16 +2029,16 @@ function atWorkPart(s, ev, field) {
 
 /** `subagent` in a part (1f, D-114): the background call of this chat that does it, or its phase's work, or null. */
 function checkSubagent(sub, label, errors) {
-  if (!isObj(sub) || (sub.id !== null && !isText(sub.id)) || typeof sub.step !== 'string' || !SUBAGENT_STEP_RE.test(sub.step) || typeof sub.at !== 'string' || !TIME_RE.test(sub.at)) {
-    errors.push(`${label}: { id, step, at }: the id the Agent call gave (null until it is written), what it does (${SUBAGENT_STEPS.join(', ')}; "steps <step>" for one of the close), and when it was launched, in UTC (D-114)`);
+  if (!isObj(sub) || (sub.id !== null && !isText(sub.id)) || typeof sub.step !== 'string' || !SUBAGENT_STEP_RE.test(sub.step) || typeof sub.at !== 'string' || !TIME_RE.test(sub.at) || (sub.read !== undefined && !isCount(sub.read))) {
+    errors.push(`${label}: { id, step, at }: the id the Agent call gave (null until it is written), what it does (${SUBAGENT_STEPS.join(', ')}; "steps <step>" for one of the close), and when it was launched, in UTC (D-114); the script adds "read", the last entry of the inbox attended before its prompt took the rest`);
   }
 }
 
 /**
  * `subagent`, with `part` (1f, D-114): a background call of this chat that does what a session would, a part or the work
- * of the phase that the last one done does. `{ step }` goes before the call, and leaves `id` null; `{ id }` after it,
- * with the id the call gave; `null` gives it up. A cut between the first two leaves a null `id`, which says to look
- * whether the call went out. Over an id another goes only with `gone`, the app's words when it cannot reach that one:
+ * of the phase that the last one done does. `{}` goes before the call, and leaves `id` null and the `step` this script
+ * works out; `{ id }` after it, with the id the call gave; `null` gives it up. A cut between the first two leaves a null
+ * `id`, which says to look whether the call went out. Over an id another goes only with `gone`, the app's words when it cannot reach that one:
  * two at once would commit on the same branch, and a message to it resumes it. The part's `done`, the end of the phase
  * and the end of a step of the close take it out.
  * A subagent has no inbox (D-116): it reads a message between two calls. What a session before it left unread goes in
@@ -2038,27 +2049,28 @@ function applySubagent(s, ev, now) {
   const [given, at] = [ev.subagent, isObj(part.subagent) ? part.subagent : null];
   // One that is lost or given up leaves what it was told as unsaid, as a session does.
   if (given === null) { if (at) forgetSession(part); delete part.subagent; return; }
-  if (!isObj(given)) throw new StateError('"subagent" is { "step" } before the Agent call, { "id" } after it, or null when it is given up ("The call" in subagent.md)');
-  if (given.step === undefined) {
+  if (!isObj(given) || Object.keys(given).some((k) => !['id', 'gone'].includes(k))) throw new StateError(`"subagent" is {} before the Agent call, { "id" } after it, { "gone" } for another in its place, or null when it is given up, not ${JSON.stringify(given)}: its "step" is the script's to write ("The call" in ${PLUGIN}/skills/event/subagent.md)`);
+  if (given.id !== undefined) {
     if (!isText(given.id)) throw new StateError('"subagent": { "id" } is the id the Agent call gave, as text');
-    if (!at) throw new StateError(`part ${part.id} has no subagent: "subagent": { "step" } goes before the Agent call, and its "id" after it`);
+    if (!at) throw new StateError(`part ${part.id} has no subagent: "subagent": {} goes before the Agent call, and its "id" after it`);
     if (at.id !== null && at.id !== given.id) throw new StateError(`part ${part.id} already has the subagent ${at.id} on "${at.step}", and never two at once`);
     at.id = given.id;
   } else {
     const closing = part.status === 'done';
     if (closing ? !(phaseOn(s) && part.id === s.current) : !['working', 'paused'].includes(part.status)) throw new StateError(`part ${part.id} is "${part.status}": a subagent does a part at work (its "next" goes first), or the phase ("closing.phase") that the last part done does`);
-    const step = subagentStep(s, part);
-    if (given.step !== step) throw new StateError(`"subagent": { "step": ${JSON.stringify(given.step)} }: here it is "${step}", ${closing ? 'the work of the phase that is on' : 'the part whole, its reviews in it'} ("The call" in ${PLUGIN}/skills/event/subagent.md)`);
     if (!closing && sessionIdOf(part) !== null) throw new StateError(`part ${part.id} has its session (${sessionIdOf(part)}), and two on one part would commit on the same branch: a session that is gone is cleared first, "session" event with "session": { "name", "id": null }`);
     if (at && at.id !== null && !isText(given.gone)) throw new StateError(`part ${part.id} already has the subagent ${at.id} on "${at.step}": a message to that id resumes it, at work or ended. Only when the app says that it does not exist, or refuses the message twice with nothing of it at work ("Its notice and its messages" in ${PLUGIN}/skills/event/subagent.md), does another take the work, with "gone": "<the app's words>"`);
     if (at && isText(given.gone)) forgetSession(part);
-    part.subagent = { id: given.id ?? null, step, at: now };
+    part.subagent = { id: null, step: subagentStep(s, part), at: now };
     if (!closing && !part.startedAt) part.startedAt = now;
   }
   const { id } = part.subagent;
   // Kept for the cost of the part (usage.mjs), which holds those it started too.
   if (id !== null) part.subagentIds = [...new Set([...(part.subagentIds ?? []), id])];
-  if (id !== null && (part.inboxSent ?? 0) > (part.inbox ?? 0)) part.inbox = part.inboxSent;
+  if (id !== null && (part.inboxSent ?? 0) > (part.inbox ?? 0)) {
+    part.subagent.read = part.inbox ?? 0;
+    part.inbox = part.inboxSent;
+  }
 }
 
 /** What a subagent of this chat does for a part: the part whole, or the work of the phase that is on, by its message. */
@@ -2066,6 +2078,11 @@ function subagentStep(state, part) {
   if (part?.status !== 'done') return 'part';
   const { phase, steps } = state.closing ?? {};
   return phase === 'steps' ? `steps ${(Array.isArray(steps) ? steps : []).find((x) => isObj(x) && x.status === 'working')?.step}` : phase;
+}
+
+/** The work of a subagent is not over while the state lacks its id: `usage.mjs` would count it as this chat's own (D-114). */
+function needsItsId(part) {
+  if (isObj(part.subagent) && part.subagent.id === null) throw new StateError(`part ${part.id}: its work was a subagent's of this chat whose id the state lacks, and its cost would be this chat's. First in this list, an "update" with "part": "${part.id}" and "subagent": { "id": "<the id of its notice>" }; with no notice at hand, \`cli-review.mjs calls\` gives it, and when it finds none, "subagent": null ("After a cut" in ${PLUGIN}/skills/event/subagent.md)`);
 }
 
 /** Why no session takes a part, or is about to: a subagent of this chat has it (D-114). */
@@ -2727,6 +2744,8 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     // A turn end with no result that nobody has asked about yet (D-109).
     ...(asking ? { noBlock: noBlockOf(state, asking, at) } : {}),
     ...(inboxUnreadOf(state).length ? { inboxUnread: inboxUnreadOf(state) } : {}),
+    // The pause worker's call whose answer is not decided yet: it may come in a later turn, as a notice (D-114).
+    ...(isObj(state.pauseWorker?.call) ? { pauseWorkerCall: { ...state.pauseWorker.call, next: `the pause worker's answer is awaited, and nothing that "for" names goes on without it. Its notice is that answer; no second call is made. The write that decides it carries "set": { "pauseWorker.call": null } ("The pause worker's call" in ${PLUGIN}/skills/event/stops.md)` } } : {}),
     // Checks still running at the last look, and red ones the person has not answered (3, D-111).
     ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
     ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer goes in "ciAnswered", the repos it is for' } } : {}),
@@ -2925,7 +2944,7 @@ function startsPartOf(ev, partId) {
   if (!isObj(ev) || ev.part !== partId) return false;
   const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
   if (start === 'refused') return false;
-  if (start === 'subagent' || isText(ev.subagent?.step)) return true;
+  if (start === 'subagent' || (isObj(ev.subagent) && ev.subagent.id === undefined)) return true;
   if (ev.event === 'session') return isObj(ev.session) && Boolean(ev.session.id);
   return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
 }
@@ -2949,11 +2968,20 @@ function closingStart(state, partId) {
 /** Whether these events come from a turn of the person: their word in it, or the origin its trace gives. */
 const personTurn = (events) => events.some((ev) => isObj(ev) && (ev.person !== undefined || ev.trace?.origin === 'person'));
 
+/** Whether these events take the subagent of a part out: `"subagent": null`. */
+const takesOut = (events, partId) => events.some((ev) => isObj(ev) && ev.part === partId && ev.subagent === null);
+
+/**
+ * Whether the app refused the subagent's own call: it is taken out in the events that write the wait for a start, the card
+ * or the question of step 4. Taken out alone, it is «Stop it and start again», and its work goes down the whole chain.
+ */
+const callRefused = (state, partId, events) => takesOut(events, partId) && lastStartWait(state, events) !== -1;
+
 // The chain of a part with no session (D-81; its order, D-114), with the numbers of its section: (1) is the start itself.
 // `below` is this chat's effort when it is under the part's: then (1) is not tried, since the app would refuse it. With
 // `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing. With
 // `subagent-implementer` in the yes nothing waits for a click: (3) ends the chain, and (4) is of a run without it, or of a
-// subagent whose own call the app refused, given up in these events.
+// subagent whose own call the app refused (`callRefused`).
 function startChainSteps(state, partId, events, below = null) {
   const part = partId ?? '<part>';
   const closing = closingStart(state, partId);
@@ -2962,7 +2990,7 @@ function startChainSteps(state, partId, events, below = null) {
   const session = closing
     ? `the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat's { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" } (a question of another part keeps its "status" and its "waiting")`
     : 'the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat\'s { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting for this start, "set" { "status": "running", "waiting": null }';
-  const givenUp = events.some((ev) => isObj(ev) && ev.part === partId && ev.subagent === null);
+  const givenUp = callRefused(state, partId, events);
   const inChat = rowDelegated(state, SUBAGENT_IMPLEMENTER) && !givenUp;
   return [
     (state.status === 'paused' ? 'The run is still "paused": the "set" of the step that is taken also carries "paused": null, with the rest of step 3 of "Resuming a paused run" in PLUGIN/skills/event/resume.md. '.replace('PLUGIN', PLUGIN) : '')
@@ -2973,7 +3001,7 @@ function startChainSteps(state, partId, events, below = null) {
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
       + ` Then ${session}; with it, set_session_title to "baton · <plan title> · ${closing ? '<final, ci, steps or close>' : part}" when the session's label says "(title set by an agent)";`,
     ...(inChat ? [
-      `(3) no session at the row: the ${what} is done in a subagent of this chat, in the background, as the yes that names "subagent-implementer" covers ("The call" in ${PLUGIN}/skills/event/subagent.md). STATE "update" with "part": "${part}", "subagent": { "step": "${subagentStep(state, state.parts.find((p) => p.id === partId))}" }, "trace": { "start": "subagent" } and, when the run was waiting for this start, "set" { "status": "${closing ? 'closing' : 'running'}", "waiting": null }; then the Agent call with "run_in_background": true; then "subagent": { "id": "<the id it gave>" }; and a push notification that says the ${what} is done in this chat and that nothing is asked of the person. No card, no question, and no start below the row.`,
+      `(3) no session at the row: the ${what} is done in a subagent of this chat, in the background, as the yes that names "subagent-implementer" covers ("The call" in ${PLUGIN}/skills/event/subagent.md). STATE "update" with "part": "${part}", "subagent": {}, "trace": { "start": "subagent" } and, when the run was waiting for this start, "set" { "status": "${closing ? 'closing' : 'running'}", "waiting": null }; then the Agent call, with "run_in_background": true where the tool takes it; then "subagent": { "id": "<the id it gave>" }; and a push notification that says the ${what} is done in this chat and that nothing is asked of the person. No card, no question, and no start below the row.`,
     ] : [
       `(4) no session at the row, and ${givenUp ? 'the app refused the subagent\'s call too' : 'no yes for a subagent ("subagent-implementer")'}, each only when the one before it does not go: `
         + (below ? `(a) start_session at this chat's effort, ${below}, written as any start, whose raise is offered later; ` : '')
@@ -3009,11 +3037,13 @@ function liveCandidates(state) {
  * The start that this chat cannot ask for at the part's effort (1f, D-114): the current part at work, or the phase's, has no
  * session yet, and this chat's effort, as the state has it after these events, is below what it starts at. Null otherwise.
  */
-function startBelowChat(state) {
+function startBelowChat(state, events) {
   const part = GOES_ON.includes(state.status) ? state.parts.find((p) => p.id === state.current) : null;
   if (!part || sessionIdOf(part) !== null || isObj(part.subagent)) return null;
-  // One that ran with no session of its own in 0.7 (a subagent, in the foreground) has its start and no `session`.
-  if (phaseOn(state) ? !isObj(part.session) : part.status !== 'working' || (part.startedAt && !isObj(part.session))) return null;
+  // One that ran with no session of its own in 0.7 (a subagent, in the foreground) has its start and no `session`. One
+  // whose subagent these events take out has neither, and starts again.
+  const ran = !isObj(part.session) && !takesOut(events, part.id);
+  if (phaseOn(state) ? ran : part.status !== 'working' || (part.startedAt && ran)) return null;
   const chat = state.coordinator?.effort;
   return effortRank(chat) !== -1 && effortRank(chat) < effortRank(effortsOf(part).start) ? { part: part.id, below: chat } : null;
 }
@@ -3030,7 +3060,7 @@ function startBelowChat(state) {
 function startChainOf(state, events) {
   if (state.version !== 2) return null;
   const waiting = isObj(state.waiting) ? state.waiting : null;
-  const carded = Boolean(waiting?.taskId) && !rowDelegated(state, SUBAGENT_IMPLEMENTER);
+  const carded = Boolean(waiting?.taskId) && (!rowDelegated(state, SUBAGENT_IMPLEMENTER) || callRefused(state, waiting.part ?? state.current, events));
   if (events.some(writesWaiting) && waiting && (waiting.kind !== 'start' || carded)) return null;
   const stopped = [];
   events.forEach((ev, n) => {
@@ -3042,7 +3072,7 @@ function startChainOf(state, events) {
   const wrote = lastStartWait(state, events);
   if (wrote !== -1 && !carded) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)));
-  const untried = left ? null : startBelowChat(state);
+  const untried = left ? null : startBelowChat(state, events);
   if (!left && !untried) return null;
   return { steps: startChainSteps(state, (left ?? untried).part, events, untried?.below), sessions: liveCandidates(state) };
 }

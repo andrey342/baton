@@ -38,7 +38,7 @@
   "criticRoundLimit": 3,
   "auditRoundLimit": 3,
   "snapshotRepos": null,
-  "pauseWorker": { "model": "sonnet", "effort": "medium" },
+  "pauseWorker": { "model": "sonnet", "effort": "medium", "call": null },
   "delivery": {
     "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null,
     "size": [

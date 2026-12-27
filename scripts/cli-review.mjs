@@ -3,7 +3,7 @@
 // (proposals 24, 32, 38 and 41, D-91).
 //
 //   node cli-review.mjs subagent <agent id | its .jsonl> --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]
-//   node cli-review.mjs calls <state.json> --part <id> [--session <id>] [--projects <dir>]
+//   node cli-review.mjs calls <state.json> --part <id> | --worker [--session <id>] [--projects <dir>]
 //   node cli-review.mjs check <round>.json --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]
 //   node cli-review.mjs agent <baton's root>/agents/reviewer.md --out <run folder>/reviewer-agent.json
 //
@@ -19,10 +19,9 @@
 // Neither writes anything.
 // `calls` says whether the call of the subagent that does a part, or its phase's work, went out when the state has no id
 // of it (`subagent.id` null, D-114): a compaction may have hidden it from the chat, and a second one would commit beside
-// the first. It lists the subagents launched since `subagent.at` that no part holds: this chat's
-// ($CLAUDE_CODE_SESSION_ID, or --session), and those of any other session whose prompt names the run's folder, since the
-// app may give a chat another id when it opens again; never one that a subagent started. Exit 0, with `calls` and what to
-// do in `next`; 2, when it could not look.
+// the first. It lists the subagents that this chat ($CLAUDE_CODE_SESSION_ID, or --session) launched since `subagent.at`
+// and no part holds; never one that a subagent started. Exit 0, with `calls` and what to do in `next`; 2, when it
+// could not look. With --worker in place of --part, the pause worker's, launched since `pauseWorker.call.at`.
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
 // (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
 // ~/.claude), and exits 0 only when the round can
@@ -101,7 +100,8 @@ export function silentMinutes(transcript, fileTime = 0, now = Date.now()) {
 /**
  * Checks the transcript of a round run by the Agent tool against the row (D-110): the fields of `checkRun`, with
  * `answers` per model, `limit` and `atWork`. A subagent has ended when it handed its answer back, when its last
- * answer closed the turn, or when the app wrote an error or an interruption in its place. Until then `atWork` says
+ * answer closed the turn, or when the app wrote an error or an interruption in its place; and a message sent to it
+ * after that has it at work again (D-114), its last hand-back still its answer. Until then `atWork` says
  * what it is on, and nothing else is judged; `quiet` in it, that it has been quiet for QUIET_MINUTES.
  */
 export function checkSubagent(transcript, { model, effort = null, silent = 0 } = {}) {
@@ -114,6 +114,7 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
   let on = 'its first answer'; // what a subagent that has not ended is on; null once it has
   let cut = false; // the app wrote an error or an interruption in the answer's place
   let handback = null;
+  let back = false; // handed back, and nothing sent to it since
   let last = { id: null, text: '' };
   let usd = 0;
   for (const d of rowsOf(transcript)) {
@@ -121,6 +122,7 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
     const blocks = Array.isArray(d.message?.content) ? d.message.content : [];
     if (d.type === 'user' && d.toolDenialKind) for (const b of blocks) if (calls.has(b.tool_use_id)) out.denials.push(calls.get(b.tool_use_id));
     if (d.type === 'user' && blocks.some((b) => b.type === 'text' && /^\[Request interrupted/.test(b.text))) [on, cut] = [null, true];
+    else if (d.type === 'user' && on === null && (typeof d.message?.content === 'string' || blocks.some((b) => b.type === 'text'))) [on, cut, back] = ['its next answer', false, false];
     if (d.type !== 'assistant') continue;
     const said = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('');
     if (d.message.model === '<synthetic>') {
@@ -136,14 +138,14 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
     }
     // A line of an answer still being written has no stop_reason, or `tool_use` when a call follows.
     const stop = d.message.stop_reason;
-    on = handback !== null || (stop && stop !== 'tool_use') ? null : 'its next answer';
+    on = back || (stop && stop !== 'tool_use') ? null : 'its next answer';
     cut = false;
     if (said) last = { id: d.message.id, text: last.id === d.message.id ? last.text + said : said };
     for (const b of blocks) {
       if (b.type !== 'tool_use') continue;
       calls.set(b.id, `${b.name}${b.input?.command ? `: ${b.input.command}` : ''}`);
       on = calls.get(b.id);
-      if (b.name === 'SubagentHandback' && typeof b.input?.message === 'string') [handback, on] = [b.input.message, null];
+      if (b.name === 'SubagentHandback' && typeof b.input?.message === 'string') [handback, back, on] = [b.input.message, true, null];
     }
   }
   for (const m of answers.values()) out.answers[m] = (out.answers[m] || 0) + 1;
@@ -262,55 +264,53 @@ export function agentDefinition(markdown) {
   return { [AGENT_NAME]: def };
 }
 
-/** What this chat launches in the foreground, whose notice nobody waits for: never a part's work. */
-const NO_PART = ['baton:worker', 'baton:explorer', 'Explore'];
+/** The pause worker's agent, and what this chat launches that is never a part's work. */
+const WORKER = 'baton:worker';
+const NO_PART = [WORKER, 'baton:explorer', 'Explore'];
 
 /**
- * The calls that may be the subagent of `partId` whose id the state lacks (D-114), the likeliest first: this chat's before
- * another's, then the latest. `{ part, step, since, session, calls: [{ id, at, here, type, description }], next }`.
+ * The calls of `session`, this chat, that may be the subagent of `partId` whose id the state lacks (D-114), the latest
+ * first: `{ part, step, since, session, calls: [{ id, at, type, description }], next }`. A chat keeps its id when the app
+ * opens again. With no `partId`, those that may be the pause worker's, `{ worker, since, … }`.
  */
 export function callsOf(state, partId, { projects, session = null }) {
-  const part = (Array.isArray(state?.parts) ? state.parts : []).find((p) => p?.id === partId);
-  if (!part) throw new UsageError(`part "${partId}" is not in the state`);
-  const sub = part.subagent;
-  if (!sub) throw new UsageError(`part ${partId} has no subagent in the state`);
-  const said = { part: partId, step: sub.step, since: sub.at, session };
+  const parts = Array.isArray(state?.parts) ? state.parts : [];
+  const part = parts.find((p) => p?.id === partId);
+  if (partId !== null && !part) throw new UsageError(`part "${partId}" is not in the state`);
+  const sub = part ? part.subagent : state?.pauseWorker?.call;
+  if (!sub) throw new UsageError(part ? `part ${partId} has no subagent in the state` : 'no call of the pause worker is awaited in the state ("pauseWorker.call")');
+  const said = part ? { part: partId, step: sub.step, since: sub.at, session } : { worker: true, since: sub.at, session };
   if (sub.id) return { ...said, calls: [], next: `the state has its id, ${sub.id}: nothing to look for` };
-  if (!projects || !fs.existsSync(projects)) throw new UsageError(`no transcripts under ${projects}`);
+  if (!session) throw new UsageError('which chat is this? CLAUDE_CODE_SESSION_ID is not set: give --session');
+  // Of a chat with no transcript here, «none» would say that the call never went out.
+  // A chat that changed its folder has one in each.
+  const own = projects && fs.existsSync(projects) ? fs.readdirSync(projects).map((d) => path.join(projects, d, session)).filter((at) => fs.existsSync(`${at}.jsonl`)) : [];
+  if (!own.length) throw new UsageError(`no transcript of this chat, ${session}, under ${projects}`);
   const since = Date.parse(sub.at);
-  const held = new Set(state.parts.flatMap((p) => p?.subagentIds ?? []).map((id) => String(id).replace(/^agent-/, '')));
-  const run = String(state.workerRunDir ?? state.runDir ?? state.run ?? '').split(/[\\/]/).filter(Boolean).pop() ?? null;
-  const dirs = (at) => fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(at, d.name));
+  const held = new Set(parts.flatMap((p) => p?.subagentIds ?? []).map((id) => String(id).replace(/^agent-/, '')));
   const calls = [];
-  for (const own of dirs(projects).flatMap(dirs)) {
-    const folder = path.join(own, 'subagents');
-    if (!fs.existsSync(folder)) continue;
-    const here = path.basename(own) === session;
-    for (const name of fs.readdirSync(folder)) {
-      const id = /^agent-(.+)\.jsonl$/.exec(name)?.[1];
-      // A file not touched since then holds nothing later.
-      if (!id || held.has(id) || mtime(path.join(folder, name)) < since) continue;
-      const rows = rowsOf(fs.readFileSync(path.join(folder, name), 'utf8'));
-      const first = rows.find((d) => Number.isFinite(Date.parse(d.timestamp)));
-      if (!first || Date.parse(first.timestamp) < since) continue;
-      const meta = metaOf(folder, id);
-      // One with a parent is a subagent's own: a reviewer, say.
-      if (NO_PART.includes(meta.agentType) || meta.parentAgentId || meta.spawnDepth > 1) continue;
-      if (!here && !(run && JSON.stringify(rows.find((d) => d.type === 'user')?.message ?? '').includes(run))) continue;
-      calls.push({ id, at: first.timestamp, here, type: meta.agentType ?? null, description: meta.description ?? null });
-    }
+  for (const [folder, name] of own.map((at) => path.join(at, 'subagents')).flatMap((at) => (fs.existsSync(at) ? fs.readdirSync(at).map((n) => [at, n]) : []))) {
+    const id = /^agent-(.+)\.jsonl$/.exec(name)?.[1];
+    // A file not touched since then holds nothing later.
+    if (!id || held.has(id) || mtime(path.join(folder, name)) < since) continue;
+    const first = rowsOf(fs.readFileSync(path.join(folder, name), 'utf8')).find((d) => Number.isFinite(Date.parse(d.timestamp)));
+    if (!first || Date.parse(first.timestamp) < since) continue;
+    const meta = metaOf(folder, id);
+    // One with a parent is a subagent's own: a reviewer, say.
+    if ((part ? NO_PART.includes(meta.agentType) : meta.agentType !== WORKER) || meta.parentAgentId || meta.spawnDepth > 1) continue;
+    calls.push({ id, at: first.timestamp, type: meta.agentType ?? null, description: meta.description ?? null });
   }
-  calls.sort((a, b) => b.here - a.here || Date.parse(b.at) - Date.parse(a.at));
+  calls.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return {
     ...said, calls,
     next: calls.length
-      ? `its call went out: STATE "subagent": { "id": "${calls[0].id}" }${calls.length > 1 ? `, or another of these when its type and words are that work's and those are not` : ''}, then go on as for one with its id ("After a cut" in subagent.md). It is not made again`
+      ? `its call went out: STATE ${part ? `"subagent": { "id": "${calls[0].id}" }` : `"set": { "pauseWorker.call.id": "${calls[0].id}" }`}${calls.length > 1 ? `, or another of these when its type and words are that work's and those are not` : ''}, then go on as for one with its id (${part ? '"After a cut" in subagent.md' : '"The pause worker\'s call" in stops.md'}). It is not made again`
       : `no subagent was launched since ${sub.at}: the call never went out, and is made now`,
   };
 }
 
 const USAGE = 'usage: node cli-review.mjs subagent <agent id | its .jsonl> --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]\n'
-  + '       node cli-review.mjs calls <state.json> --part <id> [--session <id>] [--projects <dir>]\n'
+  + '       node cli-review.mjs calls <state.json> --part <id> | --worker [--session <id>] [--projects <dir>]\n'
   + '       node cli-review.mjs check <round>.json --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]\n'
   + '       node cli-review.mjs agent <baton\'s root>/agents/reviewer.md --out <run folder>/reviewer-agent.json';
 
@@ -331,12 +331,13 @@ export function main(argv) {
     if (!cmd || !file) throw new UsageError(USAGE);
     const projectsOf = (o) => o.projects ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
     if (cmd === 'calls') {
-      const o = options(rest, ['--part', '--session', '--projects']);
-      if (!o.part) throw new UsageError(`calls needs --part\n${USAGE}`);
+      const worker = rest.includes('--worker');
+      const o = options(rest.filter((k) => k !== '--worker'), ['--part', '--session', '--projects']);
+      if (worker === Boolean(o.part)) throw new UsageError(`calls needs --part <id> or --worker, one of them\n${USAGE}`);
       if (!fs.existsSync(file)) throw new UsageError(`${file} does not exist`);
       let state;
       try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new UsageError(`${file} is not JSON: ${e.message}`); }
-      process.stdout.write(`${JSON.stringify(callsOf(state, o.part, { projects: projectsOf(o), session: o.session ?? process.env.CLAUDE_CODE_SESSION_ID ?? null }), null, 1)}\n`);
+      process.stdout.write(`${JSON.stringify(callsOf(state, o.part ?? null, { projects: projectsOf(o), session: o.session ?? process.env.CLAUDE_CODE_SESSION_ID ?? null }), null, 1)}\n`);
       return 0;
     }
     if (cmd === 'check' || cmd === 'subagent') {
