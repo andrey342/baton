@@ -241,12 +241,6 @@ test('the command line finds the subagent by its id, writes its answer only when
   assert.equal(JSON.parse(ok.stdout).transcript, file);
   assert.equal(fs.readFileSync(out, 'utf8'), REVIEW);
   assert.equal(cli('a1', out).status, 2); // the round's file is there already
-  // Sent back by its id, it answers whole again: the first answer steps aside, and the last one takes the name (D-114).
-  const second = REVIEW.concat('\nThe rest of the batch, read now.\n');
-  fs.appendFileSync(file, jsonl([{ type: 'user', message: { role: 'user', content: 'baton · your inventory does not hold' } }, request(), answer('m3', ID, [{ type: 'tool_use', id: 't3', name: 'SubagentHandback', input: { message: second } }])]));
-  fs.renameSync(out, path.join(dir, 'thrown-review-A-r1.md'));
-  assert.equal(cli('a1', out).status, 0);
-  assert.equal(fs.readFileSync(out, 'utf8'), second);
   const mixed = cli('agent-b2', path.join(dir, 'review-A-r2.md'));
   assert.equal(mixed.status, 1);
   assert.equal(fs.existsSync(path.join(dir, 'review-A-r2.md')), false);
@@ -262,15 +256,21 @@ test('the command line finds the subagent by its id, writes its answer only when
   fs.utimesSync(running, before, before);
   assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 4);
   assert.equal(fs.existsSync(path.join(dir, 'busy.md')), false);
+  // One that waits for a subagent of its own is at work while that one is (D-114); of another's, it says nothing.
+  const nested = (id, parentAgentId) => { fs.writeFileSync(path.join(path.dirname(running), `agent-${id}.jsonl`), '{}\n'); fs.writeFileSync(path.join(path.dirname(running), `agent-${id}.meta.json`), JSON.stringify({ agentType: 'baton:reviewer', parentAgentId, spawnDepth: 2 })); };
+  nested('d4', 'zz');
+  assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 4);
+  nested('d5', 'c3');
+  assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 3);
   const none = cli('zz', path.join(dir, 'none.md'));
   assert.equal(none.status, 2);
   assert.match(none.stderr, /no transcript of the subagent zz under .*give the path of its \.jsonl/);
 });
 
-test('a step whose id the state lacks is looked for among the subagents launched since, before its call is made again (D-114)', () => {
+test('a subagent whose id the state lacks is looked for among the subagents launched since, before its call is made again (D-114)', () => {
   const dir = tmpDir();
   const at = '2026-12-27T10:00:00Z';
-  const state = (subagent, more = {}) => ({ run: 'plan-x', workerRunDir: 'C:/repo/.baton/runs/plan-x', parts: [{ id: 'A', subagentIds: ['old1'], subagent: { id: null, step: 'work', round: 1, at, ...subagent } }, { id: 'B', subagentIds: ['old2'] }], ...more });
+  const state = (subagent, more = {}) => ({ run: 'plan-x', workerRunDir: 'C:/repo/.baton/runs/plan-x', parts: [{ id: 'A', subagentIds: ['old1'], subagent: { id: null, step: 'part', at, ...subagent } }, { id: 'B', subagentIds: ['old2'] }], ...more });
   const file = path.join(dir, 'state.json');
   const launch = (session, id, time, { prompt = 'Do part A: read C:/repo/.baton/runs/plan-x/brief.md', meta = { agentType: 'general-purpose', description: 'part A', spawnDepth: 1 } } = {}) => {
     const folder = path.join(dir, 'projects', 'C--repo', session, 'subagents');
@@ -284,12 +284,13 @@ test('a step whose id the state lacks is looked for among the subagents launched
     return { code: r.status, err: r.stderr, out: r.status === 0 ? JSON.parse(r.stdout) : null };
   };
   const ids = (r) => r.out.calls.map((c) => c.id);
-  // Launched before the step, held by a part already, the pause worker's, one of another subagent, or of another run: none is the step's.
+  // Launched before it, held by a part already, the pause worker's, one that a subagent started, or of another run: none is the part's.
   launch('chat', 'before', '2026-12-27T09:59:59Z');
   launch('chat', 'old1', '2026-12-27T10:01:00Z');
   launch('chat', 'old2', '2026-12-27T10:01:00Z');
   launch('chat', 'worker', '2026-12-27T10:01:00Z', { meta: { agentType: 'baton:worker', spawnDepth: 1 } });
-  launch('chat', 'nested', '2026-12-27T10:01:00Z', { meta: { agentType: 'general-purpose', spawnDepth: 2 } });
+  launch('chat', 'nested', '2026-12-27T10:01:00Z', { meta: { agentType: 'general-purpose', spawnDepth: 2, parentAgentId: 'old1' } });
+  launch('chat', 'nested2', '2026-12-27T10:01:00Z', { meta: { agentType: 'baton:reviewer', parentAgentId: 'old1' } });
   launch('other', 'elsewhere', '2026-12-27T10:01:00Z', { prompt: 'Do part A of C:/repo/.baton/runs/plan-y/brief.md' });
   const none = calls(state());
   assert.deepEqual([none.code, ids(none)], [0, []]);
@@ -307,7 +308,7 @@ test('a step whose id the state lacks is looked for among the subagents launched
   assert.match(calls(state({ id: 'a1' })).out.next, /the state has its id, a1/);
   const bare = state();
   delete bare.parts[0].subagent;
-  assert.match(calls(bare).err, /part A has no step in a subagent/);
+  assert.match(calls(bare).err, /part A has no subagent in the state/);
   assert.equal(calls(state(), { args: ['--projects', path.join(dir, 'no-such')] }).code, 2);
   assert.equal(calls(state(), { args: ['--part', 'Z'] }).code, 2);
 });

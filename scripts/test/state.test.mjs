@@ -3121,7 +3121,7 @@ test('archiveDue: the sessions due and not archived, by session, after every app
   assert.deepEqual(change(none), ['A', 'B']);
   assert.deepEqual(change((s) => { none(s); partOf(s, 'A').doneAt = '2026-12-03T13:00:00Z'; }), ['B'], 'C too, the last that has a session: it may end up with the close');
   // Done by a subagent of this chat, now or before: it needs no session, and the last part that has one stays.
-  assert.deepEqual(change((s) => { none(s); partOf(s, 'D').startedAt = '2026-12-03T13:03:00Z'; partOf(s, 'D').subagent = { id: 'a1', step: 'work', round: 1, at: NOW }; }), ['A', 'B']);
+  assert.deepEqual(change((s) => { none(s); partOf(s, 'D').startedAt = '2026-12-03T13:03:00Z'; partOf(s, 'D').subagent = { id: 'a1', step: 'part', at: NOW }; }), ['A', 'B']);
   assert.deepEqual(change((s) => { ended(s); partOf(s, 'D').session = null; s.current = 'D'; }), ['A', 'B']);
   assert.deepEqual(change((s) => { partOf(s, 'B').session = null; }), ['A', 'C']);
   // The next part's pause publishes: the session of the part just done does it.
@@ -3424,7 +3424,7 @@ test('startChain: a live session at the row, then the subagent the yes names; wi
   }
   const [, live, inChat] = applyTo(by061(withRow), REFUSED, R1_AT).startChain.steps;
   assert.match(live, /set_session_title to "baton · <plan title> · FIX-2" when the session's label says "\(title set by an agent\)"/);
-  assert.match(inChat, /in the background.*"One step" in \S+\/skills\/event\/subagent\.md.*"subagent": \{ "step": "work", "round": 1 \}, "trace": \{ "start": "subagent" \}.*"run_in_background": true.*"subagent": \{ "id".*a push notification.*No card, no question, and no start below the row/);
+  assert.match(inChat, /in the background.*"The call" in \S+\/skills\/event\/subagent\.md.*"subagent": \{ "step": "part" \}, "trace": \{ "start": "subagent" \}.*"run_in_background": true.*"subagent": \{ "id".*a push notification.*No card, no question, and no start below the row/);
   assert.doesNotMatch(applyTo(by061(withRow), REFUSED, R1_AT).startChain.steps.join('\n'), /own_initiative|"taskId"/);
   // A card or a question written all the same leaves the chain said: with that yes neither ends it. Without it, the card taken does.
   for (const taskId of ['task_1', null]) {
@@ -3434,13 +3434,20 @@ test('startChain: a live session at the row, then the subagent the yes names; wi
   }
   // The step that takes it, in the same list: a live session, or the subagent. Alone, a refusal leaves a part with no session.
   assert.throws(() => applyTo(withRow, REFUSED, R1_AT), (e) => /leaves part FIX-2 with no session/.test(e.message) && /\(2\)[\s\S]*\n\(3\)/.test(e.errors.join('\n')) && !/taskId/.test(e.errors.join('\n')));
-  const goes = { event: 'update', part: 'FIX-2', subagent: { step: 'work', round: 1 }, trace: { origin: 'session', start: 'subagent' } };
+  const goes = { event: 'update', part: 'FIX-2', subagent: { step: 'part' }, trace: { origin: 'session', start: 'subagent' } };
   const o = applyTo(withRow, [REFUSED, goes], R1_AT);
   assert.deepEqual([o.status, o.startChain], ['reopened', undefined]);
+  // The app refused the subagent's own call too: what is left is what a run without that yes does, and no question offers it again.
+  const givenUp = { event: 'update', part: 'FIX-2', subagent: null, set: { status: 'waiting', waiting: { kind: 'start', part: 'FIX-2', taskId: null, push: '$now' } } };
+  const [, , rest] = applyTo(applyEvent(applyEvent(withRow, REFUSED, { now: R1_AT }), goes, { now: R1_AT }), givenUp, R1_AT).startChain.steps;
+  assert.match(rest, /^\(4\) no session at the row, and the app refused the subagent's call too, .*the question without its button «Run it in this chat as a subagent»/);
+  assert.doesNotMatch(applyTo(r1State(), [{ ...REFUSED, sent: -1 }, { event: 'update', set: givenUp.set }], R1_AT).startChain.steps[2], /without its button/);
   // The close's work goes down the same chain, with the run closing.
   const closing = delegate(closingStates().review, 'subagent-implementer');
   const steps = applyTo(by061(closing), { event: 'update', trace: { origin: 'session', start: 'refused' } }, LATER2).startChain.steps;
-  assert.match(steps[2], /^\(3\) .*the work is done in a subagent.*"part": "B".*<the first step of that phase>.*"status": "closing", "waiting": null/);
+  assert.match(steps[2], /^\(3\) .*the work is done in a subagent.*"part": "B", "subagent": \{ "step": "review" \}.*"status": "closing", "waiting": null/);
+  const close = delegate(closingStates().steps, 'subagent-implementer');
+  assert.match(applyTo(by061(close), { event: 'update', trace: { origin: 'session', start: 'refused' } }, LATER2).startChain.steps[2], /"subagent": \{ "step": "steps qaMatrix" \}/);
   // No part to name: words, never "null".
   assert.throws(() => applyTo({ ...deliveredState(), current: null }, { event: 'update', set: { waiting: { kind: 'start', taskId: null } } }, LATER2), (e) => /Part <part> has not started/.test(e.errors.join('\n')) && !/\bnull has/.test(e.errors.join('\n')));
 });
@@ -3467,7 +3474,7 @@ test('startChain with this chat below the part: printed by its `next`, with no s
   // What was started already, by message or in the subagent, prints none.
   const live = [...next('medium', { origin: 'session' }), { event: 'session', part: 'B', session: { id: 'local_a', name: 'baton-demo-a' }, coordinator: chat('medium'), sent: 1, trace: { start: 'message' } }];
   assert.equal(applyTo(yes, live).startChain, undefined);
-  assert.equal(applyTo(yes, [...next('medium', { origin: 'session' }), { event: 'update', part: 'B', subagent: { step: 'work' }, trace: { start: 'subagent' } }]).startChain, undefined);
+  assert.equal(applyTo(yes, [...next('medium', { origin: 'session' }), { event: 'update', part: 'B', subagent: { step: 'part' }, trace: { start: 'subagent' } }]).startChain, undefined);
   // The close's work too, once its phase and the session it lost are written.
   const closing = delegate(closingStates().review, 'subagent-implementer');
   partOf(closing, 'B').implementer.effort = 'high';
@@ -3477,109 +3484,154 @@ test('startChain with this chat below the part: printed by its `next`, with no s
   assert.equal(applyTo(old, { event: 'update', part: 'B', rows: 1, coordinator: chat('medium') }).startChain, undefined);
 });
 
-test('subagent: one step at a time, its id kept, no session beside it, and gone at the done (1f, D-114)', () => {
+test('subagent: the part whole in one call, its id kept, no session beside it, and gone at the done (1f, D-114)', () => {
   const r = (() => {
     const s = applyEvent(runningState(), END_A, { now: NOW });
     const file = fileOf(applyEvent(s, { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW }));
     return { on: (ev, at = LATER) => applyFile(file, { event: 'update', part: 'B', trace: { origin: 'notification' }, ...ev }, { now: new Date(at) }), b: () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B'), file };
   })();
   assert.throws(() => r.on({ subagent: { id: 'a1' } }), /goes before the Agent call, and its "id" after it/);
-  r.on({ subagent: { step: 'work', round: 1 }, trace: { origin: 'session', start: 'subagent' } });
-  assert.deepEqual(r.b().subagent, { id: null, step: 'work', round: 1, at: LATER });
+  r.on({ subagent: { step: 'part' }, trace: { origin: 'session', start: 'subagent' } });
+  assert.deepEqual(r.b().subagent, { id: null, step: 'part', at: LATER });
   assert.equal(r.b().startedAt, LATER, 'its start is the moment the work goes out');
   r.on({ subagent: { id: 'a1' } });
   r.on({ subagent: { id: 'a1' } });
   assert.deepEqual([r.b().subagent.id, r.b().subagentIds], ['a1', ['a1']]);
-  // Never two at once: another id, the same step again, or a session.
-  assert.throws(() => r.on({ subagent: { id: 'a2' } }), /already has the subagent a1 on "work", and never two at once/);
-  assert.throws(() => r.on({ subagent: { step: 'work', round: 1 } }), /a message to that id resumes it.*Only when the app says that it does not exist.*"gone"/);
+  // Never two at once: another id, the work again, or a session.
+  assert.throws(() => r.on({ subagent: { id: 'a2' } }), /already has the subagent a1 on "part", and never two at once/);
+  assert.throws(() => r.on({ subagent: { step: 'part' } }), /a message to that id resumes it.*Only when the app says that it does not exist.*"gone"/);
   assert.throws(() => r.on({ event: 'session', session: { id: 'local_b', name: 'baton-demo-b' } }), /part B is at work in a subagent of this chat.*no session takes it.*"After a cut" in \S+\/skills\/event\/subagent\.md/);
   assert.throws(() => r.on({ event: 'session', session: { id: null, name: 'baton-demo-b' } }), /and none starts for it/);
-  // The app does not know the id: another takes the same step, and both are kept for the cost.
-  r.on({ subagent: { step: 'work', round: 1, gone: 'No agent a1 found' } });
+  // The app does not know the id: another takes the work, and both are kept for the cost.
+  r.on({ subagent: { step: 'part', gone: 'No agent a1 found' } });
   assert.equal(r.b().subagent.id, null);
   r.on({ subagent: { id: 'a2' } });
-  // The next steps, each in place of the one that ended; a review after a fix is another round.
-  for (const [step, round, id] of [['review', 1, 'a3'], ['fix', 1, 'a4'], ['review', 2, 'a5'], ['critic', 1, 'a6']]) {
-    r.on({ subagent: { step, round } });
-    r.on({ subagent: { id } });
-  }
-  assert.deepEqual([r.b().subagent.step, r.b().subagentIds], ['critic', ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']]);
   // The person's word is attended meanwhile, and leaves it as it is.
   r.on({ person: '¿cómo va?', trace: { origin: 'person', turn: LATER } });
-  assert.equal(r.b().subagent.id, 'a6');
+  assert.equal(r.b().subagent.id, 'a2');
   // A pause keeps it, to go on with the same one.
   r.on({ set: { status: 'paused', paused: { at: '$now', from: 'running', parts: ['B'], next: null, held: [], waiting: null, reason: 'person' } }, parts: { B: { status: 'paused' } } });
-  assert.equal(r.b().subagent.id, 'a6');
+  assert.equal(r.b().subagent.id, 'a2');
   // No other field writes it, and a shape nobody can read is refused.
   assert.throws(() => r.on({ parts: { B: { subagent: null } } }), /may not set "subagent"/);
   assert.throws(() => r.on({ parts: { B: { subagentIds: [] } } }), /may not set "subagentIds"/);
-  for (const bad of ['a1', { step: 'nap' }, { step: 'review', round: 0 }, { step: 'audit a b' }, {}]) assert.throws(() => r.on({ subagent: bad }), StateError, JSON.stringify(bad));
+  for (const bad of ['a1', { step: 'nap' }, {}]) assert.throws(() => r.on({ subagent: bad }), StateError, JSON.stringify(bad));
+  // Its reviews are its own: the part has no other work to give one.
+  for (const step of ['work', 'review', 'critic', 'fix', 'audit b1']) assert.throws(() => r.on({ subagent: { step, gone: 'x' } }), /here it is "part", the part whole, its reviews in it/, step);
   r.on({ event: 'done', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 2, reviewerUsage: USAGE(2), set: { status: 'running', paused: null } });
-  assert.deepEqual([r.b().subagent, r.b().subagentIds.length], [undefined, 6]);
+  assert.deepEqual([r.b().subagent, r.b().subagentIds.length], [undefined, 2]);
   assert.deepEqual(validateFile(r.file), []);
-  // Done, only a phase gives it a step; and one that has not started, or holds a session, takes none.
-  assert.throws(() => r.on({ subagent: { step: 'work' } }), /part B is "done"/);
-  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'B', subagent: { step: 'work' } }), /part B is "pending"/);
-  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'A', subagent: { step: 'work' } }), /part A has its session \(local_a\).*cleared first/);
+  // Done, only a phase gives it work; and one that has not started, or holds a session, takes none.
+  assert.throws(() => r.on({ subagent: { step: 'part' } }), /part B is "done"/);
+  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'B', subagent: { step: 'part' } }), /part B is "pending"/);
+  assert.throws(() => applyTo(runningState(), { event: 'update', part: 'A', subagent: { step: 'part' } }), /part A has its session \(local_a\).*cleared first/);
   assert.throws(() => applyTo(r1State(), { event: 'update', part: 'FIX-2', subagent: null, set: { subagent: 1 }, parts: { 'FIX-2': { subagent: { id: 'x' } } } }, R1_AT), StateError);
 });
 
-test('subagent of a phase: in the part already done, step after step, and gone when the phase ends (1f, D-114)', () => {
+test('subagent of a phase: one for what each message asks, in the part already done, and out when that work is over (1f, D-114)', () => {
   const file = fileOf(closingStates().review);
-  const on = (ev) => applyFile(file, { event: 'update', part: 'B', ...ev }, { now: new Date(LATER2) });
-  const b = () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B');
+  const on = (ev) => applyFile(file, Array.isArray(ev) ? ev : { event: 'update', part: 'B', ...ev }, { now: new Date(LATER2) });
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const b = () => partOf(read(), 'B');
   const was = b().startedAt;
-  // The auditors of the split, one after another: the batch tells them apart in one round.
-  for (const [step, round, id] of [['audit root-b1', 1, 'x1'], ['audit root-b2', 1, 'x2'], ['fix', 1, 'x3']]) { on({ subagent: { step, round } }); on({ subagent: { id } }); }
-  assert.deepEqual([b().subagent.step, b().subagentIds, b().startedAt], ['fix', ['x1', 'x2', 'x3'], was]);
-  assert.throws(() => on({ event: 'session', session: { id: 'local_x', name: 'baton-demo-final' } }), /in a subagent of this chat/);
-  // The phase that follows takes its own step in the same list; with none, nothing is left at work.
+  assert.throws(() => on({ subagent: { step: 'part' } }), /here it is "review", the work of the phase that is on/);
+  on({ subagent: { step: 'review' } });
+  on({ subagent: { id: 'x1' } });
+  assert.deepEqual([b().subagent.step, b().subagentIds, b().startedAt], ['review', ['x1'], was]);
+  const session = { event: 'session', part: 'B', session: { id: 'local_x', name: 'baton-demo-final' } };
+  assert.throws(() => on(session), /in a subagent of this chat/);
+  // The phase sent back, or asked again after an answer, is the same one's: a message to its id.
+  on({ set: { 'closing.phase': 'review' }, sent: 1, wake: true });
+  assert.equal(b().subagent.id, 'x1');
+  // The phase that follows takes its own, and one whose phase is over holds nobody back: a session may take what comes.
   on({ set: { 'closing.phase': 'deliver' }, subagent: { step: 'deliver' } });
   assert.deepEqual([b().subagent.step, b().subagent.id], ['deliver', null]);
-  on({ set: { status: 'running', 'closing.phase': null } });
+  on({ subagent: { id: 'x2' } });
+  // The close's steps, each with its name and its own.
+  on([{ event: 'update', set: { 'closing.phase': 'steps' }, closeStep: { steps: ['clientTests', 'qaMatrix'] } }, { event: 'update', closeStep: { step: 'clientTests', status: 'working' } }]);
   assert.equal(b().subagent, undefined);
+  assert.throws(() => on({ subagent: { step: 'steps qaMatrix' } }), /here it is "steps clientTests"/);
+  on({ subagent: { step: 'steps clientTests' } });
+  on({ subagent: { id: 'x3' } });
+  on([{ event: 'update', closeStep: { step: 'clientTests', status: 'done' } }, { event: 'update', part: 'B', closeStep: { step: 'qaMatrix', status: 'working' }, subagent: { step: 'steps qaMatrix' } }]);
+  assert.deepEqual([b().subagent, b().subagentIds], [{ id: null, step: 'steps qaMatrix', at: LATER2 }, ['x1', 'x2', 'x3']]);
+  on({ closeStep: { step: 'qaMatrix', status: 'done' }, set: { status: 'running', 'closing.phase': null } });
+  assert.equal(b().subagent, undefined);
+  assert.deepEqual(validateFile(file), []);
   assert.throws(() => on({ subagent: { step: 'close' } }), /part B is "done"/);
 });
 
-test('a subagent that ends with no result is asked by its id, a reviewer for its review (D-109, D-114)', () => {
-  const s = applyEvent(applyEvent(runningState(), END_A, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
-  for (const [step, says] of [['work', /SendMessage to the subagent that does this step \(a1\): "baton · part B: end your turn with the baton-result block/], ['review', /SendMessage to the subagent that does this step \(a1\): "baton · part B: your answer came without its review\. Give it whole, from its `Verdict:` line on\./]]) {
-    const o = applyTo(s, [{ event: 'update', part: 'B', subagent: { step } }, { event: 'update', part: 'B', subagent: { id: 'a1' } }, { event: 'update', part: 'B', wake: true, noBlock: true, trace: { origin: 'notification' } }]);
-    assert.match(o.noBlock.next, says, step);
-  }
-});
-
-test('the silence of one step\'s subagent is not the next one\'s: its count starts again, and its question ends (D-109, D-114)', () => {
+test('a subagent that ends with no result is asked by its id, and its silence has a question of its own (D-109, D-114)', () => {
   const s = applyEvent(applyEvent(runningState(), END_A, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
   const file = fileOf(s);
   const at = (minutes) => new Date(Date.parse(NOW) + minutes * 60000);
   const on = (minutes, ev) => applyFile(file, { event: 'update', part: 'B', trace: { origin: 'notification' }, ...ev }, { now: at(minutes) });
-  const b = () => partOf(JSON.parse(fs.readFileSync(file, 'utf8')), 'B');
-  const step = (minutes, name, round, id) => { on(minutes, { subagent: { step: name, round } }); on(minutes, { subagent: { id } }); };
   const silent = (minutes) => on(minutes, { wake: true, noBlock: true }).noBlock;
-  // Round 1 ends silent, is asked, and answers: the next step owes nothing of it.
-  step(1, 'review', 1, 'r1');
-  assert.equal(silent(10).escalate, false);
+  on(1, { subagent: { step: 'part' } });
+  on(1, { subagent: { id: 'a1' } });
+  const first = silent(10);
+  assert.equal(first.escalate, false);
+  assert.match(first.next, /SendMessage to the subagent that does it \(a1\): "baton · part B: end your turn with the baton-result block and save it as `<the result file's name>`\. Nothing of yours goes on once your turn ends: wait inside it for what still runs\."/);
   on(10, { sent: 1, rows: 1 });
-  step(20, 'review', 2, 'r2');
-  assert.equal(b().noBlock, undefined);
-  const first = silent(40);
-  assert.deepEqual([first.n, first.askedAt, first.escalate], [1, null, false]);
-  on(40, { sent: 1, rows: 1 });
-  const second = silent(42);
-  assert.deepEqual([second.escalate, second.askedAt], [false, nowIso(at(40))]);
-  // Its own 5 minutes do escalate, and a step written after the late answer ends that question.
-  on(42, { sent: 1, rows: 1 });
-  const over = silent(46);
+  // The line of a session whose own work runs on would leave this one silent for good: it says nothing here.
+  assert.throws(() => on(11, { wake: true, monitor: true }), /whose turn ends only with its work.*It is "noBlock": true/);
+  const over = silent(16);
   assert.equal(over.escalate, true);
-  // Its question is its own: no session, no link, and the button that takes the subagent out first.
-  assert.match(over.next, /with its last words and the buttons «Stop it and start again» \/ «I'll look at it».*The subagent of this chat that does part B \(review\) has ended \d turns in a row without a result\. Stop it and start again, or will you look at it\?/);
+  // No session and no link, and the button that takes the subagent out first.
+  assert.match(over.next, /with its last words and the buttons «Stop it and start again» \/ «I'll look at it».*The subagent of this chat that does part B has ended \d turns in a row without a result\. Stop it and start again, or will you look at it\?/);
   assert.doesNotMatch(over.next, /new session|session's link/);
-  on(46, { set: { status: 'waiting', waiting: { kind: 'blocked', part: 'B', noResult: true, question: 'Part B ended 3 turns in a row without a result.', push: '$now' } } });
-  const next = on(50, { subagent: { step: 'fix', round: 2 } });
-  const now = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.deepEqual([now.status, now.waiting, b().noBlock], ['running', null, undefined], JSON.stringify(next.waitEnded));
+  on(16, { set: { status: 'waiting', waiting: { kind: 'blocked', part: 'B', noResult: true, question: 'Part B ended 2 turns in a row without a result.', push: '$now' } } });
+  // The app no longer knows it: the one that takes the work owes nothing of that silence.
+  on(20, { person: 'sigue', trace: { origin: 'person', turn: nowIso(at(20)) }, subagent: { step: 'part', gone: 'No agent a1' }, set: { status: 'running', waiting: null } });
+  on(20, { subagent: { id: 'a2' } });
+  assert.deepEqual([silent(40).n, silent(40.1).escalate], [1, false]);
+});
+
+// Walked in full, every event as the texts write it: each start refused, from the launch to the close (1, D-114).
+test('a run whose every start is refused reaches its close, each piece of work in a subagent, with nothing asked of the person (1, D-114)', () => {
+  const file = fileOf(delegate(launchedState(), 'subagent-implementer'));
+  const NOTE = { origin: 'notification' };
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const step = (...events) => applyFile(file, events.map((ev) => ({ event: 'update', trace: NOTE, ...ev })), { now: new Date(LATER) });
+  const refused = { trace: { ...NOTE, start: 'refused' } };
+  let n = 0;
+  // The refusal and the call in one STATE, then the id of the call; what is out, and that the run waits for nobody.
+  const goes = (part, work, ...before) => {
+    step(...before, refused, { part, subagent: { step: work }, trace: { ...NOTE, start: 'subagent' } });
+    step({ part, subagent: { id: `s${++n}` } });
+    const s = read();
+    assert.deepEqual([partOf(s, part).subagent.step, partOf(s, part).subagent.id, s.waiting ?? null], [work, `s${n}`, null], work);
+  };
+  const done = (part, c) => ({ event: 'done', part, inventory: INVENTORY, endSha: { root: SHA(c) }, rounds: 1, reviewerUsage: USAGE(1), wake: true });
+  const phase = (name, set = {}) => ({ wake: true, set: { status: 'closing', 'closing.phase': name, ...set } });
+  goes('A', 'part');
+  goes('B', 'part', done('A', 'b'), { event: 'next', part: 'B', startSha: { root: SHA('b') }, coordinator: COORD });
+  goes('B', 'review', done('B', 'c'), phase('review'));
+  goes('B', 'deliver', { wake: true, set: { status: 'running', 'closing.phase': null } }, phase('deliver', { 'delivery.sentAt': '$now' }));
+  goes('B', 'local-ci', phase('local-ci', { 'delivery.localCi': { at: '$now', unavailable: ['root'], replica: 'sent', heads: { root: SHA('c') } } }));
+  step({ wake: true, set: { status: 'delivered', 'closing.phase': null, 'delivery.mode': 'pr', 'delivery.localCi.replica': 'green', 'delivery.repos': { root: { outcome: 'pr', url: 'https://example.test/pr/7' } } } });
+  assert.equal(partOf(read(), 'B').subagent, undefined);
+  goes('B', 'steps clientTests', { ...phase('steps'), closeStep: { steps: ['clientTests', 'qaMatrix'], step: 'clientTests', status: 'working' } });
+  goes('B', 'steps qaMatrix', { wake: true, closeStep: { step: 'clientTests', status: 'done' } }, { closeStep: { step: 'qaMatrix', status: 'working' } });
+  step({ wake: true, closeStep: { step: 'qaMatrix', status: 'done' }, set: { status: 'delivered', 'closing.phase': null } });
+  goes('B', 'close', phase('close'));
+  step({ wake: true, set: { status: 'delivered', 'closing.phase': null, closedAt: '$now' } });
+  const s = read();
+  assert.deepEqual([s.status, s.closedAt, s.parts.map((p) => p.subagent)], ['delivered', LATER, [undefined, undefined]]);
+  assert.deepEqual(s.parts.map((p) => p.subagentIds), [['s1'], ['s2', 's3', 's4', 's5', 's6', 's7', 's8']]);
+  assert.deepEqual(validateFile(file), []);
+});
+
+test('a session opened ahead that the machine check frees leaves its part to start as one with none (59, D-114)', () => {
+  let s = applyEvent(runningState(), { event: 'session', part: 'B', session: { id: 'local_b', name: 'baton-demo-b' }, ahead: true, sent: 1, coordinator: COORD }, { now: NOW });
+  assert.equal(partOf(s, 'B').session.openedBy, COORD.sessionId);
+  s = applyEvent(s, { event: 'update', parts: { B: { session: { name: 'baton-demo-b', id: null } } } }, { now: NOW });
+  const b = partOf(s, 'B');
+  assert.deepEqual([b.status, b.session.id, b.session.openedBy, b.replacedSessions], ['pending', null, undefined, ['local_b']]);
+  s = applyEvent(applyEvent(s, END_A, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') }, coordinator: COORD }, { now: NOW });
+  s = applyEvent(s, { event: 'session', part: 'B', session: { id: 'local_b2', name: 'baton-demo-b' }, sent: 1, coordinator: COORD }, { now: NOW });
+  assert.equal(partOf(s, 'B').session.id, 'local_b2');
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
 });
 
 test('openDue: in a turn of the person, the parts with no session this chat may open, and never in another (1d, D-114)', () => {
@@ -4446,15 +4498,15 @@ test('a replacement, its id cleared first and given later, starts with nothing s
   }
 });
 
-test('a subagent has no inbox: what the session before it left unread goes in the prompt of its first step that works, and its done waits for no line (D-114, D-116)', () => {
+test('a subagent has no inbox: what the session before it left unread goes in its prompt, and its done waits for no line (D-114, D-116)', () => {
   const put = (state, fields) => applyEvent(state, { event: 'update', part: 'A', ...fields }, { now: NOW });
   const unread = (state) => summary(state).inboxUnread?.[0];
-  const step = (state, name, round, id, more) => put(put(state, { subagent: { step: name, round, ...more } }), { subagent: { id } });
   // A session attended one of its two entries, and is gone.
   const gone = put(put(runningState(), { inboxSent: 2, inbox: 1 }), { parts: { A: { session: { name: 'baton-demo-a', id: null } } } });
-  const called = put(gone, { subagent: { step: 'work', round: 1 } });
+  const called = put(gone, { subagent: { step: 'part' } });
   assert.deepEqual([unread(called).inPrompt, unread(called).toSend], [{ from: 1, to: 2 }, undefined]);
-  assert.match(unread(called).next, /they go whole in the prompt of this step's call, and count as read once STATE has that call's id/);
+  assert.match(unread(called).next, /they go whole in the prompt of its call, and count as read once STATE has that call's id/);
+  assert.throws(() => applyEvent(called, END_A, { now: NOW }), /not done: inbox-A\.md goes to entry 2.*A subagent has no inbox: they went in its prompt, and its "id" marks them read/);
   const work = put(called, { subagent: { id: 'a1' } });
   assert.deepEqual([partOf(work, 'A').inbox, unread(work)], [2, undefined]);
   assert.deepEqual(validateState(work, { now: new Date(NOW) }), []);
@@ -4470,16 +4522,9 @@ test('a subagent has no inbox: what the session before it left unread goes in th
   assert.equal(partOf(applyEvent(free, { event: 'session', part: 'A', sent: 1, session: { name, id: 'local_n' }, coordinator: COORD }, { now: NOW }), 'A').session.id, 'local_n');
   // The mark of an archive is no replacement.
   assert.equal(put(work, { parts: { A: { 'session.archived': true } } }).parts[0].session.archived, true);
-  // A step that only reads takes none, and the done waits for the one that does.
-  const review = step(gone, 'review', 2, 'a1');
-  assert.match(unread(review).next, /in the prompt of its next "fix", which the part needs before its done/);
-  assert.throws(() => applyEvent(review, END_A, { now: NOW }), /not done: inbox-A\.md goes to entry 2.*A subagent has no inbox: they go whole in the prompt of a "fix"/);
-  assert.equal(partOf(applyEvent(step(review, 'fix', 2, 'a2'), END_A, { now: NOW }), 'A').status, 'done');
-  // Another in its place, a subagent or a session, was told nothing; a reviewer lost changes nothing of it.
-  assert.deepEqual(unread(put(work, { subagent: { step: 'work', round: 1, gone: 'No agent a1' } })).inPrompt, { from: 1, to: 2 });
+  // Another in its place, a subagent or a session, was told nothing.
+  assert.deepEqual(unread(put(work, { subagent: { step: 'part', gone: 'No agent a1' } })).inPrompt, { from: 1, to: 2 });
   assert.deepEqual(unread(put(work, { subagent: null })).toSend, { from: 1, to: 2 });
-  const read = step(work, 'review', 1, 'a3');
-  for (const lost of [{ step: 'review', round: 1, gone: 'No agent a3' }, null]) assert.equal(unread(put(read, { subagent: lost })), undefined);
 });
 
 test('a message with entries of the inbox that the app refuses is held with its mark taken back, and any word sends it (3, D-114, D-116)', () => {

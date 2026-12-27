@@ -24,8 +24,9 @@
 // title (--coordinator-title, one per chat that led the run, as get_session "self" gives it).
 // --transcript adds any other file by hand. A subagent is in
 // <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind. One of the
-// coordinator's whose id a part holds in `subagentIds` did that part, or its phase, with no session (D-114): it counts
-// in the part, its work as the implementer's.
+// coordinator's whose id a part holds in `subagentIds` did that part, or its phase, in place of a session (D-114): it
+// counts in the part as its implementer. Those it started are in the same folder, each with its `parentAgentId`, and
+// count in the part too, each by its own kind, as a session's do.
 // A review or Critic round run by `claude -p` on an exact model (D-91), or a round of a part's audit by batches run
 // so (`a2`, 14, D-115), is a process of its own, in none of those transcripts: its USD, from the run's JSON, come from
 // the part's `reviewerUsage` in the state, the entries tagged `cli` (`r2 4.61 USD (claude -p)`), added as declared to
@@ -345,16 +346,24 @@ export function usage(state, opts = {}) {
   }
   const inChat = new Map((Array.isArray(state.parts) ? state.parts : []).flatMap((p) => (Array.isArray(p?.subagentIds) ? p.subagentIds : []).map((id) => [String(id).replace(/^agent-/, ''), p.id])));
   const doneInChat = new Set();
+  const metaOf = (dir, id) => { try { return JSON.parse(fs.readFileSync(path.join(dir, `agent-${id}.meta.json`), 'utf8')); } catch { return {}; /* no meta: work */ } };
+  /** The part that a subagent of the coordinator's works for: its own, or that of the one that started it. */
+  const partInChat = (dir, id) => {
+    for (let at = id, seen = new Set(); at && !seen.has(at); at = String(metaOf(dir, at).parentAgentId ?? '').replace(/^agent-/, '')) {
+      if (inChat.has(at)) return inChat.get(at);
+      seen.add(at);
+    }
+    return undefined;
+  };
   for (const t of transcripts) {
     const dir = path.join(path.dirname(t.file), path.basename(t.file, '.jsonl'), 'subagents');
     if (!fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort()) {
-      const metaFile = path.join(dir, f.replace(/\.jsonl$/, '.meta.json'));
-      let meta = {};
-      try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch { /* no meta: work */ }
-      const ofPart = t.role === 'coordinator' ? inChat.get(f.replace(/^agent-|\.jsonl$/g, '')) : undefined;
-      const own = subagentKind(meta);
-      const kind = ofPart ? (own === 'work' ? 'implementer' : own) : t.role === 'coordinator' ? 'coordinatorSubagents' : own;
+    // A part's own first, so a message copied into one that it started counts for it.
+    const own = (f) => inChat.has(f.replace(/^agent-|\.jsonl$/g, ''));
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort((a, b) => own(b) - own(a) || (a < b ? -1 : 1))) {
+      const id = f.replace(/^agent-|\.jsonl$/g, '');
+      const ofPart = t.role === 'coordinator' ? partInChat(dir, id) : undefined;
+      const kind = ofPart && own(f) ? 'implementer' : t.role === 'coordinator' && !ofPart ? 'coordinatorSubagents' : subagentKind(metaOf(dir, id));
       const rows = [...lines(path.join(dir, f))];
       if (ofPart) {
         doneInChat.add(ofPart);

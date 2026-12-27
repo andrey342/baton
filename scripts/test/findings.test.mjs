@@ -263,8 +263,6 @@ test('log --final reads the final review\'s batches: the first delivery\'s under
   fs.writeFileSync(path.join(dir, 'final-backend-r1-b1.md'), AUDIT.replace('F-01', 'F-02'));
   fs.writeFileSync(path.join(dir, 'final-backend-r2-b1.md'), 'Verdict: OK\nModel: claude-opus-5-5\n\n### F-01 · P3 · docs · README.md:1 · a note\n');
   fs.writeFileSync(path.join(dir, 'final-root-FIX-1-r1-b1.md'), AUDIT.replace('F-01', 'F-05'));
-  // The answer of a batch that was sent back steps aside, and is no round of the register (D-114).
-  for (const thrown of ['thrown-final-root-r1-b1.md', 'thrown-audit-11-r1-b1.md']) fs.writeFileSync(path.join(dir, thrown), AUDIT.replace('F-01', 'F-09'));
   const register = path.join(tmpDir(), 'findings.jsonl');
   // deliver.md step 0 at the first delivery: the run's last part, here 11.
   logPart(dir, '11', register, 'plan-x', { final: ['backend', 'root'] });

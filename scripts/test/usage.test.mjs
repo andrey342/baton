@@ -119,29 +119,40 @@ test('usage gives the cost by role and by part, work subagents apart, each messa
   cents(u.total, 12 + 24 * 3 + 24 + 48 + 0.501 + 24 + 24 + 12);
 });
 
-test('a part done in subagents of the coordinating chat has their cost, by its `subagentIds`, and the chat keeps the rest (1f, D-114)', () => {
+test('a part done in a subagent of the coordinating chat has its cost and that of those it started, each once, and the chat keeps the rest (1f, D-114)', () => {
   const { projects, state } = lab();
   const subs = path.join(projects, 'C--repo', 'co', 'subagents');
-  const sub = (id, meta, m) => {
-    fs.writeFileSync(path.join(subs, `agent-${id}.jsonl`), jsonl([m]));
+  const sub = (id, meta, ...m) => {
+    fs.writeFileSync(path.join(subs, `agent-${id}.jsonl`), jsonl(m));
     fs.writeFileSync(path.join(subs, `agent-${id}.meta.json`), JSON.stringify(meta));
   };
   sub('w9', { agentType: 'general-purpose', description: 'Part C' }, msg('w9', 'claude-opus-5-5'));
-  sub('r9', { agentType: 'baton:reviewer', description: 'Review part C round 1' }, msg('r9', 'claude-sonnet-5-5'));
-  sub('c9', { agentType: 'baton:reviewer', description: 'Critic part C round 1' }, msg('c9', 'claude-fable-5-2'));
-  state.parts[2].subagentIds = ['w9', 'agent-r9', 'c9'];
+  // Its reviewer, whose file holds a message of its own too; its Critic; and one more layer, an explorer the reviewer started.
+  sub('r9', { agentType: 'baton:reviewer', description: 'Review part C round 1', parentAgentId: 'w9', spawnDepth: 2 }, msg('w9', 'claude-opus-5-5'), msg('r9', 'claude-sonnet-5-5'));
+  sub('c9', { agentType: 'baton:reviewer', description: 'Critic part C round 1', parentAgentId: 'agent-w9', spawnDepth: 2 }, msg('c9', 'claude-fable-5-2'));
+  sub('a9', { agentType: 'baton:explorer', description: 'Find the callers', parentAgentId: 'r9', spawnDepth: 3 }, msg('a9', 'claude-sonnet-5-5'));
+  // One that a subagent of no part started is the chat's.
+  sub('n9', { agentType: 'baton:reviewer', description: 'Review of the plan', parentAgentId: 'k', spawnDepth: 2 }, msg('n9', 'claude-sonnet-5-5'));
+  state.parts[2].subagentIds = ['agent-w9'];
   const u = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
   cents(u.parts.C.implementer.usd, 24);
   cents(u.parts.C.reviewer.usd, 12);
   cents(u.parts.C.critic.usd, 48);
-  cents(u.roles.coordinatorSubagents.usd, 12); // agent-k, of no part
+  cents(u.parts.C.explorer.usd, 12);
+  cents(u.roles.coordinatorSubagents.usd, 12 + 12); // agent-k, of no part, and the one it started
   cents(u.roles.implementer.usd, 12 + 24 + 24 + 24 + 24);
   assert.deepEqual(u.partsWithoutTranscript, [], 'part C has no session, and its cost was found');
   // The same transcripts with no ids kept, as 0.7 wrote them: the chat's.
   delete state.parts[2].subagentIds;
   const old = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
-  cents(old.roles.coordinatorSubagents.usd, 12 + 24 + 12 + 48);
+  cents(old.roles.coordinatorSubagents.usd, 12 + 12 + 24 + 12 + 48 + 12);
   cents(old.total, u.total);
+  // The final review's own work is an implementer's, whatever its words say, as in a session of the run.
+  sub('f9', { agentType: 'general-purpose', description: 'Final review of the pull request' }, msg('f9', 'claude-opus-5-5'));
+  state.parts[1].subagentIds = ['f9'];
+  const final = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(final.parts.B.implementer.usd, 24 + 24 + 24);
+  assert.equal(final.parts.B.reviewer.usd, 0);
 });
 
 test("the coordinating chat's spend since the run began is apart from what it spent before (22, D-115)", () => {

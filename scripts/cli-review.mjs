@@ -15,12 +15,14 @@
 // indented, or not at all. A round that a usage limit stopped exits 1 with the limit's words in `limit`. One whose
 // subagent has not ended exits 3, with what it is on in `atWork`: wait and check again. When its transcript has been
 // quiet too long (10 minutes after a turn it closed with no verdict, else 20), it exits 4: one message to the
-// subagent, before the round is taken as lost. Neither writes anything.
-// `calls` says whether the call of a part's step in a subagent went out when the state has no id of it (`subagent.id`
-// null, D-114): a compaction may have hidden it from the chat, and a second one would commit beside the first. It lists
-// the subagents launched since `subagent.at` that no part holds: this chat's ($CLAUDE_CODE_SESSION_ID, or --session),
-// and those of any other session whose prompt names the run's folder, since the app may give a chat another id when it
-// opens again. Exit 0, with `calls` and what to do in `next`; 2, when it could not look.
+// subagent, before the round is taken as lost. One that waits for a subagent of its own is as quiet as that one (D-114).
+// Neither writes anything.
+// `calls` says whether the call of the subagent that does a part, or its phase's work, went out when the state has no id
+// of it (`subagent.id` null, D-114): a compaction may have hidden it from the chat, and a second one would commit beside
+// the first. It lists the subagents launched since `subagent.at` that no part holds: this chat's
+// ($CLAUDE_CODE_SESSION_ID, or --session), and those of any other session whose prompt names the run's folder, since the
+// app may give a chat another id when it opens again; never one that a subagent started. Exit 0, with `calls` and what to
+// do in `next`; 2, when it could not look.
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
 // (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
 // ~/.claude), and exits 0 only when the round can
@@ -60,6 +62,18 @@ const rowsOf = (text) => String(text).split('\n').flatMap((l) => {
 });
 
 const mtime = (file) => fs.statSync(file).mtimeMs;
+
+/** What the app keeps of a subagent beside its transcript, its type and the one that started it among it; {} without it. */
+function metaOf(folder, id) {
+  try { return JSON.parse(fs.readFileSync(path.join(folder, `agent-${id}.meta.json`), 'utf8')); } catch { return {}; }
+}
+
+/** The last time that a subagent's transcript, or that of one it started, was written: a call to one of its own writes nothing in its own until it returns. */
+function lastWritten(file) {
+  const [folder, bare] = [path.dirname(file), (name) => String(name ?? '').replace(/^agent-|\.jsonl$/g, '')];
+  const started = fs.readdirSync(folder).filter((n) => /^agent-.+\.jsonl$/.test(n) && bare(metaOf(folder, bare(n)).parentAgentId) === bare(path.basename(file)));
+  return Math.max(mtime(file), ...started.map((n) => mtime(path.join(folder, n))));
+}
 
 /** The transcript of the subagent `ref`: a .jsonl as given, or an agent's id looked for in every session's folder (the latest, when a fork copied it); null when there is none. */
 export function subagentFile(ref, projects) {
@@ -248,19 +262,19 @@ export function agentDefinition(markdown) {
   return { [AGENT_NAME]: def };
 }
 
-/** What this chat launches in the foreground, whose notice nobody waits for: never a part's step. */
-const NO_STEP = ['baton:worker', 'baton:explorer', 'Explore'];
+/** What this chat launches in the foreground, whose notice nobody waits for: never a part's work. */
+const NO_PART = ['baton:worker', 'baton:explorer', 'Explore'];
 
 /**
- * The calls that may be the step of `partId` whose id the state lacks (D-114), the likeliest first: this chat's before
- * another's, then the latest. `{ part, step, round, since, session, calls: [{ id, at, here, type, description }], next }`.
+ * The calls that may be the subagent of `partId` whose id the state lacks (D-114), the likeliest first: this chat's before
+ * another's, then the latest. `{ part, step, since, session, calls: [{ id, at, here, type, description }], next }`.
  */
 export function callsOf(state, partId, { projects, session = null }) {
   const part = (Array.isArray(state?.parts) ? state.parts : []).find((p) => p?.id === partId);
   if (!part) throw new UsageError(`part "${partId}" is not in the state`);
   const sub = part.subagent;
-  if (!sub) throw new UsageError(`part ${partId} has no step in a subagent: "subagent" is not in the state`);
-  const said = { part: partId, step: sub.step, round: sub.round, since: sub.at, session };
+  if (!sub) throw new UsageError(`part ${partId} has no subagent in the state`);
+  const said = { part: partId, step: sub.step, since: sub.at, session };
   if (sub.id) return { ...said, calls: [], next: `the state has its id, ${sub.id}: nothing to look for` };
   if (!projects || !fs.existsSync(projects)) throw new UsageError(`no transcripts under ${projects}`);
   const since = Date.parse(sub.at);
@@ -279,9 +293,9 @@ export function callsOf(state, partId, { projects, session = null }) {
       const rows = rowsOf(fs.readFileSync(path.join(folder, name), 'utf8'));
       const first = rows.find((d) => Number.isFinite(Date.parse(d.timestamp)));
       if (!first || Date.parse(first.timestamp) < since) continue;
-      let meta = {};
-      try { meta = JSON.parse(fs.readFileSync(path.join(folder, `agent-${id}.meta.json`), 'utf8')); } catch { /* none: said as it is */ }
-      if (NO_STEP.includes(meta.agentType) || meta.spawnDepth > 1) continue;
+      const meta = metaOf(folder, id);
+      // One with a parent is a subagent's own: a reviewer, say.
+      if (NO_PART.includes(meta.agentType) || meta.parentAgentId || meta.spawnDepth > 1) continue;
       if (!here && !(run && JSON.stringify(rows.find((d) => d.type === 'user')?.message ?? '').includes(run))) continue;
       calls.push({ id, at: first.timestamp, here, type: meta.agentType ?? null, description: meta.description ?? null });
     }
@@ -290,7 +304,7 @@ export function callsOf(state, partId, { projects, session = null }) {
   return {
     ...said, calls,
     next: calls.length
-      ? `its call went out: STATE "subagent": { "id": "${calls[0].id}" }${calls.length > 1 ? `, or another of these when its type and words are the step's and those are not` : ''}, then go on as for a step with its id ("After a cut" in subagent.md). It is not made again`
+      ? `its call went out: STATE "subagent": { "id": "${calls[0].id}" }${calls.length > 1 ? `, or another of these when its type and words are that work's and those are not` : ''}, then go on as for one with its id ("After a cut" in subagent.md). It is not made again`
       : `no subagent was launched since ${sub.at}: the call never went out, and is made now`,
   };
 }
@@ -334,7 +348,7 @@ export function main(argv) {
       if (o.out && fs.existsSync(o.out)) throw new UsageError(`${o.out} exists: a review file is never written over`);
       const row = { model: o.model, effort: o.effort ?? null };
       const text0 = fs.readFileSync(source, 'utf8');
-      const r = cmd === 'check' ? checkRun(text0, { ...row, projects }) : { transcript: source, ...checkSubagent(text0, { ...row, silent: silentMinutes(text0, mtime(source)) }) };
+      const r = cmd === 'check' ? checkRun(text0, { ...row, projects }) : { transcript: source, ...checkSubagent(text0, { ...row, silent: silentMinutes(text0, lastWritten(source)) }) };
       const { text, ...shown } = r;
       if (r.ok && o.out) fs.writeFileSync(o.out, text.endsWith('\n') ? text : `${text}\n`, { flag: 'wx' });
       process.stdout.write(`${JSON.stringify({ ...shown, written: r.ok && o.out ? o.out : null }, null, 1)}\n`);
