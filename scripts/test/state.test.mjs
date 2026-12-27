@@ -4651,24 +4651,22 @@ test("the wake for the week's reset is scheduled from the launch on, with the ru
 test('the state keeps the spend the table said, a part its size, and a wrong field is named (22, D-115)', () => {
   const spend = {
     at: NOW, plan: 'Ultra', basis: { runs: 5, usdPerWeight: 4.2, rest: 0.09, pace: 11.5 }, estimate: null,
-    counters: { all: { percent: 40, resetsAt: '2999-01-01T03:00:00Z' }, fable: null }, version: 'recommended',
+    counters: { all: { percent: 40, resetsAt: '2999-01-01T03:00:00Z' }, fable: null },
     versions: [{ name: 'cheaper 1', parts: { B: { implementer: { model: 'opus', effort: 'medium' } } } }],
-    ifShort: 'cheaper', payCredits: false, holdBefore: null, parts: {}, warnedAt: {},
+    accept: null, parts: {}, warnedAt: {},
   };
   const s = runningState();
   s.parts[0].size = 'M';
   s.spend = spend;
   assert.deepEqual(validateState(s), []);
   // What a part's change writes: the reset it warned of is ahead.
-  const later = applyEvent(s, { event: 'update', set: { 'spend.version': 'cheaper 1', 'spend.parts': { A: { usd: 12.5, fableUsd: 0 } }, 'spend.warnedAt.all': '2999-01-01T03:00:00Z', 'spend.holdBefore': 'B' } }, { now: NOW });
+  const later = applyEvent(s, { event: 'update', set: { 'spend.accept': 'limit', 'spend.parts': { A: { usd: 12.5, fableUsd: 0 } }, 'spend.warnedAt.all': '2999-01-01T03:00:00Z' } }, { now: NOW });
   assert.deepEqual(validateState(later), []);
   assert.equal(later.spend.warnedAt.all, '2999-01-01T03:00:00Z');
   const wrong = (change, re) => { const e = validateState({ ...s, spend: { ...spend, ...change } }); assert.ok(e.length === 1 && re.test(e[0]), JSON.stringify(e)); };
-  wrong({ ifShort: 'stop' }, /^spend\.ifShort: one of cheaper, wait, go-on/);
-  wrong({ version: 'cheaper 9' }, /^spend\.version: .*"cheaper 9"/);
+  wrong({ accept: 'yes' }, /^spend\.accept: null, .*"limit".*"credits"/);
+  wrong({ accept: undefined }, /^spend\.accept/);
   wrong({ versions: [{ name: 'cheaper 1', parts: { Z: {} } }] }, /"Z" is not a part/);
-  wrong({ payCredits: 'yes' }, /^spend\.payCredits/);
-  wrong({ holdBefore: 'Z' }, /^spend\.holdBefore/);
   wrong({ parts: { A: 12 } }, /^spend\.parts\.A/);
   wrong({ warnedAt: { all: 'today' } }, /^spend\.warnedAt/);
   wrong({ basis: { runs: 5 } }, /^spend\.basis/);

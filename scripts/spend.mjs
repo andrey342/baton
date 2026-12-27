@@ -4,18 +4,16 @@
 //   node spend.mjs estimate <runsDir> [--projects <dir>] [--dry-run]            < { "parts", "finalReview", "versions", "usage" }
 //   node spend.mjs check <runDir>/state.json [--part <id> [--reviewer-usage "<the result's line>"]] [--projects <dir>] [--coordinator-title <title> ...]   < get_usage's answer
 //
-// `estimate` reads the table (its parts with `size` and rows), the cheaper versions (`[{ "name", "what", "loses",
-// "parts": { "B": { "implementer": { "model", "effort" } } } }]`: what it changes and what it risks, in plain words, and
-// only the rows it changes) and get_usage's answer, and prints what each one spends: USD, the per cent of the week and of
-// Fable's own limit, each with its range, split at the week's reset, and a verdict. `block` is what the person reads, a
-// line each, in English, for the coordinator to put in their language with these figures. `spend` is the state's field,
-// as the proposal writes it, its `notes` what the person need not read; a version's `pick`, the `parts`
-// (whole rows) and the `set` of the event that chooses it.
+// `estimate` reads the table (its parts with `size` and rows), the cheaper versions (`[{ "what", "loses", "parts":
+// { "B": { "implementer": { "model", "effort" } } } }]`: what it changes, what it may lose as a sentence, and only the
+// rows it changes) and get_usage's answer. It prints `block`, what the person reads, a line each, in English, for the
+// coordinator to put in their language with these figures; `versions`, what each one spends; and `spend`, the state's
+// field, with the cheaper versions worth showing: their rows, whole, and their `estimate`.
 //
-// `check`, at a part's change, adds what the part that ended spent, corrects what is left (never below what the launch
-// said) and compares it with the counter, which other chats fill too. It decides nothing out of the state's `ifShort`,
-// and writes nothing: `set` and `parts` in what it prints go in the coordinator's next STATE. --reviewer-usage gives the
-// result's `reviewer_usage` when the state does not hold it yet: its rounds by `claude -p` are in no transcript.
+// `check`, at a part's change, adds what the part that ended spent, corrects the next one's figure (never below what the
+// launch said) and compares it with what the week's counter has left, which other chats fill too: it starts, or it waits
+// for the reset. It writes nothing: `set` in what it prints goes in the coordinator's next STATE. --reviewer-usage gives
+// the result's `reviewer_usage` when the state does not hold it yet: its rounds by `claude -p` are in no transcript.
 //
 // The history is <runsDir>/spend.jsonl, one line a run, which report.mjs writes at each delivery. The last finished runs
 // with no line get theirs from their transcripts, once: `usd` is null when those are gone.
@@ -27,7 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { StateError, nowIso, parseReviewerUsage } from './state.mjs';
+import { StateError, USAGE_LIMIT_WAKE, nowIso, parseReviewerUsage, rowDelegated } from './state.mjs';
 import { UsageError, usage } from './usage.mjs';
 
 /** USD that 1 % of the week takes, by the plan's name in get_usage: Opus's, Fable's, and Fable's of 1 % of its own limit. */
@@ -48,9 +46,9 @@ export const REST = 0.09;
 /** The runs a repo's figure comes from, and how many make it one to trust. */
 const LAST_RUNS = 5;
 const ENOUGH_RUNS = 3;
-/** The counter that warns, and that holds a part nobody approved to pay. */
+/** The counter that warns, and that holds a part whose credits nobody approved. */
 export const FULL = 90;
-/** A counter up to here has just been emptied: another reset would leave a part hardly more room. */
+/** A counter up to here has just been emptied: another reset would give a part hardly more room. */
 const EMPTIED = 10;
 
 export const SIZES = { S: 1, M: 2, L: 4 };
@@ -144,42 +142,49 @@ const worst = (a) => a.filter(Boolean).sort((x, y) => ORDER.indexOf(y) - ORDER.i
 const verdictOf = (r, free) => (r.high <= free ? 'fits' : r.mid <= free ? 'tight' : 'no');
 
 /**
- * The share of a limit that some USD take, split at its reset: before it, what the pace gives time for, against what the
- * counter has left; after it, the rest against a limit at zero. `rate` is each USD's per cent at the normal rate.
+ * The share of a limit that some USD take: before its reset, what the pace gives time for, against what the counter has
+ * left; the rest, against a limit at zero. `rate` is each USD's per cent at the normal rate. `over` is the USD past
+ * the limit, by the estimate and by its high end.
  */
 function against(total, rate, counter, pace, now) {
-  if (total <= 0) return { total: rangeOf(0), verdict: 'fits', before: null, after: null };
-  const hours = (t) => Math.max(0, (Date.parse(t) - now) / HOUR);
-  const before = counter.resetsAt === null ? total : Math.min(total, pace * hours(counter.resetsAt));
-  const cheap = Math.min(total, pace * hours(PROMOTION.until));
-  // The first `cheap` USD of the run fall inside the promotion.
-  const per = (from, to) => { const inside = Math.max(0, Math.min(to, cheap) - from); return rate * (to - from - inside * (1 - PROMOTION.share)); };
-  const half = (p, free) => { const r = rangeOf(p); return { ...r, free, verdict: verdictOf(r, free) }; };
-  const b = half(per(0, before), Math.max(0, 100 - counter.percent));
-  const a = before < total ? half(per(before, total), 100) : null;
-  return { total: rangeOf(per(0, total)), verdict: worst([b.verdict, a?.verdict]), before: before > 0 ? { ...b, usd: cents(before) } : null, after: a };
+  const per = rate * (now < Date.parse(PROMOTION.until) ? PROMOTION.share : 1);
+  const before = counter.resetsAt === null ? total : Math.min(total, pace * Math.max(0, (Date.parse(counter.resetsAt) - now) / HOUR));
+  const free = Math.max(0, 100 - counter.percent);
+  const halves = [[before, free], [total - before, 100]].filter(([usd]) => usd > 0);
+  return {
+    total: rangeOf(total * per),
+    share: total * per,
+    before: Math.round(before * per),
+    after: Math.round((total - before) * per),
+    free,
+    verdict: worst(['fits', ...halves.map(([usd, room]) => verdictOf(rangeOf(usd * per), room))]),
+    over: [1, MARGIN[1]].map((times) => Math.round(sum(halves.map(([usd, room]) => Math.max(0, usd * times - room / per))))),
+  };
 }
 
 /** What parts of this weight spend: `basis` is `{ usdPerWeight, rest, pace, runs }`, `counters` what countersOf gives. */
 export function spendOf(weight, basis, counters, now) {
-  const { low, mid, high } = { low: MARGIN[0], mid: 1, high: MARGIN[1] };
-  const parts = weight.total * basis.usdPerWeight;
-  const total = parts * (1 + basis.rest);
+  const total = weight.total * basis.usdPerWeight * (1 + basis.rest);
   const fable = weight.fable * basis.usdPerWeight;
-  const out = { usd: { low: Math.round(total * low), mid: Math.round(total * mid), high: Math.round(total * high) }, fableUsd: Math.round(fable), week: null, fable: null, verdict: null };
+  const out = { usd: { low: Math.round(total * MARGIN[0]), mid: Math.round(total), high: Math.round(total * MARGIN[1]) }, fableUsd: Math.round(fable), week: null, fable: null, verdict: null };
   const f = counters?.known ? WEEK[counters.plan] : null;
   if (!f) return out;
   // Fable's outside the plan is not of the week: only credits pay it.
   const rate = ((total - fable) / f.opus + (f.fable === null ? 0 : fable / f.fable)) / total;
   if (counters.all) out.week = against(total, rate, counters.all, basis.pace, now);
   if (counters.fable && f.fableOwn !== null && fable > 0) out.fable = against(total, fable / f.fableOwn / total, counters.fable, basis.pace, now);
-  // Too few runs behind it: never surely.
-  const sure = (v) => (v === 'fits' && basis.runs < ENOUGH_RUNS ? 'tight' : v);
-  // Fable's own limit, alone, stops nothing: its rows go to their reserve.
-  if (out.fable) Object.assign(out.fable, { short: { fits: null, tight: 'may not reach', no: 'does not reach' }[out.fable.verdict], verdict: sure(out.fable.verdict) });
-  out.verdict = out.week ? sure(out.week.verdict) : null;
+  // Too few runs behind it: never surely. Fable's own limit, alone, stops nothing: its rows go to their reserve.
+  if (out.week) out.verdict = out.week.verdict === 'fits' && basis.runs < ENOUGH_RUNS ? 'tight' : out.week.verdict;
   return out;
 }
+
+/** What one part takes of the week from now on, with its range; null when it has no figure. */
+function takesOf(part, basis, counters, now, fableFull) {
+  const weight = weightOf([part], { fableFull });
+  return weight && counters?.all ? spendOf(weight, basis, { ...counters, all: { ...counters.all, resetsAt: null } }, now).week?.total ?? null : null;
+}
+/** Whether a part waits for the reset: its middle does not fit, or its high end where credits nobody chose would pay. Never at a counter just emptied: each week starts a part. */
+const isShort = (takes, week, credits) => takes !== null && week.percent > EMPTIED && takes[credits ? 'high' : 'mid'] > 100 - week.percent;
 
 // ---------------------------------------------------------------- the history
 
@@ -291,14 +296,14 @@ export function basisOf(history) {
 // ---------------------------------------------------------------- the proposal
 
 /** The parts with a version's rows in place of theirs; a row keeps what the version does not change of it. */
-export function withVersion(parts, version, keep = []) {
+export function withVersion(parts, version) {
   return parts.map((p) => {
-    const change = keep.includes(p.id) ? null : version?.parts?.[p.id];
+    const change = version?.parts?.[p.id];
     if (!isObj(change)) return p;
     const out = { ...p };
     for (const role of ROLES) {
       if (!isObj(change[role]) || !isObj(p[role])) continue;
-      const row = { ...p[role], ...change[role] };
+      const row = { ...p[role], ...change[role], reason: `cheaper version: ${version.what}` };
       if (familyOf(row.model) !== 'fable' && !isObj(change[role].reserve)) delete row.reserve;
       out[role] = row;
     }
@@ -306,11 +311,9 @@ export function withVersion(parts, version, keep = []) {
   });
 }
 
-/** The rows a version changes, whole, as `parts` of an event takes them: a row there takes the place of the state's, its skills and condition with it. */
-function rowsOf(parts, version, why, keep = []) {
-  const rows = withVersion(parts, version, keep);
-  return Object.fromEntries(rows.filter((p, n) => p !== parts[n]).map((p) => [p.id, Object.fromEntries(ROLES.filter((r) => isObj(version.parts[p.id][r]) && isObj(p[r])).map((r) => [r, { ...p[r], reason: `${version.name}: ${why}` }]))]));
-}
+/** The rows a version changes, whole, as `parts` of an event takes them: one there takes the place of the state's, its skills and condition with it. */
+const rowsOf = (parts, version) => Object.fromEntries(withVersion(parts, version).filter((p, n) => p !== parts[n])
+  .map((p) => [p.id, Object.fromEntries(ROLES.filter((r) => isObj(version.parts[p.id][r])).map((r) => [r, p[r]]))]));
 
 function checkTable(input) {
   const parts = list(input.parts);
@@ -325,253 +328,204 @@ function checkTable(input) {
     if (!SIZES[p.size]) throw new UsageError(`part ${p.id}: "size" is S, M or L, as its row of the table says`);
     rows(p, `part ${p.id}`);
   }
-  for (const v of list(input.versions)) {
-    if (typeof v.name !== 'string' || !isObj(v.parts) || !v.what || !v.loses) throw new UsageError('a cheaper version is { "name", "what", "loses", "parts": { "<part>": { "implementer|reviewer|critic": { "model", "effort" } } } }: what it changes and what it risks losing, in a few plain words, and only the rows it changes ("Cheaper versions" in prompts/models.md)');
+  list(input.versions).forEach((v, n) => {
+    const name = `cheaper version ${n + 1}`;
+    if (!isObj(v.parts) || !v.what || !v.loses) throw new UsageError(`${name} is { "what", "loses", "parts": { "<part>": { "implementer|reviewer|critic": { "model", "effort" } } } }: what it changes, what it may lose, as a sentence in plain words, and only the rows it changes ("Cheaper versions" in prompts/models.md)`);
     for (const [id, change] of Object.entries(v.parts)) {
       const part = parts.find((p) => p.id === id);
-      if (!part) throw new UsageError(`${v.name}: the table has no part ${id}`);
-      for (const role of Object.keys(change)) if (!ROLES.includes(role) || !isObj(change[role]) || !isObj(part[role])) throw new UsageError(`${v.name}, part ${id}, ${role}: a cheaper version lowers a row the table has, and never takes a review out`);
-      rows(withVersion([part], v)[0], `${v.name}, part ${id}`);
+      if (!part) throw new UsageError(`${name}: the table has no part ${id}`);
+      for (const role of Object.keys(change)) if (!ROLES.includes(role) || !isObj(change[role]) || !isObj(part[role])) throw new UsageError(`${name}, part ${id}, ${role}: a cheaper version lowers a row the table has, and never takes a review out`);
+      rows(withVersion([part], v)[0], `${name}, part ${id}`);
     }
-  }
-}
-
-const local = (iso) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
-const span = (r) => `${r.mid} % (between ${r.low} and ${r.high})`;
-const FITS = { fits: 'It fits', tight: 'It is tight: it may not fit', no: 'It does not fit' };
-
-/** What the estimate leaves out or does not know, a sentence each: `screen`, what may change what the person chooses; `notes`, the rest, for the state. */
-function saidOf(input, weight, counters, basis) {
-  const [screen, notes] = [[], []];
-  const f = counters?.known ? WEEK[counters.plan] : null;
-  if (!counters) notes.push("your plan's use could not be read");
-  else if (!f) notes.push(`no figure for the plan ${counters.plan ?? '(not given)'}: the spend goes without a per cent`);
-  else if (!counters.all) notes.push("the week's counter could not be read");
-  if (f && basis.runs > 0) {
-    if (f.estimated.includes('opus')) notes.push(`estimated: the week of ${counters.plan} is worked out from Ultra's`);
-    if (weight.fable > 0 && f.estimated.includes('fable')) notes.push(`estimated: Fable's share on ${counters.plan} is worked out from Ultra's`);
-    if (list(input.parts).some((p) => ROLES.some((r) => ['sonnet', 'haiku'].includes(familyOf(p[r]?.model))))) notes.push('estimated: Sonnet and Haiku are taken as Opus for each dollar');
-  }
-  if ([input.finalReview, input.finalReview?.firstRound].some((r) => familyOf(r?.model) === 'fable')) screen.push('The final review on Fable, not measured, is on top.');
-  if (f && f.fable === null && weight.fable > 0) screen.push(`${counters.plan} does not include Fable: only credits pay its rows.`);
-  // With no figure for its share, its meter alone says whether its rows may meet the limit.
-  if (weight.fable > 0 && counters && !(f?.fable && basis.runs > 0) && !(counters.fable?.percent <= 40)) screen.push(counters.fable ? `Fable's limit is at ${counters.fable.percent} %: at 100 % its rows run on their reserve.` : "Fable's meter was not given: if it fills, its rows run on their reserve.");
-  if (['Pro', 'Max'].includes(counters?.plan)) screen.push('The 5-hour limit, not in the count, may pause it on the way.');
-  return { screen, notes };
-}
-
-/** The spend's line of the block, in English. */
-function lineFor(s, counters, basis, screen) {
-  const { all = null, fable = null } = counters ?? {};
-  const end = screen.length ? ` ${screen.join(' ')}` : '';
-  const at = all ? ` You are at ${all.percent} %${s.fable ? ` and ${fable.percent} %` : ''}; ${all.resetsAt ? `${s.fable && fable.resetsAt === all.resetsAt ? 'they reset' : 'it resets'} on ${local(all.resetsAt)}` : 'the reset was not given'}.` : '';
-  // One word for a figure nobody measured, the plan's or Fable's on it; which one is in the notes.
-  const guess = s.week && WEEK[counters.plan].estimated.some((k) => k === 'opus' || s.fableUsd > 0) ? ' (estimated)' : '';
-  if (basis.usdPerWeight === null) return `Spend: with no earlier run in this repo, it cannot be estimated.${at}${end}`;
-  const few = basis.runs < ENOUGH_RUNS ? `, estimated with ${basis.runs} run${basis.runs > 1 ? 's' : ''}` : '';
-  if (!s.week) return `Spend: about ${s.usd.mid} USD (between ${s.usd.low} and ${s.usd.high}) at the API price${few}; its per cent of your week is not known.${end}`;
-  const own = s.fable ? ` and ${span(s.fable.total)} of Fable's limit` : '';
-  const split = s.week.before && s.week.after && s.week.total.high > s.week.before.free ? ` Before the reset, ${span(s.week.before)}, with ${s.week.before.free} % left; after it, ${span(s.week.after)} of a new week.` : '';
-  const ownShort = s.fable?.short && s.verdict !== 'no' ? ` Fable's own limit ${s.fable.short}: its rows then run on their reserve.` : '';
-  return `Spend${guess}: ${span(s.week.total)} of your week on ${counters.plan}${own}, other chats not counted.${at}${split} ${FITS[s.week.verdict === 'fits' ? 'fits' : s.verdict]}${few}.${s.week.total.mid > 100 ? ' It is more than a week of your limit: it goes on after each reset.' : ''}${ownShort}${end}`;
-}
-
-/** What the person reads of the spend under the table, a line each, in English: the spend, each cheaper version, how to make it fit, and the credits. */
-function blockFor(input, all, options, counters, basis, screen) {
-  const [first, ...cheaper] = all;
-  const out = [lineFor(first, counters, basis, screen)];
-  const less = (a, b) => { const n = a.mid - (b?.mid ?? 0); return n > 0 ? `${n} %` : 'under 1 %'; };
-  cheaper.forEach((v, n) => {
-    const { what, loses } = input.versions[n];
-    const own = first.fable && (v.fable?.total.mid ?? 0) < first.fable.total.mid ? ` and ${less(first.fable.total, v.fable?.total)} less of Fable's limit` : '';
-    out.push(`${v.name[0].toUpperCase()}${v.name.slice(1)} · ${what}: ${v.week ? `${less(first.week.total, v.week.total)} less of your week${own}` : `${v.savesPercent} % less than the table`}. What it risks: ${loses}.`);
   });
-  if (!cheaper.length) out.push('No cheaper version keeps what the parts need.');
-  const credits = counters?.credits === true;
-  if (cheaper.length && !credits && first.week && first.verdict !== 'no') out[out.length - 1] += ' If it stops fitting half way, the parts left take the first cheaper one that fits.';
-  if (options) {
-    const { partsNow: now, wait } = options;
-    const ways = [
-      ...options.cheaper.slice(0, 1).map((v) => `«${v.name}» (${v.verdict === 'fits' ? 'it fits' : 'tight'})`),
-      ...(now ? [`«${now.parts.join(', ')} now», the rest after the reset`] : []),
-      ...(wait && wait.verdict !== 'no' ? ['«launch it after the reset»'] : []),
-      ...(options.credits ? [`«launch, and pay with credits», ${options.credits.usd.mid > 0 ? `about ${options.credits.usd.mid} USD (up to ${options.credits.usd.high})` : `up to ${options.credits.usd.high} USD`}`] : []),
-      options.savedReset,
-    ];
-    out.push(`To make it fit: ${ways.join('; ')}.${first.verdict === 'no' && !credits && first.week.total.mid <= 100 ? ' Launched as it is, the limit stops it on the way and it goes on after the reset.' : ''}`);
-  }
-  if (credits) out.push(`${basis.usdPerWeight !== null && first.week ? `If it stops fitting half way, ${cheaper.length ? 'the parts left take a cheaper version that fits; if none does, a part' : 'a part'} that does not fit in what is left of the week, or any at ${FULL} %, waits for the reset` : `At ${FULL} % of the week, the next part waits for the reset`}. The one at work finishes, and past the limit the app charges credits.`);
-  return out;
 }
 
-/** What the person can do when the figures do not fit, or barely: null when they do. */
-function optionsFor(input, weights, all, basis, counters, now) {
-  const [first, ...cheaper] = all;
-  const w = first.week;
-  if (!w || w.verdict === 'fits') return null;
-  const out = { cheaper: cheaper.filter((v) => v.week.verdict === 'fits' || (w.verdict === 'no' && v.week.verdict === 'tight')).map((v) => ({ name: v.name, verdict: v.verdict })).sort((a, b) => (b.verdict === 'fits') - (a.verdict === 'fits')) };
-  const { all: week } = counters;
-  if (week.resetsAt) {
-    // The parts that fit in what is left now, whenever they run: by the high end, or by the middle when not even the first one does.
-    const parts = list(input.parts);
-    const free = 100 - week.percent;
-    const upTo = (end) => {
-      const k = parts.findIndex((_, i) => {
-        const s = spendOf(weightOf(parts.slice(0, i + 1)), { ...basis, pace: 1e9 }, { ...counters, all: { ...week, percent: 0 } }, now);
-        return s.week.total[end] > free;
-      });
-      return k === -1 ? parts.length : k;
-    };
-    const k = upTo('high') || upTo('mid');
-    if (k > 0 && k < parts.length) out.partsNow = { parts: parts.slice(0, k).map((p) => p.id), holdBefore: parts[k].id, resumeAt: week.resetsAt };
-    out.wait = { resumeAt: week.resetsAt, verdict: spendOf(weights[0], basis, { ...counters, all: { percent: 0, resetsAt: null } }, Date.parse(week.resetsAt)).verdict };
+const local = (iso, minutes = 0) => new Intl.DateTimeFormat('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(Date.parse(iso) + minutes * 60_000)).replace(',', '');
+/** The wake goes five minutes after the reset (D-99). */
+const wakeOf = (week) => (week.resetsAt ? `on ${local(week.resetsAt, 5)}` : 'after the reset');
+const ends = (s) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+
+/** What the figures stand on and the person need not read, for the state. */
+function notesOf(input, weight, counters, basis) {
+  const f = counters?.known ? WEEK[counters.plan] : null;
+  if (!counters) return ["your plan's use could not be read"];
+  if (!f) return [`no figure for the plan ${counters.plan ?? '(not given)'}: the spend goes without a per cent`];
+  return [
+    ...(counters.all ? [] : ["the week's counter could not be read"]),
+    ...(basis.runs > 0 && f.estimated.includes('opus') ? [`estimated: the week of ${counters.plan} is worked out from Ultra's`] : []),
+    ...(basis.runs > 0 && weight.fable > 0 && f.estimated.includes('fable') ? [`estimated: Fable's share on ${counters.plan} is worked out from Ultra's`] : []),
+    ...(basis.runs > 0 && list(input.parts).some((p) => ROLES.some((r) => ['sonnet', 'haiku'].includes(familyOf(p[r]?.model)))) ? ['estimated: Sonnet and Haiku are taken as Opus for each dollar'] : []),
+  ];
+}
+
+/** What may happen to the rows on Fable, in one sentence at most. */
+function fableOf(s, weight, counters, basis) {
+  if (weight.fable <= 0 || !counters) return '';
+  if (counters.known && WEEK[counters.plan].fable === null) return ` ${counters.plan} does not include Fable: only credits pay its rows.`;
+  if (s.fable) return s.fable.verdict === 'fits' ? '' : ` Fable's own limit ${s.fable.verdict === 'no' ? 'does' : 'may'} not reach: its rows then run on their reserve.`;
+  // With no figure for its share, its meter alone says whether its rows may meet the limit.
+  if (!counters.fable) return " Fable's meter was not given: if it fills, its rows run on their reserve.";
+  return counters.fable.percent <= 40 ? '' : ` Fable's limit is at ${counters.fable.percent} %: at 100 % its rows run on their reserve.`;
+}
+
+/** The spend's line of the block. */
+function lineFor(input, s, weight, counters, basis) {
+  const { all = null, fable = null } = counters ?? {};
+  const f = counters?.known ? WEEK[counters.plan] : null;
+  const review = [input.finalReview, input.finalReview?.firstRound].some((r) => familyOf(r?.model) === 'fable') ? ', plus the final review on Fable, which is not measured' : '';
+  const at = all ? ` You are at ${all.percent} %${s.fable ? ` and ${fable.percent} %` : ''}; ${all.resetsAt ? `${s.fable && fable.resetsAt === all.resetsAt ? 'they reset' : 'it resets'} on ${local(all.resetsAt)}` : 'the reset was not given'}.` : '';
+  const end = `${fableOf(s, weight, counters, basis)}${['Pro', 'Max'].includes(counters?.plan) ? ' The 5-hour limit, not in the count, may pause it on the way.' : ''}${counters?.credits ? ' Your credits are on: a part at work that goes past the limit spends them.' : ''}`;
+  if (basis.usdPerWeight === null) return `Spend: with no earlier run in this repo, it cannot be estimated${review}.${at}${end}`;
+  const few = basis.runs < ENOUGH_RUNS ? `there ${basis.runs > 1 ? 'are' : 'is'} only ${basis.runs} run${basis.runs > 1 ? 's' : ''} to estimate it by` : null;
+  if (!s.week) return `Spend: about ${s.usd.mid} USD at the API price (3 times in 4, between ${s.usd.low} and ${s.usd.high})${review}${few ? `; ${few}` : ''}; its per cent of your week is not known.${end}`;
+  const { total, before, after, free, verdict } = s.week;
+  // The figure nobody measured is the one that says so: the plan's, or Fable's on it.
+  const guess = (on) => (on ? ' (estimated)' : '');
+  const guessed = s.fableUsd > 0 && f.estimated.includes('fable');
+  const own = s.fable ? ` and ${s.fable.total.mid} %${guess(guessed)} of Fable's limit${s.fable.verdict === 'fits' ? '' : ` (between ${s.fable.total.low} and ${s.fable.total.high})`}` : '';
+  const split = verdict !== 'fits' && before > 0 && after > 0 ? ` Before the reset, ${before} %, with ${free} % left; the rest, in the new week.` : '';
+  const says = total.mid > 100 ? 'It is more than a week of your limit: it goes on after each reset'
+    : { fits: few ? 'It seems to fit' : 'It fits', tight: 'It is tight: it may not fit', no: 'It does not fit' }[verdict];
+  return `Spend: about ${total.mid} %${guess(f.estimated.includes('opus') || (guessed && !s.fable))} of your week on ${counters.plan} (3 times in 4, between ${total.low} and ${total.high})${own}${review}, other chats not counted.${at}${split} ${says}${few ? `; ${few}` : ''}.${end}`;
+}
+
+/** A cheaper version's line: what it changes, what is left of the figure, and what it may lose. */
+function versionLine(v, n, first) {
+  let takes = `${v.savesPercent} % less than the table`;
+  if (v.week) {
+    const same = v.week.total.mid === first.week.total.mid;
+    takes = same ? 'under 1 % less of your week' : `${v.week.total.mid} % of your week${n ? '' : ` instead of ${first.week.total.mid}`}`;
+    if (first.fable && v.fable?.total.mid !== first.fable.total.mid) takes += v.fable ? ` and ${v.fable.total.mid} % of Fable's limit` : " and nothing of Fable's limit";
   }
-  if (counters.credits) {
-    const over = (end) => sum([w.before, w.after].filter(Boolean).map((h) => (h[end] > h.free ? (h[end] - h.free) / h[end] : 0) * (h === w.before ? h.usd : first.usd.mid - (w.before?.usd ?? 0)) * (end === 'high' ? MARGIN[1] : 1)));
-    out.credits = { usd: { mid: Math.round(over('mid')), high: Math.round(over('high')) } };
-  }
-  out.savedReset = 'or a saved limit reset, if you have one: I cannot see it';
-  return out;
+  return `${v.name[0].toUpperCase()}${v.name.slice(1)} · ${v.what}: ${takes}. ${ends(v.loses)}`;
+}
+
+/** When it is tight or does not fit: what the run does as it is, and what the person can say instead. */
+function waysLine(input, first, cheaper, counters, basis, now, fableFull) {
+  const { all: week, credits } = counters;
+  const parts = list(input.parts);
+  // The parts that start before the wait, one after another, as `check` will look at them.
+  let used = week.percent;
+  const stop = parts.findIndex((p) => {
+    const takes = takesOf(p, basis, counters, now, fableFull);
+    if (isShort(takes, { percent: used }, credits) || (credits && used >= FULL)) return true;
+    used += takes.mid;
+    return false;
+  });
+  const on = wakeOf(week);
+  const asIs = first.week.total.mid > 100 ? `I do what fits each week and go on alone after each reset, the next one ${on}`
+    : stop > 0 ? `I do what fits (up to ${parts[stop - 1].id}, more or less) and go on alone ${on}`
+      : stop < 0 ? `I go on, and what does not fit I finish alone ${on}`
+        : credits ? `${parts[0].id} waits for the reset, and I start it alone ${on}` : `I start ${parts[0].id}, and if the limit cuts it I go on alone ${on}`;
+  const fits = cheaper.find((v) => v.week.verdict === 'fits') ?? (first.week.verdict === 'no' ? cheaper.find((v) => v.week.verdict === 'tight') : null);
+  const [mid, high] = first.week.over;
+  const ways = [
+    ...(fits ? [`«${fits.name}», which ${fits.week.verdict === 'fits' ? 'fits' : 'may fit'}`] : []),
+    ...(credits ? [`«pay with credits», ${mid > 0 ? `about ${mid} USD (up to ${high})` : `up to ${high} USD`}`] : []),
+    'a saved limit reset, if you have one: I cannot see it',
+  ];
+  return `As it is: ${asIs}. Or ${ways.join('; or ')}.`;
 }
 
 /** The proposal's estimate: see the head of this file. */
 export function estimate(input, history, { now = Date.now() } = {}) {
   if (!isObj(input)) throw new UsageError('estimate reads { "parts", "finalReview", "versions", "usage" } from its standard input');
   checkTable(input);
+  const parts = list(input.parts);
   const counters = countersOf(input.usage);
   const basis = basisOf(history);
-  const versions = list(input.versions);
   const fableFull = (counters?.fable?.percent ?? 0) >= 100;
-  const weights = [null, ...versions].map((v) => weightOf(withVersion(list(input.parts), v), { fableFull }));
-  const all = weights.map((weight, n) => ({
-    name: n ? versions[n - 1].name : 'recommended',
-    weight: cents(weight.total),
-    ...(n ? { savesPercent: Math.round(100 * (1 - weight.total / weights[0].total)) } : {}),
-    ...(basis.usdPerWeight === null ? { usd: null, week: null, fable: null, verdict: null } : spendOf(weight, basis, counters, now)),
-  }));
-  for (const v of all.slice(1)) if (v.weight >= all[0].weight) throw new UsageError(`${v.name} is not cheaper than the table: it weighs ${v.weight}, and the table ${all[0].weight}`);
-  const first = all[0];
-  const options = basis.usdPerWeight === null ? null : optionsFor(input, weights, all, basis, counters, now);
-  const { screen, notes } = saidOf(input, weights[0], counters, basis);
-  const figures = (v) => ({ usd: v.usd, week: v.week?.total ?? null, fable: v.fable?.total ?? null, verdict: v.verdict });
-  // Launched knowing it does not fit, it goes on, unless credits would pay what nobody approved.
-  const ifShort = (v) => (v.verdict === 'no' && !counters?.credits ? 'go-on' : 'cheaper');
+  const table = weightOf(parts, { fableFull });
+  const figure = (weight) => ({ weight: cents(weight.total), ...(basis.usdPerWeight === null ? { usd: null, week: null, fable: null, verdict: null } : spendOf(weight, basis, counters, now)) });
+  const first = figure(table);
+  const costOf = (v) => v.week?.share ?? v.weight;
+  // Only the versions that save, each over the one before: on a plan whose week Fable is not in, taking a row off it adds.
+  const cheaper = [];
+  list(input.versions).forEach((v, n) => {
+    const weight = weightOf(withVersion(parts, v), { fableFull });
+    if (weight.total >= table.total) throw new UsageError(`cheaper version ${n + 1} is not cheaper than the table: it weighs ${cents(weight.total)}, and the table ${first.weight}`);
+    const of = figure(weight);
+    if (costOf(of) < costOf(cheaper.at(-1) ?? first)) cheaper.push({ name: `cheaper ${cheaper.length + 1}`, what: v.what, loses: v.loses, rows: rowsOf(parts, v), savesPercent: Math.round(100 * (1 - weight.total / table.total)), ...of });
+  });
+  const said = (v) => ({ usd: v.usd, week: v.week?.total ?? null, fable: v.fable?.total ?? null, verdict: v.verdict });
   return {
-    block: blockFor(input, all, options, counters, basis, screen),
-    versions: all.map((v, n) => (n ? { ...v, pick: { parts: rowsOf(list(input.parts), versions[n - 1], versions[n - 1].what), set: { 'spend.version': v.name, 'spend.estimate': figures(v), 'spend.ifShort': ifShort(v) } } } : v)),
-    options,
+    block: [
+      lineFor(input, first, table, counters, basis),
+      ...(cheaper.length ? cheaper.map((v, n) => versionLine(v, n, first)) : ['No cheaper version: it would lose what the parts need, or save nothing.']),
+      ...(first.week && first.week.verdict !== 'fits' ? [waysLine(input, first, cheaper, counters, basis, now, fableFull)] : []),
+    ],
     basis,
+    versions: [{ name: 'recommended', ...first }, ...cheaper.map(({ rows, ...v }) => v)],
     spend: {
       at: nowIso(new Date(now)),
       plan: counters?.plan ?? null,
       basis: { runs: basis.runs, usdPerWeight: basis.usdPerWeight, rest: basis.rest, pace: basis.pace },
-      estimate: figures(first),
+      estimate: said(first),
       counters: { all: counters?.all ?? null, fable: counters?.fable ?? null },
-      version: 'recommended',
-      versions: versions.map(({ name, parts }) => ({ name, parts })),
-      ifShort: ifShort(first),
-      payCredits: false,
-      holdBefore: null,
+      versions: cheaper.map((v) => ({ name: v.name, parts: v.rows, estimate: said(v) })),
+      accept: null,
       parts: {},
       warnedAt: {},
-      notes,
+      notes: notesOf(input, table, counters, basis),
     },
   };
 }
 
 // ---------------------------------------------------------------- the part change
 
-const rank = (list_, v) => list_.indexOf(v);
-/** Whether a chat may set this row on a session already open with no question of the app: it is at the row or above. */
-const reaches = (chat, row) => rank(EFFORTS, chat?.effort) >= rank(EFFORTS, row.effort) && rank(Object.keys(FACTORS), familyOf(chat?.model)) >= rank(Object.keys(FACTORS), familyOf(row.model));
-
 /**
- * How many times over the launch's figure the parts left are taken, from what the ended ones spent and were said to. It
+ * How many times over the launch's figure the next part is taken, from what the ended ones spent and were said to. It
  * only rises: the first half of a run spends less for its weight than the rest (18 of 21 runs).
  */
 export const correctionOf = (real, said) => (said > 0 ? Math.max(1, Math.round((real / said) * 100) / 100) : 1);
 
 /**
- * What is left of a run against what the account has left, and what to do about it. Pure: `state` holds the rows, the
- * sizes and `spend`, with what each part spent; `answer` is get_usage's. Prints `do`: "nothing", "cheaper" or "wait".
+ * Whether the next part fits in what the week's counter has left. Pure: `state` holds the rows, the sizes and `spend`,
+ * with what each part spent; `answer` is get_usage's. Prints `do`: "nothing", it starts, or "wait", for the reset.
  */
 export function check(state, answer, { now = Date.now() } = {}) {
   const spend = isObj(state.spend) ? state.spend : null;
   const counters = countersOf(answer);
+  const [week, fable, credits] = [counters?.all ?? null, counters?.fable ?? null, counters?.credits === true];
   const parts = list(state.parts);
-  const pending = parts.filter((p) => p.status !== 'done');
-  const fableFull = (counters?.fable?.percent ?? 0) >= 100;
-  const out = { do: 'nothing', why: null, left: null, correction: null, counters: counters ? { plan: counters.plan, all: counters.all, fable: counters.fable, credits: counters.credits } : null, set: {} };
+  // The launch has its first part `working` before its session starts.
+  const next = parts.find((p) => !p.status || p.status === 'pending' || (p.status === 'working' && !p.startedAt)) ?? null;
+  const out = { do: 'nothing', why: null, next: next?.id ?? null, takes: null, correction: null, counters: counters && { plan: counters.plan, all: week, fable, credits }, set: {} };
+  if (!spend) return { ...out, why: 'the state has no "spend": a run proposed before 0.8, or with no estimate' };
 
-  const basis = isObj(spend?.basis) && spend.basis.usdPerWeight > 0 ? { ...spend.basis } : null;
-  const spendWith = (rows) => { const w = weightOf(rows, { fableFull }); return w && spendOf(w, basis, counters, now); };
-  if (basis && pending.length) {
+  if (spend.basis?.usdPerWeight > 0 && next) {
     const done = parts.filter((p) => p.status === 'done' && spend.parts?.[p.id]?.usd > 0);
-    const said = (weightOf(done)?.total ?? 0) * basis.usdPerWeight;
-    const real = sum(done.map((p) => spend.parts[p.id].usd));
-    out.correction = correctionOf(real, said);
-    basis.usdPerWeight *= out.correction;
-    out.left = spendWith(pending);
+    out.correction = correctionOf(sum(done.map((p) => spend.parts[p.id].usd)), (weightOf(done)?.total ?? 0) * spend.basis.usdPerWeight);
+    out.takes = takesOf(next, { ...spend.basis, usdPerWeight: spend.basis.usdPerWeight * out.correction }, counters, now, fable?.percent >= 100);
   }
-  const verdict = out.left?.verdict ?? null;
-  const week = counters?.all ?? null;
-  const wait = (why) => Object.assign(out, { do: 'wait', why, resumeAt: week?.resetsAt ?? null });
+  const resetOf = (counter) => counter.resetsAt ?? 'unknown';
+  // Their «go on» is for the reset of the wait it answered, the one the push named.
+  let accept = spend.accept ?? null;
+  if (accept === 'limit' && week && spend.warnedAt?.all !== resetOf(week)) out.set['spend.accept'] = accept = null;
+  const short = week !== null && isShort(out.takes, week, credits);
+  const left = week && Math.max(0, 100 - week.percent);
+  if (!next) out.why = 'nothing is left to start';
+  else if (!week) out.why = "the week's counter could not be read";
+  else if (accept === 'credits' || (accept === 'limit' && !credits)) out.why = accept === 'credits' ? 'the person chose to pay with credits' : 'the person said to go on until the limit';
+  else if (short || (credits && week.percent >= FULL)) {
+    out.do = 'wait';
+    out.why = `${short ? `part ${next.id} takes ${out.takes.mid} % of the week, up to ${out.takes.high} %, and ${left} % is left` : `the week is at ${week.percent} %`}${credits ? ', and nobody chose to pay with credits' : ''}`;
+    out.resumeAt = week.resetsAt;
+  } else if (!out.takes) out.why = spend.basis?.usdPerWeight > 0 ? 'no figure for this plan' : 'no earlier run to estimate with';
+  else out.why = out.takes.mid > left || (credits && out.takes.high > left) ? `the week has just started: part ${next.id} would fit no better after another reset` : `part ${next.id} fits: ${out.takes.mid} % of the week, and ${left} % is left`;
 
-  // The run's own word of the launch: some parts now, the rest after the reset that the launch saw.
-  // A part that has started keeps its rows, and no wait is before it.
-  const started = pending.filter((p) => p.status && p.status !== 'pending').map((p) => p.id);
-  const next = pending.find((p) => !started.includes(p.id))?.id ?? null;
-  // A wait looks at the next part alone, never at all that is left: so each week starts at least one, and a run of more than a week goes on.
-  const partOf = (rows) => (out.left && week && next !== null ? spendOf(weightOf([rows.find((p) => p.id === next)], { fableFull }), { ...basis, pace: 1e9 }, counters, now).week.total : null);
-  const isShort = (p) => p !== null && (week.percent >= FULL || (p.high > 100 - week.percent && week.percent > EMPTIED));
-  const part = partOf(pending);
-  const nextShort = isShort(part);
-  const short = part && `part ${next} may take up to ${part.high} % of the week, and ${Math.max(0, 100 - week.percent)} % is left`;
-  const starts = part && (week.percent <= EMPTIED && part.high > 100 - week.percent ? `part ${next} would fit no better after another reset: it starts` : `part ${next} fits in what is left of the week: it starts`);
-  const heldTo = spend?.counters?.all?.resetsAt ?? null;
-  const hold = next !== null && spend?.holdBefore === next;
-  const unpaid = counters?.credits === true && spend?.payCredits !== true;
-  if (!spend || next === null) out.why = spend ? 'nothing is left to start' : 'the state has no "spend": a run proposed before 0.8, or with no estimate';
-  else if (hold && heldTo && Date.parse(heldTo) > now) { wait('holdBefore: the parts of now are done, and the rest go after the reset'); out.resumeAt = heldTo; }
-  else if (unpaid && week && week.percent >= FULL) wait(`the week is at ${week.percent} %, and nobody chose to pay with credits`);
-  else if (verdict === null) out.why = !counters ? 'the counters could not be read' : basis ? 'no figure for this plan or its counter' : 'no earlier run to estimate with';
-  // Credits that nobody chose hold a part that may reach them even when the middle of what is left fits.
-  else if (verdict !== 'no' && !(unpaid && nextShort)) out.why = verdict === 'fits' ? 'it fits' : 'it is tight, and it goes on';
-  else if (spend.ifShort === 'wait') {
-    if (nextShort) wait(`${short}, and the person chose to wait for the reset`);
-    else out.why = `not all that is left fits, but ${starts}`;
-  } else if (spend.ifShort === 'cheaper') {
-    const now_ = weightOf(pending, { fableFull }).total;
-    for (const v of list(spend.versions)) {
-      // A session already open is lowered only by a chat at the new row or above: the app would ask for a click.
-      const kept = pending.filter((p) => !started.includes(p.id) && p.session && isObj(v.parts?.[p.id]?.implementer) && !reaches(state.coordinator, withVersion([p], v)[0].implementer)).map((p) => p.id);
-      const rows = withVersion(pending, v, [...started, ...kept]);
-      if (weightOf(rows, { fableFull }).total >= now_) continue;
-      const left = spendWith(rows);
-      if (left.verdict === 'no' || (unpaid && isShort(partOf(rows)))) continue;
-      const changed = rows.filter((p, n) => p !== pending[n]);
-      Object.assign(out, { do: 'cheaper', why: `it ${verdict === 'no' ? 'does' : 'may'} not fit, and with ${v.name} it ${left.verdict === 'fits' ? 'does' : 'may'}`, version: v.name, left, kept });
-      out.parts = rowsOf(pending, v, 'what is left did not fit in the week', [...started, ...kept]);
-      out.sessions = changed.filter((p) => p.session && isObj(v.parts[p.id].implementer)).map((p) => ({ part: p.id, session: p.session.id ?? null, model: p.implementer.model, effort: p.implementer.effort }));
-      out.set['spend.version'] = v.name;
-      break;
-    }
-    if (out.do === 'nothing') {
-      if (unpaid && nextShort) wait(`no cheaper version fits, ${short}, and nobody chose to pay with credits`);
-      else if (unpaid) out.why = `not all that is left fits, but ${starts}`;
-      else out.why = 'it does not fit, and no cheaper version does: lowering a row would lose quality and the limit would cut all the same';
-    }
-  } else if (unpaid && nextShort) wait(`${short}, and «go on» does not choose credits: the person has to name them`);
-  else out.why = 'it does not fit, and the person chose to go on';
-  if (hold && out.do !== 'wait') out.set['spend.holdBefore'] = null;
-
-  // One push for each counter and each reset (12): the week's at 90 % or with a «no», Fable's at 90 %.
-  const due = [];
-  if (week && (week.percent >= FULL || verdict === 'no')) due.push('all');
-  if (counters?.fable && counters.fable.percent >= FULL && pending.some((p) => ROLES.some((r) => familyOf(p[r]?.model) === 'fable'))) due.push('fable');
-  const push = due.filter((k) => spend && spend.warnedAt?.[k] !== (counters[k].resetsAt ?? 'unknown'));
-  for (const k of push) out.set[`spend.warnedAt.${k}`] = counters[k].resetsAt ?? 'unknown';
-  if (push.length) out.push = push.map((k) => (k === 'all' ? `your week is at ${week.percent} %${verdict === 'no' ? ', and what is left of the run does not fit' : ''}: ${{ nothing: `the run goes on (${out.why ?? 'nothing to change'})`, cheaper: `the parts left go on with ${out.version}`, wait: `the run waits for the reset${out.resumeAt ? ` (${local(out.resumeAt)})` : ''}` }[out.do]}` : `Fable is at ${counters.fable.percent} %: at 100 %, its rows run on their reserve, and the run goes on`));
+  // One push for each counter and each reset (12), at 90 %; a wait always says itself, and what happens next.
+  const alone = week?.resetsAt && rowDelegated(state, USAGE_LIMIT_WAKE);
+  const push = [];
+  if (out.do === 'wait') {
+    const then = alone ? `I start it alone after the reset, ${wakeOf(week)}, with the app open.` : `It waits for your «go on» after the reset${week.resetsAt ? `, on ${local(week.resetsAt)}` : ''}.`;
+    push.push(['all', `Your week is at ${week.percent} %, and part ${next.id} ${credits ? 'might go past the limit, which your credits would pay' : 'does not fit in what is left'}. ${then} Say ${credits ? '«go on, and pay with credits»' : '«go on»'} to start it now.`]);
+  } else if (week?.percent >= FULL && spend.warnedAt?.all !== resetOf(week)) {
+    push.push(['all', `Your week is at ${week.percent} %. The run goes on${accept === 'credits' ? ', and past the limit it spends your credits, as you chose' : `; if the limit stops it, ${alone ? `I pick it up alone ${wakeOf(week)}` : 'it waits for your «go on» after the reset'}`}.`]);
+  }
+  if (fable?.percent >= FULL && spend.warnedAt?.fable !== resetOf(fable) && parts.some((p) => p.status !== 'done' && ROLES.some((r) => familyOf(p[r]?.model) === 'fable'))) push.push(['fable', `Fable is at ${fable.percent} %: at 100 %, its rows run on their reserve, and the run goes on.`]);
+  for (const [k] of push) out.set[`spend.warnedAt.${k}`] = resetOf(counters[k]);
+  if (push.length) out.push = push.map(([, text]) => text);
   return out;
 }
 

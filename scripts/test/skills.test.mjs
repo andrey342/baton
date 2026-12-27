@@ -352,7 +352,7 @@ test('what a limit of the whole account stops is said where the row `usage-limit
   assert.match(texts['answer.md'], /The message the app writes by itself after a usage limit's reset[^\n]*is not theirs: "The account's usage limit" in `limit\.md`, with `limit\.mjs --app-continue`\. It ends no `waiting`, answers no question/);
   const run = read('skills/run/SKILL.md');
   // The yes says it with both of its conditions (D-113).
-  assert.match(run, /`usage-limit-wake`, «retomarlo solo cuando se reinicie tu límite, si lo alcanza y la app sigue abierta»/);
+  assert.match(run, /`usage-limit-wake`, «si se acaba tu semana, o la parte siguiente no cabe en lo que queda, esperar al reinicio y seguir solo, con la app abierta»/);
   assert.match(read('README.md'), /\*\*When it does not help\*\* \(D-107\): a limit of your whole account/);
 });
 
@@ -660,11 +660,17 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   const left = texts['limit.md'].split("## What is left, at a part's change")[1].split('\n## ')[0];
   assert.match(left, /`node "PLUGIN\/scripts\/spend\.mjs" check "<runDir>\/state\.json" --part <X> --reviewer-usage /);
   // Each answer of the script has its way, and no other is named.
-  assert.deepEqual([...left.matchAll(/^- \*\*`(\w+)`\*\*/gm)].map((m) => m[1]), ['nothing', 'cheaper', 'wait']);
-  assert.match(left, /which asks nobody/);
+  assert.deepEqual([...left.matchAll(/^- \*\*`(\w+)`\*\*/gm)].map((m) => m[1]), ['nothing', 'wait']);
+  assert.match(left, /it lowers no row by itself, and asks nobody/);
+  assert.match(run, /"At the launch" in `skills\/event\/limit\.md`/);
+  assert.match(left, /\*\*At the launch\*\*/);
   const words = texts['limit.md'].split('## Their words on the spend')[1];
-  for (const [said, field] of [['«espera al reinicio»', '`spend.ifShort: "wait"`'], ['«sigue igual»', '`spend.ifShort: "go-on"`'], ['«paga con créditos»', '`spend.payCredits: true`']]) assert.ok(words.split('\n').some((l) => l.startsWith(`| ${said}`) && l.includes(field)), said);
-  assert.ok(words.split('\n').find((l) => l.startsWith('| «sigue igual»')).includes('it does not choose them'));
+  const row = (said) => words.split('\n').find((l) => l.startsWith(`| ${said}`)) ?? '';
+  assert.match(row('«sigue», «continúa»'), /`spend\.accept: "limit"`[^\n]*With credits on it does not choose them[^\n]*«sigue, y paga con créditos»/);
+  assert.match(row('«paga con créditos»'), /`spend\.accept: "credits"`[^\n]*never a yes to something else/);
+  assert.match(row('a cheaper version'), /holds its rows, whole/);
+  // The rule for a word before the reset has the same exception where a pause is taken up (review r1, F-2).
+  assert.match(texts['resume.md'], /In a wait of the spend their first «sigue» or «continúa» is enough, but with credits on \("Their words on the spend" in `limit\.md`/);
   assert.match(read('prompts/implementer.md'), /\*\*Before each review, Critic or audit round\*\*, `mcp__ccd_session_mgmt__get_usage`[^\n]*once in the part/);
 });
 

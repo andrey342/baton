@@ -99,7 +99,7 @@ A part's weight is its size times its implementer's factor plus a fifth of its r
 
 ## The spend (22, D-115)
 
-`spend.mjs estimate` says, before the yes, what the plan takes of the week ("The spend" in `/baton:run`). It changes no row: the table stays what you recommend for the work, and the cheaper versions under it are the person's to take.
+`spend.mjs estimate` says, before the yes, what the plan takes of the week ("The spend" in `/baton:run`). It changes no row: the table stays what you recommend for the work, and the cheaper versions under it are the person's to take. With `usage-limit-wake` out of the yes, or no `CronCreate`, say in its lines that the run waits for their «continúa» where they say that it goes on alone.
 
 **Cheaper versions**: one or two, the second on top of the first, chosen for what this plan loses least. Never one that takes out a review or a Critic, and never a step a part's own reason rules out. Look in this order, and skip what does not apply:
 
@@ -109,7 +109,7 @@ A part's weight is its size times its implementer's factor plus a fifth of its r
 | a Critic from Fable to Opus `high` | 71 % of that row, and all of its share of Fable's limit | the reader on another model than the one that wrote it, which nobody has measured |
 | an implementer from Opus `high` to `medium`, in a part a gate proves | 23 % of that row | 0 to 2 points in public tests: what the gate does not see is left to the reviewer |
 
-Each has its `name` («cheaper 1», «cheaper 2»), `what` it changes and what it `loses`, in a few plain words that name the parts. None left without losing what a part needs: `versions` empty, and the block says so.
+Each has `what` it changes, in a few plain words that name the parts, and what it `loses`, a sentence the person understands with no table at hand: «Puede fallar algo más en lo más difícil.», «Pierde el segundo lector en un modelo distinto del que escribe.» The script names them, «cheaper 1» and «cheaper 2», and leaves out one that saves nothing of this plan's week. None left without losing what a part needs: `versions` empty.
 
 ## The quota (D-108)
 

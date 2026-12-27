@@ -87,8 +87,8 @@ export const TRACE_ORIGINS = ['person', 'session', 'notification', 'scheduled'];
 export const WAKE_STATUSES = ['scheduled', 'fired', 'cancelled'];
 // The scheduled wake fires this long after the reset the app named, so the limit is over when it runs.
 export const WAKE_AFTER_RESET_MS = 5 * 60 * 1000;
-// What a run does when the rest of it stops fitting in the week (22, D-115): its cheaper version, the reset, or nothing.
-export const IF_SHORT = ['cheaper', 'wait', 'go-on'];
+// What the person said to a part that does not fit in the week (22, D-115): go on until the limit, or pay with credits.
+export const SPEND_ACCEPTS = ['limit', 'credits'];
 const PART_SIZES = ['S', 'M', 'L'];
 // A run a limit can cut: its wake for the week's reset may be scheduled from the launch on (`scheduledWake.early`, D-115).
 const WAKE_AHEAD = ['running', 'reopened', 'waiting', 'closing', 'done-not-delivered'];
@@ -831,9 +831,8 @@ function checkScheduledWake(state, errors) {
 
 /**
  * `spend` (22, D-115), what `spend.mjs estimate` printed at the proposal and what `spend.mjs check` adds at each part's
- * change: the figures the correction starts from (`basis`), the counters at the launch, the cheaper versions and the one
- * on (`version`), what each ended part spent (`parts`), what to do when the rest stops fitting (`ifShort`), whether the
- * person chose to pay with credits, the part held for the reset, and the counters already warned of.
+ * change: the figures the correction starts from (`basis`), the counters at the launch, the cheaper versions, what each
+ * ended part spent (`parts`), the person's word on a part that does not fit (`accept`), and the counters already warned of.
  */
 function checkSpend(state, ids, errors) {
   const sp = state.spend;
@@ -846,14 +845,9 @@ function checkSpend(state, ids, errors) {
   if (!isObj(b) || !isCount(b.runs) || !(b.usdPerWeight === null || positive(b.usdPerWeight)) || !(Number.isFinite(b.rest) && b.rest >= 0) || !positive(b.pace)) errors.push(`spend.basis: { runs, usdPerWeight, rest, pace }, ${from}; "usdPerWeight" null in a repo with no earlier run`);
   const time = (x) => x === undefined || x === null || (typeof x === 'string' && TIME_RE.test(x));
   if (!['all', 'fable'].every((k) => time(sp.counters?.[k]?.resetsAt))) errors.push(`spend.counters: { "all", "fable" }, each { "percent", "resetsAt" } with the reset in UTC, or null, ${from}`);
-  if (!IF_SHORT.includes(sp.ifShort)) errors.push(`spend.ifShort: one of ${IF_SHORT.join(', ')}`);
-  if (typeof sp.payCredits !== 'boolean') errors.push('spend.payCredits: true only when the person chose, by name, to pay with credits; else false');
-  if (!Array.isArray(sp.versions) || !sp.versions.every((v) => isObj(v) && isText(v.name) && isObj(v.parts))) errors.push('spend.versions: [{ "name", "parts": { "<part>": { "<role>": { "model", "effort" } } } }], the cheaper versions, or an empty list');
-  else {
-    for (const v of sp.versions) for (const id of Object.keys(v.parts)) if (!known.has(id)) errors.push(`spend.versions, ${v.name}: "${id}" is not a part`);
-    if (sp.version !== 'recommended' && !sp.versions.some((v) => v.name === sp.version)) errors.push(`spend.version: "recommended", or the name of one of spend.versions; got ${JSON.stringify(sp.version ?? null)}`);
-  }
-  if (sp.holdBefore !== undefined && sp.holdBefore !== null && !known.has(sp.holdBefore)) errors.push(`spend.holdBefore: "${sp.holdBefore}" is not a part; the one before which the run waits for the reset, or null`);
+  if (sp.accept !== null && !SPEND_ACCEPTS.includes(sp.accept)) errors.push(`spend.accept: null, or what the person said to the wait: "limit", go on until it, or "credits", which only the words that name them write; got ${JSON.stringify(sp.accept ?? null)}`);
+  if (!Array.isArray(sp.versions) || !sp.versions.every((v) => isObj(v) && isText(v.name) && isObj(v.parts))) errors.push('spend.versions: [{ "name", "parts": { "<part>": { "<role>": <its whole row> } }, "estimate" }], the cheaper versions, or an empty list');
+  else for (const v of sp.versions) for (const id of Object.keys(v.parts)) if (!known.has(id)) errors.push(`spend.versions, ${v.name}: "${id}" is not a part`);
   for (const [id, x] of Object.entries(isObj(sp.parts) ? sp.parts : {})) if (!known.has(id) || !isObj(x) || !(Number.isFinite(x.usd) && x.usd >= 0)) errors.push(`spend.parts.${id}: { "usd", "fableUsd" } of a part of the run, as \`spend.mjs check\` prints it`);
   if (sp.parts !== undefined && !isObj(sp.parts)) errors.push('spend.parts: { "<part>": { "usd", "fableUsd" } }, what each ended part spent');
   if (sp.warnedAt !== undefined && (!isObj(sp.warnedAt) || !Object.entries(sp.warnedAt).every(([k, t]) => ['all', 'fable'].includes(k) && (t === 'unknown' || (typeof t === 'string' && TIME_RE.test(t)))))) errors.push('spend.warnedAt: { "all", "fable" }, each the reset of the counter a push warned of, or "unknown"');
