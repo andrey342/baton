@@ -552,6 +552,9 @@ test('split and inventory of a part say up to where its inbox goes, and leave th
     assert.equal(r.code, 0);
     assert.match(r.err, /^inbox: .*inbox-P1\.md goes up to entry 2;[^\n]*\n$/);
   }
+  // `check` says nothing of it.
+  const checked = run('check', folder, 'P1');
+  assert.deepEqual([checked.code, checked.err], [0, '']);
   // At the limit too, where the round is not dealt.
   const past = run('split', folder, 'P1', '--repo', repo, '--limit', '1');
   assert.deepEqual([past.code, /up to entry 2/.test(past.err)], [1, true]);
@@ -748,7 +751,20 @@ test('a Head line is read in the ways a reviewer writes it, and when it is not, 
   save(1, reviewOf(LAB_ROWS.slice(0, 3), { skills: 'src-review', heads: `Head: root ${lab.head}\n` }));
   save(2, reviewOf(rows2, { heads: `Head: root ${head2}\n` }));
   assert.deepEqual([inventory().code, inventory().out.skills.missing], [1, ['src-review']]);
-  assert.match(inventory().out.reasons.join('\n'), /review-P1-r1\.md names skills and does not count/);
+  assert.match(inventory().out.reasons.join('\n'), /review-P1-r1\.md names skills and does not count: its inventory leaves out a file/);
+  // Any other slip has every file, and the rerun that narrows from it is sound.
+  const slips = {
+    'a count one short': reviewOf(LAB_ROWS).replace('N_scope = 4', 'N_scope = 3'),
+    'a reviewed count one short': reviewOf(LAB_ROWS).replace('N_reviewed = 4', 'N_reviewed = 3'),
+    'a row too many': reviewOf([...LAB_ROWS, 'root | aa.md | 1 | `three`']),
+    'a row of another repo': reviewOf([...LAB_ROWS, 'other | a.md | 1 | `three`']),
+    'a file twice': reviewOf([...LAB_ROWS, LAB_ROWS[0]]),
+  };
+  for (const [slip, text] of Object.entries(slips)) {
+    save(1, text.replace('Skills: none\n', `Skills: src-review\nHead: root ${lab.head}\n`));
+    assert.equal(run('inventory', folder, 'P1', '--repo', lab.repo, '--file', 'review-P1-r1.md').code, 1, slip);
+    assert.equal(inventory().code, 0, slip);
+  }
   // With a whole one before it, that one is.
   save(1, reviewOf(LAB_ROWS, { skills: 'src-review', heads: `Head: root ${lab.head}\n` }));
   save(2, reviewOf(rows2.slice(1), { skills: 'src-review', heads: `Head: root ${head2}\n` }));

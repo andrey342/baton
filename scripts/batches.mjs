@@ -636,16 +636,16 @@ export function checkInventory(inv, diff, { readAtHead, skills = [], sample = 2,
 
 /**
  * Whether an earlier review read the whole part as it was then: a row for each file of the diff at its heads. One
- * that did not was run again, and is nobody's last reading of a file (D-116). Its quotes are not judged: the
- * check of that round read two rows at random, and which ones is not written.
+ * that did not was run again, and is nobody's last reading of a file (D-116). Only a file left out counts, as
+ * `reviewer.md` tells the next reviewer: with a wrong count, a row too many or a false quote the files were read all
+ * the same, and a round narrowed from it is sound.
  */
 function readWhole(inv, repos) {
-  if (!inv.found || inv.scope !== inv.rows.length || inv.reviewed !== inv.rows.length) return false;
-  if (inv.rows.some((row) => !repos.some((r) => r.name === row.repo))) return false;
+  if (!inv.found) return false;
   return repos.every((r) => {
     const sha = inv.heads[r.name];
     if (!sha || !isAncestor(r.path, r.ref, sha)) return true; // nothing to hold it to: `skillsAsked` asks for all
-    return checkBatches(diffFiles(r.path, r.ref, sha).map((p) => ({ repo: r.name, path: p })), [{ files: inv.rows.filter((row) => row.repo === r.name) }]).ok;
+    return checkBatches(diffFiles(r.path, r.ref, sha).map((p) => ({ repo: r.name, path: p })), [{ files: inv.rows }]).missing.length === 0;
   });
 }
 
@@ -766,7 +766,7 @@ export function inventory(runFolder, part, repos, { file, skills = [], sample = 
       reasons: [
         ...verdict.reasons,
         ...(unknown.length ? [`every matching skill of ${unknown.join(', ')} is asked for, since ${last} has no \`Head: <repo> <commit>\` line that can be read for it, or its commit is not on the part's line`] : []),
-        ...(skipped.length ? [`${skipped.join(', ')} names skills and does not count: its inventory does not hold the part's diff`] : []),
+        ...(skipped.length ? [`${skipped.join(', ')} names skills and does not count: its inventory leaves out a file of the part`] : []),
       ],
     };
   };
