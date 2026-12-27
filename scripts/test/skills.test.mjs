@@ -360,7 +360,7 @@ test('the five rows of the yes are said in one line of the block, and offered no
   const said = [...line.matchAll(/«([^»]*(?:«[^»]*»[^»]*)*)»/g)].map((m) => m[1]);
   assert.ok(said.length >= 6 && said.slice(1).every((x) => !/[`_]|\w-\w+-/.test(x)), said.join(' · '));
   assert.match(run, /«Te parará, previsto: nada\.»/);
-  assert.match(run, /\*\*Unplanned\*\*, always, whole: «Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión o si algo falla dos veces\.»/);
+  assert.match(run, /\*\*Unplanned\*\*, always, whole: «Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión, si algo falla dos veces o si la app no deja pasar un mensaje\.»/);
   // A row that neither the yes nor a delegation covers is said among the planned stops, each with its words.
   const planned = run.split('**Planned:**')[1].split('\n')[0];
   for (const row of ['subagent-implementer', 'usage-limit-wake']) assert.match(planned, new RegExp(`\`${row}\`(?: \\([^)]*\\))?, «[^»]+`), row);

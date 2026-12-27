@@ -47,7 +47,7 @@ baton: mode=normal delivery=pr base=main
   Este chat está en high y B pide xhigh («Extra» en el selector): con tu «sí» lo subo, y la app te pedirá un clic. Si lo subes tú antes en el selector, no hay clic. Si dices que te vas, no lo subo y B irá en high. También vale «baja B a high».
   Tu «sí» incluye: arrancar cada parte sin preguntarte, la pausa antes de D (no te pide nada), cerrar sesiones del run que no trabajan si falta memoria, seguir en este chat con un subagente si la app no deja abrir una sesión, y retomarlo solo cuando se reinicie tu límite, si lo alcanza y la app sigue abierta.
   Te parará, previsto: la pausa antes de C (elegir el diseño, ~14:30) y publicar en `frontend`.
-  Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión o si algo falla dos veces.
+  Imprevisto: te escribo si una parte pregunta algo que solo tú decides, si se le acaban las rondas de revisión, si algo falla dos veces o si la app no deja pasar un mensaje.
   También vale con palabras: «sin subagente», «pregúntame en las pausas».
   ¿Lanzo con esta tabla?
   ```
