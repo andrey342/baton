@@ -14,7 +14,7 @@
 // `freeGb`, the free RAM, is shown and holds nothing back: with half a GB free, the machine measured had 10.5 to reserve,
 // and the app closes idle sessions by itself when RAM runs short.
 //
-// It is called before each session is opened ahead ("The sessions opened ahead" in skills/event/start.md), and never in
+// It is called once in a turn that opens sessions ("The sessions opened ahead" in skills/event/start.md), and never in
 // the background. Node 18 or later, no dependencies.
 
 import fs from 'node:fs';
