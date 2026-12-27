@@ -557,6 +557,9 @@ test('a subagent of this chat is a session without a window: one call per piece 
 test('with the yes that names the subagent no refusal of a start stops the run, and a question never offers a call just refused (1, 4, D-114)', () => {
   const start = texts['start.md'];
   assert.match(start, /- \*\*Refused\*\*, those retries done: the chain below, after its step 1\. With `subagent-implementer` in the yes, whatever the app's words[^\n]*Without it, only when this turn may not start sessions[^\n]*escalate, `kind` `blocked`/);
+  // A turn that a notice opened may start none: one try, and nothing of it waits for the person as an odd refusal would.
+  assert.match(start, /1\. \*\*`start_session`\*\*[^\n]*\*\*In a turn that a subagent's notice opened it is one try, with none of those retries\*\*[^\n]*goes on to step 2/);
+  assert.match(start, /Without it, only when this turn may not start sessions \(one that a subagent's notice opened, whatever the words\)/);
   // A session opened ahead that came back below its row does not take the part under that yes.
   assert.match(start, /One left \*\*below\*\* the row is replaced the same way with `subagent-implementer` in the yes[^\n]*without it, it takes the part, and the line says what it runs on/);
   assert.match(start, /With the subagent's own call refused, the question goes without that button/);
