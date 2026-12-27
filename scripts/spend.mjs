@@ -433,10 +433,13 @@ function waysLine(input, first, cheaper, counters, basis, now) {
   const alone = input.wake !== false && week.resetsAt !== null;
   const then = alone ? `go on alone ${wakeOf(week)}` : `wait for ${handOf(week)}`;
   const A = parts[0].id;
-  const asIs = first.week.total.mid > 100 ? `I do what fits each week and ${alone ? `go on alone after each reset, the next one ${wakeOf(week)}` : 'wait for your «go on» after each reset'}`
-    : stop > 0 ? `I do what fits (up to ${parts[stop - 1].id}, more or less) and ${then}`
-      : stop < 0 ? `I go on, and if something does not fit, I ${alone ? `finish it alone ${wakeOf(week)}` : then}`
-        : credits ? `${A} waits for ${alone ? `the reset, and I start it alone ${wakeOf(week)}` : handOf(week)}` : `I start ${A}, and if the limit cuts it I ${then}`;
+  const each = first.week.total.mid > 100 ? `I do what fits each week and ${alone ? 'go on alone' : 'wait for your «go on»'} after each reset` : null;
+  // The first part held back is said first, however long the run (review r3, F-2).
+  const asIs = stop === 0 && credits ? `${A} waits for ${alone ? `the reset, and I start it alone ${wakeOf(week)}` : handOf(week)}${each ? `; from there ${each}` : ''}`
+    : each ? `${each}${alone ? `, the next one ${wakeOf(week)}` : ''}`
+      : stop > 0 ? `I do what fits (up to ${parts[stop - 1].id}, more or less) and ${then}`
+        : stop < 0 ? `I go on, and if something does not fit, I ${alone ? `finish it alone ${wakeOf(week)}` : then}`
+          : `I start ${A}, and if the limit cuts it I ${then}`;
   const fits = cheaper.find((v) => v.week.verdict === 'fits') ?? (first.week.verdict === 'no' ? cheaper.find((v) => v.week.verdict === 'tight') : null);
   const ways = [
     ...(fits ? [`«${fits.name}», which ${fits.week.verdict === 'fits' ? 'fits' : 'may fit'}`] : []),

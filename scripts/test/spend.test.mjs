@@ -321,10 +321,11 @@ const launching = (input, history, now, earlier = []) => { const r = propose(inp
 
 test('at the launch, a table that says that it fits never waits, and its line says what the first part does (review r2, F-1)', () => {
   const small = [part('A', 'S'), part('B', 'S'), part('C', 'M')];
+  const large = ['A', 'B', 'C', 'D', 'E', 'F'].map((id) => part(id, 'L', opus('xhigh'))); // more than a week of Pro (review r3, F-2)
   let [fits, waits] = [0, 0];
   const ran = [{ ...part('Z', 'M'), status: 'done', startedAt: '2027-03-01T00:00:00Z' }];
-  for (const parts of [small, TABLE]) for (const earlier of [[], ran]) for (const credits of [true, false]) for (const hours of [1, 6, 30, 144]) for (let week = 0; week <= 100; week += 1) {
-    const usage = account({ week, credits });
+  for (const [parts, plan] of [[small, 'Ultra'], [TABLE, 'Ultra'], [large, 'Pro']]) for (const earlier of [[], ran]) for (const credits of [true, false]) for (const hours of [1, 6, 30, 144]) for (let week = 0; week <= 100; week += 1) {
+    const usage = account({ week, credits, plan });
     const { r, s } = launching({ parts, versions: [], usage }, past(5), before(hours), earlier);
     const c = check(s, usage, { now: before(hours) });
     assert.equal(c.next, 'A');
@@ -334,6 +335,7 @@ test('at the launch, a table that says that it fits never waits, and its line sa
     if (c.do === 'wait') waits += 1;
     assert.equal(c.do === 'wait', / A waits for the reset, and I start it alone /.test(r.block.at(-1)), `${week} % ${credits} ${hours} h: ${r.block.at(-1)}`);
   }
+  assert.match(propose({ parts: large, versions: [], usage: account({ plan: 'Pro', week: 90, credits: true }) }, past(5), before(144)).block.at(-1), /^As it is: A waits for the reset, and I start it alone on Mon \d\d:05; from there I do what fits each week and go on alone after each reset\. Or/);
   assert.ok(fits > 500 && waits > 5, `${fits} ${waits}`);
 });
 
