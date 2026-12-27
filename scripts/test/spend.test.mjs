@@ -251,6 +251,7 @@ test('the block: a line for the spend and one for each cheaper version when it f
   const paid = propose({ usage: account({ week: 97, credits: true }) }, past(5), before(100)).block;
   assert.match(paid[3], /«launch, and pay with credits», about \d+ USD \(up to \d+\)/);
   assert.match(paid[4], /^If it stops fitting half way, the parts left take a cheaper version that fits; if none does, or at 90 % of the week, I wait/);
+  assert.match(propose({ usage: account({ week: 88, credits: true }) }).block[3], /«launch, and pay with credits», up to \d+ USD;/);
   // With nothing to estimate by, 90 % still holds what nobody approved to pay.
   assert.match(propose({ usage: account({ credits: true }) }, []).block.at(-1), /^At 90 % of the week, I wait for the reset/);
 });

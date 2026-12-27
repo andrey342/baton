@@ -382,7 +382,7 @@ function blockFor(input, all, options, counters, basis, screen) {
       ...options.cheaper.slice(0, 1).map((v) => `«${v.name}» (${v.verdict === 'fits' ? 'it fits' : 'tight'})`),
       ...(now ? [`«${now.parts.join(', ')} now», the rest after the reset`] : []),
       ...(wait && wait.verdict !== 'no' ? ['«launch it after the reset»'] : []),
-      ...(options.credits ? [`«launch, and pay with credits», about ${options.credits.usd.mid} USD (up to ${options.credits.usd.high})`] : []),
+      ...(options.credits ? [`«launch, and pay with credits», ${options.credits.usd.mid > 0 ? `about ${options.credits.usd.mid} USD (up to ${options.credits.usd.high})` : `up to ${options.credits.usd.high} USD`}`] : []),
       options.savedReset,
     ];
     out.push(`To make it fit: ${ways.join('; ')}.${first.verdict === 'no' && !credits ? ' Launched as it is, the limit stops it on the way and it goes on after the reset.' : ''}`);
