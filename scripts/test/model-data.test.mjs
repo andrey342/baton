@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FACTORS, MARGIN, PACE, PROMOTION, REST, SIZES, SIZE_UNKNOWN, WEEK } from '../spend.mjs';
 import { PRICES, messageCost } from '../usage.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -105,6 +106,27 @@ test('models.md has the weights and the ratios of model-data.md, and each factor
     });
     assert.deepEqual(rows[r].slice(1), cells, label);
   });
+});
+
+test("spend.mjs has the week's limit, the weights and the ratios of model-data.md (22, D-115)", () => {
+  const rows = table(DATA, "## The week's limit").map(([plan, ...c]) => [plan, ...c.slice(0, 3).map((x) => (x === '—' ? null : Number(x)))]);
+  assert.deepEqual(rows, Object.entries(WEEK).map(([plan, f]) => [plan, f.opus, f.fable, f.fableOwn]));
+  // What the table calls estimated is what the person is told so.
+  for (const [plan, , , , how] of table(DATA, "## The week's limit")) assert.deepEqual([/^estimated/.test(how), /Fable estimated/.test(how)], [WEEK[plan].estimated.includes('opus'), WEEK[plan].estimated.includes('fable')], plan);
+  const text = DATA.split("\n## The week's limit\n")[1].split('\n## ')[0];
+  const [, share, until] = text.match(/use takes (half) of the limit until (\S+Z)\./);
+  assert.deepEqual([share === 'half' ? 0.5 : null, Date.parse(until.replace(/T(\d\d:\d\d)Z/, 'T$1:00Z'))], [PROMOTION.share, Date.parse(PROMOTION.until)]);
+  assert.deepEqual(text.match(/between ([\d.]+) and ([\d.]+) times its estimate/).slice(1).map(Number), MARGIN);
+  assert.equal(Number(text.match(/([\d.]+) USD an hour/)[1]), PACE);
+  assert.equal(Number(text.match(/(\d+) % over the parts/)[1]) / 100, REST);
+  assert.equal(Number(text.match(/counts (\d+), the mean/)[1]), SIZE_UNKNOWN);
+  assert.deepEqual(MODELS.match(/\*\*Size:\*\* (S \d, M \d, L \d)/)[1], Object.entries(SIZES).map(([k, n]) => `${k} ${n}`).join(', '));
+  for (const m of models) {
+    const f = FACTORS[m.alias];
+    assert.deepEqual(f.efforts, ratios.get(m.name).map((c) => Number(c.replace(' †', ''))), m.name);
+    if (typeof f.weight === 'number') assert.equal(f.weight, Number(m.weight), m.name);
+    else assert.equal(`${f.weight.S} (S), ${f.weight.M} (M, L)`, m.weight, m.name);
+  }
 });
 
 /** Every «<Model> `<effort>` (<factor>)» of a text, with its factor in the Weight table (Haiku's in M and L). */

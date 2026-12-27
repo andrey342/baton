@@ -2,7 +2,7 @@
 
 Checked: 2026-12-22
 
-The figures behind `models.md`, `scripts/usage.mjs` and the ids `skills/event/start.md` starts sessions on. `models.md` holds the rules and repeats only the figures a proposal needs; open this file when a figure is asked for, when it is due, or when a model in use is not in it. `scripts/test/model-data.test.mjs` fails when one of those files says something else than this one.
+The figures behind `models.md`, `scripts/usage.mjs`, `scripts/spend.mjs` and the ids `skills/event/start.md` starts sessions on. `models.md` holds the rules and repeats only the figures a proposal needs; open this file when a figure is asked for, when it is due, or when a model in use is not in it. `scripts/test/model-data.test.mjs` fails when one of those files says something else than this one.
 
 **Due** 45 days after the date above, or as soon as a session's or a review's `Model:` line names an id that is not in the first table. A proposal made with the data due says so in one line under the table; it changes no row by itself.
 
@@ -83,9 +83,31 @@ Haiku 5.5, thousands of output tokens in AA: 39.8, 70.2, 109, 164, 281.
 
 **Reviewing** has one source, CodeRabbit (`coderabbit.ai/blog/claude-opus-sonnet-5-6-code-review`, read 2026-12-21; one vendor, with no sample size or cost given). Known bugs found, `low` to `xhigh`: Opus 5.6 73.0, 73.8, 75.5 and 74.3 %; Sonnet 5.6 70.3, 70.3, 70.3 and 71.6 %. At `high` Opus 5.6 is right in 38.5 % of its comments, with 20.3 a pull request, against 54.7 % and 12.3 for Opus 5.5; a correct comment missing from the key counts as wrong.
 
+## The week's limit
+
+Read: 2026-12-27. What `scripts/spend.mjs` estimates a run's share of the week with (22, D-115). A dollar is the equivalent API price of `usage.mjs`, not money paid. USD that 1 % takes, at the normal rate:
+
+| Plan | Opus, of the week | Fable, of the week | Fable, of its own limit | How it is known |
+|---|---|---|---|---|
+| Pro | 2.9 | — | — | estimated: a tenth of Ultra, by the official 1, 5 and 10; Fable is not in it, only with credits |
+| Max | 13.9 | 6 | 3 | Opus measured: 13.9, 14.1 and 13.6 in three weeks (85, 93 and 93 points); Fable estimated, half of Ultra |
+| Ultra | 29.5 | 12 | 6 | measured: Opus 29.0 and 30.0 (23 and 11 points); Fable, one stretch of 22 points of the week and 43 of its own |
+
+- **Sonnet and Haiku** count as Opus for each dollar: not measured.
+- **The promotion:** use takes half of the limit until 2027-01-04T00:00Z. Measured since 2026-12-21: Opus 64 to 68 USD for each point on Ultra.
+- **The margin:** what a run really spent is between 0.7 and 1.9 times its estimate. Over the 21 measured runs (`scripts/test/fixtures/spend-runs.json`), 19 have an earlier one of their repo: the median is 1.04, and 14 fall inside; the worst, 2.86.
+- **The pace:** 11.5 USD an hour, the median of 5 runs (9.6 to 23.9), until the repo has 3 of its own.
+- **The coordinator:** 9 % over the parts (7 to 9 % of a run), until a run of the repo has it measured.
+- **A part with no size written** (a run of before 0.8) counts 3, the mean of the 140 measured: with it in place of every size of the earlier runs, the median is 0.96 and 14 of 19 fall inside, as with the sizes.
+- **What is left of a run** is never put below what the launch said: in 18 of the 21 the first half of the parts spends less for its weight than the rest. Over their 97 part changes, that puts the total below the real one 57 times, the launch's figure 59, and a correction that also goes down 79.
+- **Not measured:** the 5-hour limit of Pro and Max, use outside the computer the figures come from, and the final review apart from the part whose session runs it.
+
+How: every `get_usage` answer in one account's transcripts from 2026-11-30 to 2026-12-27 against the API price of the messages between two of them. Official pages, read 2026-12-26, under `support.claude.com/en/articles/`: `11647753` (the limits), `17728952` (Ultra), `11049741` (Max), `15424964` (Fable by plan), `19096155` (the promotion), `12429409` (credits).
+
 ## Bringing it up to date
 
 1. Read each source above again, and the vendor's *Models*, *Effort* and *Pricing* pages; change the figures, the reading dates and the date at the top.
 2. **A new version of a model with no data yet** takes its family's place at once: its id here and in `start.md` and `models.md`, since a session's subagents inherit its version; the vendor's default effort for the new one, not the old row's; its family's previous ratios and weight with † in every cell, until a source gives its cost by effort. A level does not spend the same from one version to the next: from Opus 5.5 to 5.6, over the same four sources, `low` went from 0.33 to 0.72 and `max` from 3.3 to 6.5. In USD per task, `low`, `high` and `max`, Opus 5.5 cost 1.164, 4.167 and 12.222 in AA; 0.7461, 2.423 and 12.8661 in FC; 1.43, 3.87 and 11.88 in CB; 8.34, 22.25 and 58.53 in BH (read 2026-12-21).
 3. Copy into `models.md` the ratios, weights and row factors that changed, and into `usage.mjs` the prices.
-4. Run `node --test scripts/test/model-data.test.mjs`, and read `models.md` again: a starting point whose figures changed may no longer hold.
+4. The week's limit: measure it again once the promotion is over, and copy its figures into `spend.mjs`.
+5. Run `node --test scripts/test/model-data.test.mjs`, and read `models.md` again: a starting point whose figures changed may no longer hold.
