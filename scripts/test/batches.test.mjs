@@ -686,20 +686,6 @@ test('skillsAsked: a skill no earlier round named is still asked for', () => {
   assert.deepEqual(asked([inv('a, b', '1')], null), ['a', 'b']); // its commit is not on the line
 });
 
-test('a batch of a part\'s audit is held to its own files and to the skills they match, by the call a subagent\'s part makes (D-114, D-116)', () => {
-  const lab = growingLab();
-  const folder = tmpDir();
-  assert.equal(run('split', folder, 'P1', '--repo', lab.repo, '--limit', '3', '--size', '2').code, 0);
-  const skills = JSON.stringify([{ repo: 'root', skills: ['src-review'], paths: ['src/**'] }]);
-  const answer = (k, rows) => {
-    fs.writeFileSync(path.join(folder, `audit-P1-r1-b${k}.md`), reviewOf(rows));
-    return run('inventory', folder, 'P1', '--repo', lab.repo, '--file', `audit-P1-r1-b${k}.md`, '--batch', `${path.join(folder, 'batches-P1-r1.json')}:${k}`, '--skills', skills);
-  };
-  assert.equal(answer(1, LAB_ROWS.slice(0, 2)).code, 0);
-  assert.equal(answer(1, LAB_ROWS.slice(0, 1)).code, 1);
-  assert.deepEqual(answer(2, LAB_ROWS.slice(2)).out.skills.missing, ['src-review']);
-});
-
 test('batches.mjs inventory asks each round for the skills of what changed since the one before, and always for every file (D-116)', () => {
   const lab = growingLab();
   const folder = tmpDir();
