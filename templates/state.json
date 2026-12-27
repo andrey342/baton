@@ -25,7 +25,8 @@
   "proposal": {
     "approvedAt": "2026-11-01T10:05:00Z",
     "words": "Sí, lanza cada parte en su sesión con esta tabla",
-    "revisions": 2
+    "revisions": 2,
+    "yesIncludes": []
   },
   "repos": {
     "root": { "path": "C:/path/to/repo", "branch": "feat/example", "base": "main", "baseSha": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36", "branchSha": "bf54f0bb9fcc79755a125f402d359e4454b55063", "createdBy": "baton" },
@@ -79,7 +80,7 @@
         { "text": "Add your account to the docker-users group (sudo)", "expires": false, "doneAt": "2026-11-01T11:30:00Z", "words": "hecho" },
         { "text": "Sign in to the staging organization in the browser (the OAuth flow's link expires in 10 minutes)", "expires": true, "doneAt": null }
       ] },
-      "implementer": { "model": "sonnet", "effort": "high", "skills": [], "reason": "Documentation with the design already chosen", "actual": null },
+      "implementer": { "model": "sonnet", "effort": "xhigh", "accepted": "high", "skills": [], "reason": "Documentation with the design already chosen", "actual": null },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Documentation" },
       "critic": null, "weight": "M", "uses": [], "pauses": [],
       "session": null, "startSha": null, "endSha": null, "startedAt": null, "doneAt": null,
@@ -96,6 +97,7 @@
       { "row": "destructive", "scope": "the reset of P2.8", "at": "2026-11-01T10:30:00Z", "words": "autorizo el reset de P2.8" },
       { "row": "plan-pause", "scope": "the plan's pauses whose text asks no step of the person", "at": "2026-10-20T08:00:00Z", "words": "las pausas sin paso mío, sigue solo", "from": "profile" }
     ],
+    "declined": [{ "row": "subagent-implementer", "at": "2026-11-01T10:04:00Z", "words": "sin subagente" }],
     "publishList": [],
     "publishApproved": null
   },
