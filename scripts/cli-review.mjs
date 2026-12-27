@@ -19,10 +19,9 @@
 // Neither writes anything.
 // `calls` says whether the call of the subagent that does a part, or its phase's work, went out when the state has no id
 // of it (`subagent.id` null, D-114): a compaction may have hidden it from the chat, and a second one would commit beside
-// the first. It lists the subagents launched since `subagent.at` that no part holds: this chat's
-// ($CLAUDE_CODE_SESSION_ID, or --session), and those of any other session whose prompt names the run's folder, since the
-// app may give a chat another id when it opens again; never one that a subagent started. Exit 0, with `calls` and what to
-// do in `next`; 2, when it could not look.
+// the first. It lists the subagents that this chat ($CLAUDE_CODE_SESSION_ID, or --session) launched since `subagent.at`
+// and no part holds; never one that a subagent started. Exit 0, with `calls` and what to do in `next`; 2, when it
+// could not look.
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
 // (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
 // ~/.claude), and exits 0 only when the round can
@@ -269,8 +268,9 @@ export function agentDefinition(markdown) {
 const NO_PART = ['baton:worker', 'baton:explorer', 'Explore'];
 
 /**
- * The calls that may be the subagent of `partId` whose id the state lacks (D-114), the likeliest first: this chat's before
- * another's, then the latest. `{ part, step, since, session, calls: [{ id, at, here, type, description }], next }`.
+ * The calls of `session`, this chat, that may be the subagent of `partId` whose id the state lacks (D-114), the latest
+ * first: `{ part, step, since, session, calls: [{ id, at, type, description }], next }`. A chat keeps its id when the app
+ * opens again.
  */
 export function callsOf(state, partId, { projects, session = null }) {
   const part = (Array.isArray(state?.parts) ? state.parts : []).find((p) => p?.id === partId);
@@ -279,31 +279,26 @@ export function callsOf(state, partId, { projects, session = null }) {
   if (!sub) throw new UsageError(`part ${partId} has no subagent in the state`);
   const said = { part: partId, step: sub.step, since: sub.at, session };
   if (sub.id) return { ...said, calls: [], next: `the state has its id, ${sub.id}: nothing to look for` };
-  if (!projects || !fs.existsSync(projects)) throw new UsageError(`no transcripts under ${projects}`);
+  if (!session) throw new UsageError('which chat is this? CLAUDE_CODE_SESSION_ID is not set: give --session');
+  // Of a chat with no transcript here, «none» would say that the call never went out.
+  // A chat that changed its folder has one in each.
+  const own = projects && fs.existsSync(projects) ? fs.readdirSync(projects).map((d) => path.join(projects, d, session)).filter((at) => fs.existsSync(`${at}.jsonl`)) : [];
+  if (!own.length) throw new UsageError(`no transcript of this chat, ${session}, under ${projects}`);
   const since = Date.parse(sub.at);
   const held = new Set(state.parts.flatMap((p) => p?.subagentIds ?? []).map((id) => String(id).replace(/^agent-/, '')));
-  const run = String(state.workerRunDir ?? state.runDir ?? state.run ?? '').split(/[\\/]/).filter(Boolean).pop() ?? null;
-  const dirs = (at) => fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(at, d.name));
   const calls = [];
-  for (const own of dirs(projects).flatMap(dirs)) {
-    const folder = path.join(own, 'subagents');
-    if (!fs.existsSync(folder)) continue;
-    const here = path.basename(own) === session;
-    for (const name of fs.readdirSync(folder)) {
-      const id = /^agent-(.+)\.jsonl$/.exec(name)?.[1];
-      // A file not touched since then holds nothing later.
-      if (!id || held.has(id) || mtime(path.join(folder, name)) < since) continue;
-      const rows = rowsOf(fs.readFileSync(path.join(folder, name), 'utf8'));
-      const first = rows.find((d) => Number.isFinite(Date.parse(d.timestamp)));
-      if (!first || Date.parse(first.timestamp) < since) continue;
-      const meta = metaOf(folder, id);
-      // One with a parent is a subagent's own: a reviewer, say.
-      if (NO_PART.includes(meta.agentType) || meta.parentAgentId || meta.spawnDepth > 1) continue;
-      if (!here && !(run && JSON.stringify(rows.find((d) => d.type === 'user')?.message ?? '').includes(run))) continue;
-      calls.push({ id, at: first.timestamp, here, type: meta.agentType ?? null, description: meta.description ?? null });
-    }
+  for (const [folder, name] of own.map((at) => path.join(at, 'subagents')).flatMap((at) => (fs.existsSync(at) ? fs.readdirSync(at).map((n) => [at, n]) : []))) {
+    const id = /^agent-(.+)\.jsonl$/.exec(name)?.[1];
+    // A file not touched since then holds nothing later.
+    if (!id || held.has(id) || mtime(path.join(folder, name)) < since) continue;
+    const first = rowsOf(fs.readFileSync(path.join(folder, name), 'utf8')).find((d) => Number.isFinite(Date.parse(d.timestamp)));
+    if (!first || Date.parse(first.timestamp) < since) continue;
+    const meta = metaOf(folder, id);
+    // One with a parent is a subagent's own: a reviewer, say.
+    if (NO_PART.includes(meta.agentType) || meta.parentAgentId || meta.spawnDepth > 1) continue;
+    calls.push({ id, at: first.timestamp, type: meta.agentType ?? null, description: meta.description ?? null });
   }
-  calls.sort((a, b) => b.here - a.here || Date.parse(b.at) - Date.parse(a.at));
+  calls.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return {
     ...said, calls,
     next: calls.length
