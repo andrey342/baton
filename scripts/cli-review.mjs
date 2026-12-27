@@ -3,6 +3,7 @@
 // (proposals 24, 32, 38 and 41, D-91).
 //
 //   node cli-review.mjs subagent <agent id | its .jsonl> --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]
+//   node cli-review.mjs calls <state.json> --part <id> [--session <id>] [--projects <dir>]
 //   node cli-review.mjs check <round>.json --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]
 //   node cli-review.mjs agent <baton's root>/agents/reviewer.md --out <run folder>/reviewer-agent.json
 //
@@ -15,6 +16,11 @@
 // subagent has not ended exits 3, with what it is on in `atWork`: wait and check again. When its transcript has been
 // quiet too long (10 minutes after a turn it closed with no verdict, else 20), it exits 4: one message to the
 // subagent, before the round is taken as lost. Neither writes anything.
+// `calls` says whether the call of a part's step in a subagent went out when the state has no id of it (`subagent.id`
+// null, D-114): a compaction may have hidden it from the chat, and a second one would commit beside the first. It lists
+// the subagents launched since `subagent.at` that no part holds: this chat's ($CLAUDE_CODE_SESSION_ID, or --session),
+// and those of any other session whose prompt names the run's folder, since the app may give a chat another id when it
+// opens again. Exit 0, with `calls` and what to do in `next`; 2, when it could not look.
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
 // (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
 // ~/.claude), and exits 0 only when the round can
@@ -242,7 +248,55 @@ export function agentDefinition(markdown) {
   return { [AGENT_NAME]: def };
 }
 
+/** What this chat launches in the foreground, whose notice nobody waits for: never a part's step. */
+const NO_STEP = ['baton:worker', 'baton:explorer', 'Explore'];
+
+/**
+ * The calls that may be the step of `partId` whose id the state lacks (D-114), the likeliest first: this chat's before
+ * another's, then the latest. `{ part, step, round, since, session, calls: [{ id, at, here, type, description }], next }`.
+ */
+export function callsOf(state, partId, { projects, session = null }) {
+  const part = (Array.isArray(state?.parts) ? state.parts : []).find((p) => p?.id === partId);
+  if (!part) throw new UsageError(`part "${partId}" is not in the state`);
+  const sub = part.subagent;
+  if (!sub) throw new UsageError(`part ${partId} has no step in a subagent: "subagent" is not in the state`);
+  const said = { part: partId, step: sub.step, round: sub.round, since: sub.at, session };
+  if (sub.id) return { ...said, calls: [], next: `the state has its id, ${sub.id}: nothing to look for` };
+  if (!projects || !fs.existsSync(projects)) throw new UsageError(`no transcripts under ${projects}`);
+  const since = Date.parse(sub.at);
+  const held = new Set(state.parts.flatMap((p) => p?.subagentIds ?? []).map((id) => String(id).replace(/^agent-/, '')));
+  const run = String(state.workerRunDir ?? state.runDir ?? state.run ?? '').split(/[\\/]/).filter(Boolean).pop() ?? null;
+  const dirs = (at) => fs.readdirSync(at, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(at, d.name));
+  const calls = [];
+  for (const own of dirs(projects).flatMap(dirs)) {
+    const folder = path.join(own, 'subagents');
+    if (!fs.existsSync(folder)) continue;
+    const here = path.basename(own) === session;
+    for (const name of fs.readdirSync(folder)) {
+      const id = /^agent-(.+)\.jsonl$/.exec(name)?.[1];
+      // A file not touched since then holds nothing later.
+      if (!id || held.has(id) || mtime(path.join(folder, name)) < since) continue;
+      const rows = rowsOf(fs.readFileSync(path.join(folder, name), 'utf8'));
+      const first = rows.find((d) => Number.isFinite(Date.parse(d.timestamp)));
+      if (!first || Date.parse(first.timestamp) < since) continue;
+      let meta = {};
+      try { meta = JSON.parse(fs.readFileSync(path.join(folder, `agent-${id}.meta.json`), 'utf8')); } catch { /* none: said as it is */ }
+      if (NO_STEP.includes(meta.agentType) || meta.spawnDepth > 1) continue;
+      if (!here && !(run && JSON.stringify(rows.find((d) => d.type === 'user')?.message ?? '').includes(run))) continue;
+      calls.push({ id, at: first.timestamp, here, type: meta.agentType ?? null, description: meta.description ?? null });
+    }
+  }
+  calls.sort((a, b) => b.here - a.here || Date.parse(b.at) - Date.parse(a.at));
+  return {
+    ...said, calls,
+    next: calls.length
+      ? `its call went out: STATE "subagent": { "id": "${calls[0].id}" }${calls.length > 1 ? `, or another of these when its type and words are the step's and those are not` : ''}, then go on as for a step with its id ("After a cut" in subagent.md). It is not made again`
+      : `no subagent was launched since ${sub.at}: the call never went out, and is made now`,
+  };
+}
+
 const USAGE = 'usage: node cli-review.mjs subagent <agent id | its .jsonl> --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]\n'
+  + '       node cli-review.mjs calls <state.json> --part <id> [--session <id>] [--projects <dir>]\n'
   + '       node cli-review.mjs check <round>.json --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]\n'
   + '       node cli-review.mjs agent <baton\'s root>/agents/reviewer.md --out <run folder>/reviewer-agent.json';
 
@@ -261,9 +315,19 @@ export function main(argv) {
   try {
     const [cmd, file, ...rest] = argv;
     if (!cmd || !file) throw new UsageError(USAGE);
+    const projectsOf = (o) => o.projects ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+    if (cmd === 'calls') {
+      const o = options(rest, ['--part', '--session', '--projects']);
+      if (!o.part) throw new UsageError(`calls needs --part\n${USAGE}`);
+      if (!fs.existsSync(file)) throw new UsageError(`${file} does not exist`);
+      let state;
+      try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new UsageError(`${file} is not JSON: ${e.message}`); }
+      process.stdout.write(`${JSON.stringify(callsOf(state, o.part, { projects: projectsOf(o), session: o.session ?? process.env.CLAUDE_CODE_SESSION_ID ?? null }), null, 1)}\n`);
+      return 0;
+    }
     if (cmd === 'check' || cmd === 'subagent') {
       const o = options(rest, ['--model', '--effort', '--out', '--projects']);
-      const projects = o.projects ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+      const projects = projectsOf(o);
       const source = cmd === 'check' ? file : subagentFile(file, projects);
       if (!source) throw new UsageError(`no transcript of the subagent ${file} under ${projects}: give the path of its .jsonl`);
       if (!fs.existsSync(source)) throw new UsageError(`${source} does not exist`);

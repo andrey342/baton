@@ -623,6 +623,13 @@ test('a batch whose inventory does not hold goes back once to its own auditor, a
   assert.match(texts['subagent.md'], /checks its inventory \("A batch's inventory" above\), and launches the next once it holds/);
 });
 
+test('a step whose id was not written is never launched again on what the chat remembers (D-114)', () => {
+  const text = texts['subagent.md'];
+  assert.match(text, /or, while that is null, any id that is not in `subagentIds`[^\n]*whether this conversation still shows the call or not/);
+  assert.match(text, /- \*\*`id` null\*\*[^\n]*proves nothing[^\n]*`node "PLUGIN\/scripts\/cli-review\.mjs" calls "<runDir>\/state\.json" --part <X>`[^\n]*With none the call never went out, and is made now\. Exit 2 launches nothing/);
+  assert.match(texts['SKILL.md'], /or, for an id that no part holds, the one whose part has a `subagent` with `id` null/);
+});
+
 test('a silent subagent has its own button, whose way takes it out before anything starts (D-109, D-114)', () => {
   const way = texts['stops.md'].split('\n').find((l) => l.includes('- «Stop it and start again»'));
   const at = ['`TaskStop` with its id', 'one STATE takes it out before anything starts', '`"subagent": null`', 'down the chain again from its first step'].map((w) => way.indexOf(w));
