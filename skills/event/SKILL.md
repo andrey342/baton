@@ -19,7 +19,7 @@ They are in `PLUGIN/skills/event/`; those the event asks for go in its first mes
 
 | The event | Its files |
 |---|---|
-| a part's `done` | `done.md`; `start.md` when the next part starts in this turn or its pause has `prep`; `archive.md` when `tabs` is not empty or, in a `per-part` run with `archiveSessions` true, when the next part starts or `archiveDue` lists a session; for the last part, `deliver.md` as step 1 says |
+| a part's `done` | `done.md`; `limit.md` with `spend` or a wake in the state; `start.md` when the next part starts in this turn or its pause has `prep`; `archive.md` when `tabs` is not empty or, in a `per-part` run with `archiveSessions` true, when the next part starts or `archiveDue` lists a session; for the last part, `deliver.md` as step 1 says |
 | a `question`, `blocked` or `failed` | `stops.md` |
 | any with the usage limit as `reason` | `limit.md`, with those of its status |
 | the notice of a subagent of this chat, or any event that sends to, resumes or stops one (`subagent` in the part or in `current`) | `subagent.md`, with those of what it decides |
