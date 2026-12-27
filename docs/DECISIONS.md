@@ -1,6 +1,6 @@
 # baton — decisions
 
-D-01 to D-14 were fixed when the design was chosen; D-15 to D-46 came up while building and testing v0.1, D-47 to D-57 in 0.2, D-58 to D-70 in 0.3, D-71 to D-85 in 0.3.1 and 0.4, D-86 to D-96 in 0.5, D-97 to D-102 in 0.6, D-103 to D-106 in 0.6.1 D-107 to D-112 in 0.7.0 and D-113 on in 0.8.0, each with what changed and why. An entry that a later one changes says so in italics after its title. The live tests ran in two throwaway repos, `baton-demo` (no rules) and `baton-lab` (rules, a repo skill, a `deny`, pull requests). The plan, the per-phase evidence and the final report that these entries cite are kept out of this repository; the README sums up the results.
+D-01 to D-14 were fixed when the design was chosen; D-15 to D-46 came up while building and testing v0.1, D-47 to D-57 in 0.2, D-58 to D-70 in 0.3, D-71 to D-85 in 0.3.1 and 0.4, D-86 to D-96 in 0.5, D-97 to D-102 in 0.6, D-103 to D-106 in 0.6.1, D-107 to D-112 in 0.7.0, and D-113 to D-117 in 0.8.0, each with what changed and why. An entry that a later one changes says so in italics after its title. The live tests ran in two throwaway repos, `baton-demo` (no rules) and `baton-lab` (rules, a repo skill, a `deny`, pull requests). The plan, the per-phase evidence and the final report that these entries cite are kept out of this repository; the README sums up the results.
 
 ## Fixed when the design was chosen (2026-10-17)
 
@@ -1817,3 +1817,9 @@ Characters are JavaScript's `String.length`; `wc -m` in Git Bash counts bytes. T
   - Its audit is its own, as a session's, and the number that a replan or a round granted gives goes to its id.
   - A «para» leaves the entries for «continúa», and a `stop` says which ones nobody will do.
 - **Not seen live.** That a session reads its inbox before each commit is an instruction, not a mechanism. What the script assures is that a `done` without it is not taken.
+
+**D-117 · What the app was measured to do for 0.8, its lab, and the block read by people who had only the block (0.8.0, part 5).** Origin: `docs/PLAN-0.8.es.md` part 5. It closes probe H of 0.7's kit and S5 of 0.6's.
+- **`docs/probes/0.8-app.md`** holds the evidence that D-113 to D-116 stand on, with its date and version, apart from what nobody has measured. It quotes the description of `send_message`, which says that a session at work reads a message after its current call. The transcripts say that it reads it at the end of its turn, and without the quote the next one to read the tool would «correct» the inbox away.
+  - Eight probes are left, and a run of 0.8 answers them with no sitting: 0.6's kit and 0.7's asked a person for a sitting, and most of their probes were never run.
+- **The lab's app** no longer cuts messages. It refuses the starts it is told to, raises the chat or not, gives a plan's counters, holds a message to a session at work until its turn ends, gives one to a subagent between two calls, and answers an Agent call in the call or as a notice of a later turn. Where nobody has seen the app's words, the stub marks its own as the lab's.
+- **The block was read by itself.** Six readers on a cheaper model got one situation each and the block, with no table and no skill, and said what they would answer and what they expected. A reviewer that knows baton finds a missing line; only a reader without it finds a line that is there and says something else.
