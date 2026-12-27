@@ -3560,6 +3560,29 @@ test('subagent of a phase: one for what each message asks, in the part already d
   assert.throws(() => on({ subagent: { step: 'close' } }), /part B is "done"/);
 });
 
+test('«Stop it and start again» sends the work down the whole chain, the subagent in it: only the wait for a start says that the app refused its call (D-109, D-114)', () => {
+  // The app closed the chat for memory and brought it back below the row, the usual reason for a subagent.
+  const LOW = { ...COORD, effort: 'medium' };
+  const out = (state, part, set) => applyTo(state, { event: 'update', part, person: 'Stop it and start again', coordinator: LOW, subagent: null, set }, LATER2).startChain?.steps;
+  const at = (state, part, step) => applyEvent(applyEvent(state, { event: 'update', part, subagent: { step } }, { now: LATER2 }), { event: 'update', part, subagent: { id: 'a1' } }, { now: LATER2 });
+  const never = delegate(applyEvent(applyEvent(runningState(), END_A, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW }), 'subagent-implementer');
+  const had = applyEvent(structuredClone(never), { event: 'update', parts: { B: { session: { name: 'baton-demo-b', id: null } } } }, { now: NOW });
+  const phase = delegate(closingStates().review, 'subagent-implementer');
+  delete partOf(phase, 'B').session;
+  for (const [what, state, step, status] of [['a part with no session before', never, 'part', 'running'], ['a part that lost one', had, 'part', 'running'], ['a phase', phase, 'review', 'closing']]) {
+    const s = at(state, 'B', step);
+    const again = out(s, 'B', { status, waiting: null });
+    assert.equal(again?.length, 3, what);
+    assert.match(again[0], /\(1\) is not tried: this chat is at medium/, what);
+    assert.match(again[2], new RegExp(`^\\(3\\) no session at the row: .*"subagent": \\{ "step": "${step}" \\}`), what);
+    // The app refused its call twice: the question, and no call in the chain.
+    const refused = out(s, 'B', { status: 'waiting', waiting: { kind: 'start', part: 'B', taskId: null, push: '$now' } });
+    assert.match(refused[2], /^\(4\) no session at the row, and the app refused the subagent's call too/, what);
+    // Or the card, which the app took: nothing is left of the chain.
+    assert.equal(out(s, 'B', { status: 'waiting', waiting: { kind: 'start', part: 'B', taskId: 'task_1', push: '$now' } }), undefined, what);
+  }
+});
+
 test('a subagent that ends with no result is asked by its id, and its silence has a question of its own (D-109, D-114)', () => {
   const s = applyEvent(applyEvent(runningState(), END_A, { now: NOW }), { event: 'next', part: 'B', startSha: { root: SHA('b') } }, { now: NOW });
   const file = fileOf(s);

@@ -2915,11 +2915,20 @@ function closingStart(state, partId) {
 /** Whether these events come from a turn of the person: their word in it, or the origin its trace gives. */
 const personTurn = (events) => events.some((ev) => isObj(ev) && (ev.person !== undefined || ev.trace?.origin === 'person'));
 
+/** Whether these events take the subagent of a part out: `"subagent": null`. */
+const takesOut = (events, partId) => events.some((ev) => isObj(ev) && ev.part === partId && ev.subagent === null);
+
+/**
+ * Whether the app refused the subagent's own call: it is taken out in the events that write the wait for a start, the card
+ * or the question of step 4. Taken out alone, it is «Stop it and start again», and its work goes down the whole chain.
+ */
+const callRefused = (state, partId, events) => takesOut(events, partId) && lastStartWait(state, events) !== -1;
+
 // The chain of a part with no session (D-81; its order, D-114), with the numbers of its section: (1) is the start itself.
 // `below` is this chat's effort when it is under the part's: then (1) is not tried, since the app would refuse it. With
 // `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing. With
 // `subagent-implementer` in the yes nothing waits for a click: (3) ends the chain, and (4) is of a run without it, or of a
-// subagent whose own call the app refused, given up in these events.
+// subagent whose own call the app refused (`callRefused`).
 function startChainSteps(state, partId, events, below = null) {
   const part = partId ?? '<part>';
   const closing = closingStart(state, partId);
@@ -2928,7 +2937,7 @@ function startChainSteps(state, partId, events, below = null) {
   const session = closing
     ? `the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat's { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" } (a question of another part keeps its "status" and its "waiting")`
     : 'the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat\'s { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting for this start, "set" { "status": "running", "waiting": null }';
-  const givenUp = events.some((ev) => isObj(ev) && ev.part === partId && ev.subagent === null);
+  const givenUp = callRefused(state, partId, events);
   const inChat = rowDelegated(state, SUBAGENT_IMPLEMENTER) && !givenUp;
   return [
     (state.status === 'paused' ? 'The run is still "paused": the "set" of the step that is taken also carries "paused": null, with the rest of step 3 of "Resuming a paused run" in PLUGIN/skills/event/resume.md. '.replace('PLUGIN', PLUGIN) : '')
@@ -2975,11 +2984,13 @@ function liveCandidates(state) {
  * The start that this chat cannot ask for at the part's effort (1f, D-114): the current part at work, or the phase's, has no
  * session yet, and this chat's effort, as the state has it after these events, is below what it starts at. Null otherwise.
  */
-function startBelowChat(state) {
+function startBelowChat(state, events) {
   const part = GOES_ON.includes(state.status) ? state.parts.find((p) => p.id === state.current) : null;
   if (!part || sessionIdOf(part) !== null || isObj(part.subagent)) return null;
-  // One that ran with no session of its own in 0.7 (a subagent, in the foreground) has its start and no `session`.
-  if (phaseOn(state) ? !isObj(part.session) : part.status !== 'working' || (part.startedAt && !isObj(part.session))) return null;
+  // One that ran with no session of its own in 0.7 (a subagent, in the foreground) has its start and no `session`. One
+  // whose subagent these events take out has neither, and starts again.
+  const ran = !isObj(part.session) && !takesOut(events, part.id);
+  if (phaseOn(state) ? ran : part.status !== 'working' || (part.startedAt && ran)) return null;
   const chat = state.coordinator?.effort;
   return effortRank(chat) !== -1 && effortRank(chat) < effortRank(effortsOf(part).start) ? { part: part.id, below: chat } : null;
 }
@@ -2996,7 +3007,7 @@ function startBelowChat(state) {
 function startChainOf(state, events) {
   if (state.version !== 2) return null;
   const waiting = isObj(state.waiting) ? state.waiting : null;
-  const carded = Boolean(waiting?.taskId) && !rowDelegated(state, SUBAGENT_IMPLEMENTER);
+  const carded = Boolean(waiting?.taskId) && (!rowDelegated(state, SUBAGENT_IMPLEMENTER) || callRefused(state, waiting.part ?? state.current, events));
   if (events.some(writesWaiting) && waiting && (waiting.kind !== 'start' || carded)) return null;
   const stopped = [];
   events.forEach((ev, n) => {
@@ -3008,7 +3019,7 @@ function startChainOf(state, events) {
   const wrote = lastStartWait(state, events);
   if (wrote !== -1 && !carded) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)));
-  const untried = left ? null : startBelowChat(state);
+  const untried = left ? null : startBelowChat(state, events);
   if (!left && !untried) return null;
   return { steps: startChainSteps(state, (left ?? untried).part, events, untried?.below), sessions: liveCandidates(state) };
 }
