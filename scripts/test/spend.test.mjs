@@ -222,8 +222,9 @@ test('the reset splits the spend: in an hour nearly all goes after it, in six da
   assert.deepEqual([soon.week.before.mid, soon.week.after, soon.verdict], [1, 9, 'fits']);
   const far = propose({ usage }, past(5), before(6 * 24)).versions[0];
   assert.deepEqual([far.week.before.mid, far.week.after, far.verdict], [9, 0, 'no']);
-  // Said only when it may not fit, and with no ranges.
-  assert.doesNotMatch(propose({ usage }, past(5), before(1)).block[0], /Before the reset/);
+  // Said with no ranges when it may not fit, and beside «It fits» when the figure and the counter pass 100 (final review, F-6).
+  assert.match(propose({ usage }, past(5), before(1)).block[0], /between 6 and 18\).* Before the reset, 1 %, with 3 % left; the rest, in the new week\. It fits\./);
+  assert.doesNotMatch(propose({}, past(5), before(1)).block[0], /Before the reset/);
   assert.match(propose({ usage }, past(5), before(10)).block[0], /Before the reset, 4 %, with 3 % left; the rest, in the new week\. It does not fit\./);
 });
 
@@ -277,15 +278,50 @@ test('money is said whenever the reading gives the credits, and no more than wha
   const on = account({ credits: true });
   const { extraUsage, ...plan } = on.plan;
   assert.equal(extraUsage.enabled, true);
-  assert.doesNotMatch(line({ usage: { plan } }), /credits/);
+  // Not read is not off (final review, F-4).
+  for (const usage of [{ plan }, null]) assert.match(line({ usage }), / I could not read whether your credits are on: if they are, whatever the run does past a limit is charged\.$/);
   assert.match(line({}), /It fits\. Your credits are off: nothing is charged\.$/);
-  assert.match(line({ usage: on }), /It fits\. Your credits are on: a part starts only if what it may take fits, so only one that goes past that is charged; turned off in your account, nothing is\.$/);
-  assert.match(line({ usage: on, finalReview: opus('high') }), /goes past that, or a final review past the limit, is charged;/);
+  assert.match(line({ usage: on }), /It fits\. Your credits are on: a part starts only if what it may take fits your week, but past any limit, whatever is at work is charged, a fix, the final review and the close too; turned off in your account \(Settings › Usage\), nothing is\.$/);
   // Where check holds no part, it promises nothing: no figure, an unknown plan, a part no week has room for.
-  const bare = /Your credits are on: what goes past the limit is charged; turned off in your account, nothing is\.$/;
+  const bare = /Your credits are on: past any limit, whatever is at work is charged, a fix, the final review and the close too; turned off/;
   assert.match(line({ usage: on }, []), bare);
   assert.match(line({ usage: account({ plan: 'Team', credits: true }) }), bare);
   assert.match(line({ usage: account({ plan: 'Pro', credits: true }) }, past(5, 9)), bare);
+});
+
+test('what a limit charges with credits on is never said to pause or to move to the reserve: the 5-hour one and Fable\'s own (final review, F-1, F-2)', () => {
+  const parts = [part('A', 'M'), part('B', 'L', opus('high'), FABLE)];
+  const read = (plan, credits, more = {}) => { const u = account({ plan, credits: credits === true, week: 30, ...more }); if (credits === null) delete u.plan.extraUsage; return u; };
+  const line = (plan, credits, more) => propose({ parts, versions: [], usage: read(plan, credits, more) }).block[0];
+  for (const plan of ['Pro', 'Max']) {
+    assert.match(line(plan, false), / The 5-hour limit, not in the count, may pause it on the way\. Your credits are off/);
+    assert.match(line(plan, true), / The 5-hour limit is not in the count: past it, your credits pay\. Your credits are on/);
+    assert.match(line(plan, null), / may pause it on the way, or spend your credits, if they are on\. I could not read/);
+    assert.doesNotMatch(line(plan, true), /may pause it|only one/);
+    assert.match(propose({ parts, versions: [], usage: read(plan, true, { week: 97 }) }).block.at(-1), /«pay with credits» until that reset, .*USD.*, what goes past the 5-hour limit (or Fable's own )?apart; or/);
+  }
+  for (const credits of [true, false, null]) assert.doesNotMatch(line('Ultra', credits), /5-hour/);
+  // Fable's own, in the block with a figure and without one, and in the push.
+  const charged = { true: '; the round that crosses it is charged to your credits.', null: '; the round that crosses it is charged to your credits, if they are on.', false: '.' };
+  for (const credits of [true, false, null]) {
+    const usage = read('Ultra', credits, { fable: 97 });
+    const [says, bare] = [propose({ parts, versions: [], usage }).block[0], propose({ parts, versions: [], usage }, []).block[0]];
+    assert.ok(says.includes(`Fable's own limit does not reach: then its rows run on their reserve${charged[credits]}`), says);
+    assert.ok(bare.includes(`at 100 % its rows run on their reserve${charged[credits]}`), bare);
+    const push = check(running({ parts, versions: [], usage }), usage, { now: NOW }).push.find((l) => l.startsWith('Fable'));
+    assert.equal(push, `Fable is at 97 %: at 100 %, its rows run on their reserve${charged[credits]}`);
+  }
+  // Full, its rows go on the reserve, the final review's too, once no part is left.
+  const full = account({ fable: 100, credits: true });
+  assert.equal(check(running({ parts, versions: [], usage: full }), full, { now: NOW }).reserve, true);
+  assert.equal(check({ ...running({ usage: full, status: ['done', 'done', 'done'] }), finalReview: FABLE }, full, { now: NOW }).reserve, true);
+  assert.equal(check(running({ usage: full }), full, { now: NOW }).reserve, undefined);
+  // Their word keeps them on it, and the figure they read says what it leaves out.
+  const paying = running({ parts, versions: [], usage: full });
+  paying.spend.accept = { word: 'credits', resetsAt: RESET };
+  assert.equal(check(paying, full, { now: NOW }).reserve, undefined);
+  assert.match(propose({ parts, versions: [], usage: read('Ultra', true, { week: 97 }) }).block.at(-1), /«pay with credits» until that reset, .*USD.*, what goes past Fable's own apart; or/);
+  assert.match(propose({ parts, versions: [], usage: read('Max', true, { week: 97 }) }).block.at(-1), /, what goes past the 5-hour limit or Fable's own apart; or/);
 });
 
 test('a cheaper version that does not fit either says so; one that saves under a point where the table fits is not shown (six readers)', () => {
@@ -505,16 +541,63 @@ test('the push: what happens next and what to say, once for each counter and res
   // With the wake in the yes, it starts alone, if the app is still open.
   const alone = { ...s, authority: { delegated: [{ row: 'usage-limit-wake' }] } };
   assert.match(at(alone, { week: 97 }).push[0], /I start it by myself after the reset, on Mon \d\d:05, if the app is open; if it was not, say «go on»\. To start it now/);
-  assert.match(at(alone, { week: 97, credits: true }).push[0], /part B might go past the limit, which your credits would pay\. .* say «go on, and pay with credits»: until that reset, about \d+ USD \(up to \d+\)\.$/);
+  const paid = { ...alone, spend: running({ usage: account({ credits: true }) }).spend };
+  assert.match(at(paid, { week: 97, credits: true }).push[0], /part B might go past the limit, which your credits would pay\. .* say «go on, and pay with credits»: until that reset, about \d+ USD \(up to \d+\)\.$/);
 });
 
 test('with the credits on, the push at 90 % never says that the limit stops the run (review r2, F-2)', () => {
   const on = { week: 91, credits: true };
-  const next = at(running(), on).push[0];
+  const table = { usage: account({ credits: true }) };
+  const next = at(running(table), on).push[0];
   assert.match(next, /Part B starts; if it goes past the limit, it spends your credits\. To stop it, say «pause»\.$/);
-  const last = at(running({ status: ['done', 'done', 'done'] }), { ...on, week: 96 }).push[0];
-  assert.match(last, /The final review and the delivery go on, and past the limit they spend your credits\. To hold them, turn the credits off in the app/);
+  const last = at(running({ ...table, status: ['done', 'done', 'done'] }), { ...on, week: 96 }).push[0];
+  assert.match(last, /The final review, the delivery and the close go on, and past the limit they spend your credits\. To hold them, turn the credits off in the app/);
   for (const l of [next, last]) assert.doesNotMatch(l, /if the limit stops it/);
+});
+
+test('credits not read are what the run last read, and not known are not off; a reading that fails is said once (final review, F-4)', () => {
+  const none = (week) => { const u = account({ week }); delete u.plan.extraUsage; return u; };
+  const s = (credits) => { const usage = account({ credits: credits === true }); if (credits === null) delete usage.plan.extraUsage; return running({ usage }); };
+  assert.deepEqual([true, false, null].map((c) => s(c).spend.counters.credits), [true, false, null]);
+  // B takes 4 % of the week, up to 8: at 93 % only its middle fits.
+  assert.deepEqual([true, false, null].map((c) => check(s(c), none(93), { now: NOW }).do), ['wait', 'nothing', 'wait']);
+  assert.match(check(s(null), none(93), { now: NOW }).push[0], /which your credits would pay, if they are on\. .*say «go on, and pay with credits»/);
+  const paying = s(null);
+  paying.spend.accept = { word: 'credits', resetsAt: RESET };
+  assert.equal(check(paying, none(97), { now: NOW }).do, 'nothing');
+  for (const usage of [{}, { plan: { status: 'unavailable' } }]) {
+    const lost = check(s(true), usage, { now: NOW });
+    assert.deepEqual([lost.do, lost.push, lost.set], ['nothing', ['I could not read your limits, and part B starts: past any limit, your credits pay. To stop it, say «pause».'], { 'spend.warnedAt.unread': new Date(NOW).toISOString().replace('.000Z', 'Z') }]);
+    assert.match(check(s(null), usage, { now: NOW }).push[0], /your credits pay, if they are on\./);
+    assert.equal(check(s(false), usage, { now: NOW }).push, undefined);
+    const again = s(true);
+    again.spend.warnedAt.unread = '2027-03-06T00:00:00Z';
+    assert.equal(check(again, usage, { now: NOW }).push, undefined);
+    assert.equal(check({ ...s(true), spend: { ...s(true).spend, accept: { word: 'credits', resetsAt: RESET } } }, usage, { now: NOW }).push, undefined);
+  }
+});
+
+test('credits turned on after the table said otherwise are said once, and a run with no `spend` says them too (final review)', () => {
+  const on = account({ credits: true });
+  const s = running();
+  const first = check(s, on, { now: NOW });
+  assert.deepEqual([first.do, first.push.length, first.set], ['nothing', 1, { 'spend.counters.credits': true }]);
+  assert.match(first.push[0], /^Your credits are on: a part starts only if .* past any limit, whatever is at work is charged/);
+  s.spend.counters.credits = true;
+  assert.equal(check(s, on, { now: NOW }).push, undefined);
+  assert.deepEqual(check(s, account(), { now: NOW }).set, { 'spend.counters.credits': false });
+  // A run of 0.7: nothing is held, and only credits off say nothing.
+  const old = (usage) => check({ parts: TABLE }, usage, { now: NOW });
+  assert.match(old(on).push[0], /^Your credits are on: past any limit/);
+  assert.match(old({}).push[0], /^I could not read whether your credits are on/);
+  assert.deepEqual([old(account()).push, old(account()).set], [undefined, {}]);
+});
+
+test('a FIX never waits, and with credits on it says each time that it may spend them (final review, F-3)', () => {
+  const s = (credits) => { const r = running({ usage: account({ credits }), status: ['done', 'done', 'done'], warnedAt: { all: RESET } }); return { ...r, parts: [...r.parts, { ...part('FIX-1'), status: 'working', startedAt: null }] }; };
+  const says = at(s(true), { week: 100, credits: true });
+  assert.deepEqual([says.do, says.push], ['nothing', ['Your week is at 100 %, and FIX-1 starts all the same: it might go past the limit, which your credits would pay. To stop it, say «pause».']]);
+  assert.deepEqual([at(s(true), { week: 40, credits: true }).push, at(s(false), { week: 100 }).push], [undefined, undefined]);
 });
 
 test('a reading with no reset takes the one the run knows, and one whose reset is past is a new week (review r2, F-6, F-7)', () => {
@@ -649,8 +732,9 @@ test('a night whose next part does not fit, through the state: the wait, its wak
   const apply = (s, ev, now) => { const out = applyEvent(s, { event: 'update', ...ev }, { now }); assert.deepEqual(validateState(out, { now: new Date(now) }), []); return out; };
   const look = (s, answer, now) => check({ ...s, parts: s.parts.map((p) => (p.id === 'P2' ? { ...p, status: 'done' } : p)) }, answer, { now: Date.parse(now) });
   /** The run at the change after P2, with P3 left: 4 % of the week (to 7) before its reset, or `times` as much. */
-  const launched = (times = 1) => {
+  const launched = (times = 1, credits = false) => {
     const s = structuredClone(template);
+    s.spend.counters.credits = credits;
     s.authority.delegated.push({ row: 'usage-limit-wake', scope: 'this run', at: '2026-11-01T10:05:00Z', words: 'sí, lanza' });
     const { accepted, actual, ...row } = { ...s.parts[2].implementer, model: 'opus', effort: 'max' };
     s.parts[2].implementer = { ...row, actual: null };
@@ -660,7 +744,7 @@ test('a night whose next part does not fit, through the state: the wait, its wak
   };
   const pause = (s, r, now) => apply(s, { set: { ...r.set, status: 'paused', paused: { at: '$now', from: 'running', parts: [], next: 'P3', held: [], waiting: null, reason: 'usage-limit', resumeAt: r.resumeAt } } }, now);
   const wait = (credits, percent, times) => {
-    const s = launched(times);
+    const s = launched(times, credits);
     const r = look(s, week(percent, { credits }), night);
     assert.deepEqual([r.do, r.next, r.resumeAt, r.push.length], ['wait', 'P3', RESETS, 1]);
     return pause(s, r, night);

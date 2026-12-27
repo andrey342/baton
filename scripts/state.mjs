@@ -844,12 +844,14 @@ function checkSpend(state, ids, errors) {
   const b = sp.basis;
   if (!isObj(b) || !isCount(b.runs) || !(b.usdPerWeight === null || positive(b.usdPerWeight)) || !(Number.isFinite(b.rest) && b.rest >= 0) || !positive(b.pace)) errors.push(`spend.basis: { runs, usdPerWeight, rest, pace }, ${from}; "usdPerWeight" null in a repo with no earlier run`);
   const time = (x) => x === undefined || x === null || (typeof x === 'string' && TIME_RE.test(x));
+  if (isObj(sp.accept) && sp.accept.until !== undefined && !known.has(sp.accept.until)) errors.push(`spend.accept.until: the part their word holds up to, one of ${[...known].join(', ')}; got ${JSON.stringify(sp.accept.until)}`);
   if (!['all', 'fable'].every((k) => time(sp.counters?.[k]?.resetsAt))) errors.push(`spend.counters: { "all", "fable" }, each { "percent", "resetsAt" } with the reset in UTC, or null, ${from}`);
+  if (![undefined, null, true, false].includes(sp.counters?.credits)) errors.push('spend.counters.credits: whether the account\'s credits are on, or null when it was not read');
   const a = sp.accept;
   if (a !== null && !(isObj(a) && SPEND_ACCEPTS.includes(a.word) && a.resetsAt !== undefined && time(a.resetsAt))) errors.push(`spend.accept: null, or what the person said to a part that does not fit, with the week's reset it holds until: { "word": "limit" | "credits", "resetsAt" }, "credits" only by the words that name them; got ${JSON.stringify(a ?? null)}`);
   if (!Array.isArray(sp.versions) || !sp.versions.every((v) => isObj(v) && isText(v.name) && isObj(v.parts))) errors.push('spend.versions: [{ "name", "parts": { "<part>": { "<role>": <its whole row> } }, "estimate" }], the cheaper versions, or an empty list');
   else for (const v of sp.versions) for (const id of Object.keys(v.parts)) if (!known.has(id)) errors.push(`spend.versions, ${v.name}: "${id}" is not a part`);
-  if (sp.warnedAt !== undefined && (!isObj(sp.warnedAt) || !Object.entries(sp.warnedAt).every(([k, t]) => ['all', 'fable'].includes(k) && (t === 'unknown' || (typeof t === 'string' && TIME_RE.test(t)))))) errors.push('spend.warnedAt: { "all", "fable" }, each the reset of the counter a push warned of, or "unknown"');
+  if (sp.warnedAt !== undefined && (!isObj(sp.warnedAt) || !Object.entries(sp.warnedAt).every(([k, t]) => ['all', 'fable', 'unread'].includes(k) && (t === 'unknown' || (typeof t === 'string' && TIME_RE.test(t)))))) errors.push('spend.warnedAt: { "all", "fable" }, each the reset of the counter a push warned of, or "unknown"; and "unread", when one said that the limits could not be read');
 }
 
 function checkCriticRounds(state, part, label, errors) {
