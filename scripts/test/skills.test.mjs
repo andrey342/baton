@@ -517,6 +517,22 @@ test('no count of baton\'s stops a run: the one wait of kind `quota` is a messag
   assert.deepEqual(said, ['warnedAt8', 'wakePushedAt', 'at 9 messages'].map((w) => `${EVENT}/SKILL.md: ${w}`));
 });
 
+test('the pause worker\'s answer goes on with the run whether it comes in the turn or as a notice (D-89, D-114)', () => {
+  const call = texts['stops.md'].split('- **The pause worker\'s call**')[1].split('\n  - **Any other delegated row**')[0];
+  const at = ['`run_in_background: false` where the tool takes it', '**The app decides whether the call waits', '`"pauseWorker.call": { "id": null, "at": "$now", "for":', '**It comes back with the answer**', '**It comes back launched, with an id:**', '**Its notice is its answer**', '**Whose a notice is:**', 'carries `"pauseWorker.call": null` and gives the resources back', '**No answer yet**', 'with no `sent`', '`id` null: `node "PLUGIN/scripts/cli-review.mjs" calls "<runDir>/state.json" --worker`', '**In a run `paused`**', 'nothing goes to the part before it', '«Stop»: `TaskStop`'].map((w) => call.indexOf(w));
+  assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);
+  assert.match(call, /goes down the chain \("When the app will not start it" in `start\.md`\), since such a turn may start no session/);
+  // The chat gets there from the notice, and no text counts on the answer inside the turn.
+  assert.match(texts['SKILL.md'], /for the pause worker's \(`pauseWorker\.call`\), `stops\.md`, with those of the route it names \|/);
+  assert.match(texts['SKILL.md'], /its run is the one that holds its id \(a part's `subagentIds`, `pauseWorker\.call`\)/);
+  assert.match(read('agents/worker.md'), /First line, with nothing before it, since the chat may tell your answer by it: `Worker: done`/);
+  assert.match(texts['resume.md'], /\*\*A call that the app launches\*\* answers in a later turn[^\n]*its starts and openings first/);
+  assert.match(texts['resume.md'], /\*\*With `pauseWorker\.call` set\*\*, its answer is looked for first/);
+  assert.match(read('skills/status/SKILL.md'), /The same for the pause worker's call \(`pauseWorker\.call`\)/);
+  const files = ['skills', 'prompts', 'agents'].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true }).map((f) => `${d}/${String(f).replace(/\\/g, '/')}`)).filter((f) => f.endsWith('.md'));
+  for (const f of files) for (const line of read(f).split('\n')) assert.doesNotMatch(line, /(?:baton:worker|pause worker)[^.;]{0,120}in the foreground/, f);
+});
+
 test('a subagent of this chat is a session without a window: one call per piece of work, and each way it ends has its rule (1, D-114)', () => {
   const text = texts['subagent.md'];
   assert.match(text, /\*\*It is a session without a window\*\*[^\n]*this chat decides them the same way\. Its reviewers, Critics and auditors are subagents of its own/);
@@ -565,6 +581,8 @@ test('a subagent of this chat is a session without a window: one call per piece 
   assert.match(cut, /With its last result handled and nothing sent since, or the run waiting on the person for it: nothing goes to it/);
   // The steps after the first go to the `-steps` session, and to no subagent.
   assert.match(texts['close.md'], /goes before the start and without `sent`\. It is the session of `current` from then on[^\n]* each step is a subagent's call/);
+  // The pause worker's notice is no part's, and it is no stranger's either: it goes to its own route.
+  assert.match(notice, /The pause worker's is told first \(`pauseWorker\.call`: its id, or a text that opens with `Worker:`\), and goes by "The pause worker's call" in `stops\.md`\. Any other is no subagent/);
   // What a session does not need, a subagent needs only for a real case: the file stays short.
   assert.ok(text.length < 7500, `${text.length} characters`);
 });
@@ -573,7 +591,7 @@ test('with the yes that names the subagent no refusal of a start stops the run, 
   const start = texts['start.md'];
   assert.match(start, /- \*\*Refused\*\*, those retries done: the chain below, after its step 1\. With `subagent-implementer` in the yes, whatever the app's words[^\n]*Without it, only when this turn may not start sessions[^\n]*escalate, `kind` `blocked`/);
   // A turn that a notice opened may start none: one try, and nothing of it waits for the person as an odd refusal would.
-  assert.match(start, /1\. \*\*`start_session`\*\*[^\n]*\*\*In a turn that a subagent's notice opened it is one try, with none of those retries\*\*[^\n]*goes on to step 2/);
+  assert.match(start, /1\. \*\*`start_session`\*\*[^\n]*\*\*In a turn that a subagent's notice opened, the pause worker's too, it is one try, with none of those retries\*\*[^\n]*goes on to step 2/);
   assert.match(start, /Without it, only when this turn may not start sessions \(one that a subagent's notice opened, whatever the words\)/);
   // A session opened ahead that came back below its row does not take the part under that yes.
   assert.match(start, /One left \*\*below\*\* the row is replaced the same way with `subagent-implementer` in the yes[^\n]*without it, it takes the part, and the line says what it runs on/);
@@ -668,7 +686,7 @@ test('a subagent whose id was not written, or that the app says it cannot reach,
   const text = texts['subagent.md'];
   assert.match(text, /or, while that is null, any id that no part holds, whether this conversation still shows the call or not/);
   assert.match(text, /- \*\*`id` null\*\*[^\n]*`node "PLUGIN\/scripts\/cli-review\.mjs" calls "<runDir>\/state\.json" --part <X>`[^\n]*with none, the call never went out, and is made now\. Exit 2 launches nothing/);
-  assert.match(texts['SKILL.md'], /or, for an id that no part holds, the one whose part has a `subagent` with `id` null/);
+  assert.match(texts['SKILL.md'], /or, for an id that none holds, the one with a part's `subagent`, or that call, whose `id` is null/);
   const error = text.split('\n').find((l) => l.startsWith('**An error of SendMessage**'));
   const at = ['once more, in this turn', 'After a second one, or one that says so', '`node "PLUGIN/scripts/cli-review.mjs" subagent <id>', 'exit 3, for one whose notice did not open this turn, is still at work', 'nothing is launched', 'Anything else: `TaskStop`', '`"subagent": { "gone": "<the app\'s words>" }`'].map((w) => error.indexOf(w));
   assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);

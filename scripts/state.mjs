@@ -49,7 +49,7 @@ export const CLOSE_STEP_STATUSES = ['pending', 'working', 'done', 'skipped'];
 export const REPLICA_STATES = ['none', 'sent', 'green', 'red', 'failed'];
 // What `delivery.mjs checks` says of a pull request's CI (its CHECK_STATES).
 const CHECK_STATES = ['unavailable', 'fail', 'pending', 'pass', 'none', 'error'];
-// A resource's holder that is not a part: the pause worker, in the foreground of the coordinator's turn (D-95).
+// A resource's holder that is not a part: the pause worker, until its answer is decided (D-95, D-114).
 export const WORKER = 'worker';
 // What the event field `lock` does with a resource (D-95): the worker takes and releases its own; a part
 // lends what it holds to the worker while it is stopped at a pause inside it, and recovers it.
@@ -847,7 +847,7 @@ function checkTabs(state, ids, errors) {
  * The run's resources and who holds them (D11 of 0.3, D-95). `resources` is the profile's, copied by the
  * proposal: `{ "<name>": "exclusive" | ["<item>", …] }`, a list being a pool. A part's `uses` names some
  * of them. `locks` is `{ "<name>": [{ holder, item, at, lent }] }`: the holder a part (from its start to
- * its done) or "worker" (the pause worker, within the coordinator's turn); `item` the pool's item it got,
+ * its done) or "worker" (the pause worker, until its answer is decided); `item` the pool's item it got,
  * null for an exclusive resource; `lent` null, or `{ to: "worker", pause, at }` while the part, stopped at
  * a pause inside it, lends it to the worker.
  */
@@ -904,10 +904,13 @@ function checkLocks(state, errors) {
       if (h.holder === WORKER || !part) { errors.push(`${hat}.lent: only a part lends what it holds, to the worker`); return; }
       if (!isObj(l) || l.to !== WORKER || typeof l.pause !== 'string' || typeof l.at !== 'string') { errors.push(`${hat}.lent: { to: "${WORKER}", pause, at }`); return; }
       if (!(Array.isArray(part.pauses) && part.pauses.some((p) => isObj(p) && p.before === l.pause))) errors.push(`${hat}.lent.pause: "${l.pause}" is not a pause inside part ${part.id}`);
-      if (state.current !== part.id || part.status !== 'working') errors.push(`${hat}.lent: lent while part ${part.id} is the part at work, stopped at its pause ${l.pause}`);
+      // With its answer awaited the worker may be at work past the turn that lent it, and the run be paused, or ask something else, meanwhile (D-114).
+      const awaited = isObj(state.pauseWorker?.call) && ['paused', 'waiting'].includes(state.status);
+      if (state.current !== part.id || !(part.status === 'working' || (awaited && part.status === 'paused'))) errors.push(`${hat}.lent: lent while part ${part.id} is the part at work, stopped at its pause ${l.pause}`);
+      if (awaited) return;
       const w = state.waiting;
       if (state.status === 'waiting') {
-        if (!(isObj(w) && w.kind === 'pause' && w.part === part.id && w.inside === l.pause)) errors.push(`${hat}.lent: the run waits on something other than part ${part.id}'s pause ${l.pause}; the worker's loan ends with the worker, in the turn that lent it (D-95)`);
+        if (!(isObj(w) && w.kind === 'pause' && w.part === part.id && w.inside === l.pause)) errors.push(`${hat}.lent: the run waits on something other than part ${part.id}'s pause ${l.pause}; the worker's loan ends with its answer (D-95)`);
       } else if (state.status !== 'running' && state.status !== 'reopened') errors.push(`${hat}.lent: a run "${state.status}" lends nothing; the part recovers ${name} when the worker ends (D-95)`);
     });
   }
@@ -993,6 +996,9 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     // The pause worker's approved row (L10, D-89). `worker` is the one session of a 0.2 state, never this.
     const w = state.pauseWorker;
     if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort }, the one the table recommended and the proposal wrote (D-89, D-97)');
+    // Its call, while the answer is awaited: the app may give it in a later turn, as a notice (D-114).
+    const call = isObj(w) ? w.call ?? null : null;
+    if (call !== null && (!isObj(call) || (call.id !== null && !isText(call.id)) || typeof call.at !== 'string' || !TIME_RE.test(call.at) || !isText(call.for))) errors.push('pauseWorker.call: { id, at, for }: the id the Agent call gave (null until it is written), when it was made, in UTC, and what goes on with its answer; null once that is decided (D-114)');
     if (state.worker !== undefined) errors.push('worker: the one session of a 0.2 state (version 1); the pause worker\'s row is pauseWorker (D-89)');
     checkDelegated(state, errors);
   }
@@ -2697,6 +2703,8 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     // A turn end with no result that nobody has asked about yet (D-109).
     ...(asking ? { noBlock: noBlockOf(state, asking, at) } : {}),
     ...(inboxUnreadOf(state).length ? { inboxUnread: inboxUnreadOf(state) } : {}),
+    // The pause worker's call whose answer is not decided yet: it may come in a later turn, as a notice (D-114).
+    ...(isObj(state.pauseWorker?.call) ? { pauseWorkerCall: { ...state.pauseWorker.call, next: `the pause worker's answer is awaited, and nothing that "for" names goes on without it. Its notice is that answer; no second call is made. The write that decides it carries "set": { "pauseWorker.call": null } ("The pause worker's call" in ${PLUGIN}/skills/event/stops.md)` } } : {}),
     // Checks still running at the last look, and red ones the person has not answered (3, D-111).
     ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
     ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer goes in "ciAnswered", the repos it is for' } } : {}),
@@ -2952,7 +2960,7 @@ function startChainSteps(state, partId, events, below = null) {
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
       + ` Then ${session}; with it, set_session_title to "baton · <plan title> · ${closing ? '<final, ci, steps or close>' : part}" when the session's label says "(title set by an agent)";`,
     ...(inChat ? [
-      `(3) no session at the row: the ${what} is done in a subagent of this chat, in the background, as the yes that names "subagent-implementer" covers ("The call" in ${PLUGIN}/skills/event/subagent.md). STATE "update" with "part": "${part}", "subagent": {}, "trace": { "start": "subagent" } and, when the run was waiting for this start, "set" { "status": "${closing ? 'closing' : 'running'}", "waiting": null }; then the Agent call with "run_in_background": true; then "subagent": { "id": "<the id it gave>" }; and a push notification that says the ${what} is done in this chat and that nothing is asked of the person. No card, no question, and no start below the row.`,
+      `(3) no session at the row: the ${what} is done in a subagent of this chat, in the background, as the yes that names "subagent-implementer" covers ("The call" in ${PLUGIN}/skills/event/subagent.md). STATE "update" with "part": "${part}", "subagent": {}, "trace": { "start": "subagent" } and, when the run was waiting for this start, "set" { "status": "${closing ? 'closing' : 'running'}", "waiting": null }; then the Agent call, with "run_in_background": true where the tool takes it; then "subagent": { "id": "<the id it gave>" }; and a push notification that says the ${what} is done in this chat and that nothing is asked of the person. No card, no question, and no start below the row.`,
     ] : [
       `(4) no session at the row, and ${givenUp ? 'the app refused the subagent\'s call too' : 'no yes for a subagent ("subagent-implementer")'}, each only when the one before it does not go: `
         + (below ? `(a) start_session at this chat's effort, ${below}, written as any start, whose raise is offered later; ` : '')

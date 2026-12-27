@@ -314,6 +314,21 @@ test('a subagent whose id the state lacks is looked for among the subagents laun
   launch('chat', 'later', '2026-12-27T10:02:00Z', { at: 'C--repo--worktree' });
   assert.deepEqual(ids(calls(state())), ['later', 'lost']);
   assert.deepEqual(ids(calls(state(), { args: ['--session', 'other'], env: { CLAUDE_CODE_SESSION_ID: '' } })), ['elsewhere']);
+  // The pause worker's own (`--worker`): its agent alone, since its call, and never beside --part.
+  const pause = { pauseWorker: { model: 'sonnet', effort: 'low', call: { id: null, at, for: 'the pause before B' } } };
+  const worker = (s, args = []) => {
+    fs.writeFileSync(file, JSON.stringify(s));
+    return spawnSync(process.execPath, [script, 'calls', file, '--worker', '--session', 'chat', '--projects', path.join(dir, 'projects'), ...args], { encoding: 'utf8' });
+  };
+  const its = JSON.parse(worker(state({}, pause)).stdout);
+  assert.deepEqual([its.worker, its.since, its.calls.map((c) => c.id)], [true, at, ['worker']]);
+  assert.match(its.next, /its call went out: STATE "set": \{ "pauseWorker\.call\.id": "worker" \}.*"The pause worker's call" in stops\.md.*It is not made again/);
+  assert.deepEqual(ids(calls(state({}, pause))), ['later', 'lost']);
+  const after = structuredClone(pause);
+  after.pauseWorker.call.at = '2026-12-27T10:05:00Z';
+  assert.match(JSON.parse(worker(state({}, after)).stdout).next, /the call never went out, and is made now/);
+  assert.match(worker(state()).stderr, /no call of the pause worker is awaited/);
+  assert.match(worker(state({}, pause), ['--part', 'A']).stderr, /--part <id> or --worker, one of them/);
   // With its id there is nothing to look for; what cannot be looked at says so, and says «none» of nothing.
   assert.match(calls(state({ id: 'a1' })).out.next, /the state has its id, a1/);
   const bare = state();
