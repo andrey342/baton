@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
-import { applyEvent, applyFile, atLeast, nextPartDelegated, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf, loadedPluginVersion } from '../state.mjs';
+import { applyEvent, applyFile, atLeast, nextPartDelegated, proposedSince, validateState, validateFile, duplicateKeys, runId, nowIso, StateError, summary, traceLine, quotaOf, loadedPluginVersion } from '../state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'state.mjs');
@@ -3093,7 +3093,7 @@ test('a done carries what batches.mjs inventory answered, in a state of 0.6.1 (1
 
 test('a done may carry what batches.mjs check answered, held to the same but the count (11, D-103)', () => {
   const s = runningState();
-  const done = (batches) => partOf(applyEvent(s, { ...END_A, batches }, { now: NOW }), 'A');
+  const done = (batches) => partOf(applyEvent(s, { ...END_A, batches, auditRounds: 1 }, { now: NOW }), 'A');
   for (const none of [undefined, null]) assert.equal(done(none).batches, undefined);
   for (const ok of [{ exit: 0, applies: true }, { applies: false }, { exit: 2, applies: true }, { exit: 1, applies: true, accepted: 'sí' }]) assert.deepEqual(done(ok).batches, ok);
   assert.throws(() => done({ exit: 1, applies: true }), /"batches" is what `batches\.mjs check` answered.*"The audit batches" \(check 3c\)/);
@@ -3958,4 +3958,115 @@ test('an upgrade may bring the `next-part` row of words an earlier version kept 
   applyTo({ ...runningState(), pluginVersion: '0.6.1' }, { event: 'upgrade', by: 'version', applied: [], pending: [], push: { 'authority.delegated': row } });
   assert.deepEqual(readBack().authority.delegated.at(-1).words, row.words);
   assert.ok(nextPartDelegated(readBack()));
+});
+
+/** The same run as if 0.7 had proposed it and baton had been updated since. */
+const from07 = (s) => ({ ...s, pluginVersion: loadedPluginVersion(), upgrades: [{ at: NOW, from: '0.7.0', to: loadedPluginVersion(), by: 'version', applied: [], pending: [] }] });
+
+test('proposedSince goes by the version that proposed the run, not by the one it was updated to (D-116)', () => {
+  assert.equal(proposedSince({ pluginVersion: '0.8.0', upgrades: [] }, '0.8.0'), true);
+  assert.equal(proposedSince({ pluginVersion: '0.8.1' }, '0.8.0'), true);
+  assert.equal(proposedSince({ pluginVersion: '0.9.0', upgrades: [{ from: '0.8.0' }, { from: '0.8.1' }] }, '0.8.0'), true);
+  for (const old of [{ pluginVersion: '0.8.0', upgrades: [{ from: '0.7.0' }] }, { pluginVersion: '0.8.0', upgrades: [{ from: null }] }, { pluginVersion: '0.7.0', upgrades: [] }, { pluginVersion: null }, {}]) assert.equal(proposedSince(old, '0.8.0'), false, JSON.stringify(old));
+});
+
+test('the inbox: the last entry written is kept, and a done that did not attend it is refused (7, D-116)', () => {
+  const s = applyEvent(runningState(), { event: 'update', part: 'A', inboxSent: 1, rows: 1 }, { now: NOW });
+  assert.equal(partOf(s, 'A').inboxSent, 1);
+  // It is no message of the app: it counts nowhere, and ends no wait.
+  assert.equal(s.messagesSinceUser, runningState().messagesSinceUser);
+  assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
+  const two = applyEvent(s, { event: 'update', part: 'A', inboxSent: 2 }, { now: NOW });
+  assert.throws(() => applyEvent(two, { event: 'update', part: 'A', inboxSent: 2 }, { now: NOW }), /goes to entry 2 already, so the new one is 3/);
+  for (const bad of [0, -1, '2', 1.5, null]) assert.throws(() => applyEvent(s, { event: 'update', part: 'A', inboxSent: bad }, { now: NOW }), /"inboxSent" is the number/, String(bad));
+  assert.throws(() => applyEvent(s, { event: 'update', part: 'A', inbox: 'all' }, { now: NOW }), /"inbox:" line/);
+  assert.throws(() => applyEvent(s, { event: 'update', inboxSent: 2 }, { now: NOW }), StateError);
+  for (const k of ['inboxSent', 'inbox']) assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { [k]: 1 } } }, { now: NOW }), /may not set/);
+  // Less than the last, or a result with no line: not done, and it says what to send.
+  for (const inbox of [undefined, 0, 1]) assert.throws(() => applyEvent(two, { ...END_A, inbox }, { now: NOW }), /not done: inbox-A\.md goes to entry 2 .*"The inbox" in .*SKILL\.md.*"sent": 1/, String(inbox));
+  // Equal: done. What an earlier result of the part attended counts, and a number past the last does not reach the next entry.
+  const done = applyEvent(two, { ...END_A, inbox: 2 }, { now: NOW });
+  assert.deepEqual([partOf(done, 'A').status, partOf(done, 'A').inbox], ['done', 2]);
+  const said = applyEvent(two, { event: 'update', part: 'A', inbox: 5 }, { now: NOW });
+  assert.equal(partOf(said, 'A').inbox, 2);
+  assert.equal(partOf(applyEvent(said, END_A, { now: NOW }), 'A').status, 'done');
+  assert.throws(() => applyEvent(applyEvent(said, { event: 'update', part: 'A', inboxSent: 3 }, { now: NOW }), END_A, { now: NOW }), /goes to entry 3 and its result has attended to 2/);
+  // Another session for the part has read nothing.
+  const other = applyEvent(said, { event: 'session', part: 'A', session: { id: 'local_a2', name: 'baton-demo-a' }, coordinator: COORD }, { now: NOW });
+  assert.throws(() => applyEvent(other, END_A, { now: NOW }), /has attended none/);
+  // A part with no inbox says nothing of it.
+  assert.equal(partOf(applyEvent(runningState(), END_A, { now: NOW }), 'A').inbox, undefined);
+});
+
+test('the output says which entries of an inbox nobody has read, while the part is at work or in a phase (7, D-116)', () => {
+  const s = applyEvent(runningState(), { event: 'update', part: 'A', inboxSent: 3, inbox: 1 }, { now: NOW });
+  const [unread] = summary(s).inboxUnread;
+  assert.deepEqual([unread.part, unread.read, unread.sent], ['A', 1, 3]);
+  assert.match(unread.next, /entries 2 to 3 of inbox-A\.md are not read.*list_events is no proof/);
+  assert.equal(summary(applyEvent(s, { event: 'update', part: 'A', inbox: 3 }, { now: NOW })).inboxUnread, undefined);
+  const done = applyEvent(applyEvent(s, { ...END_A, inbox: 3 }, { now: NOW }), { event: 'update', part: 'A', inboxSent: 4 }, { now: NOW });
+  assert.equal(summary(done).inboxUnread, undefined);
+  const phase = applyEvent(done, { event: 'update', set: { status: 'closing', 'closing.phase': 'review' } }, { now: NOW });
+  assert.equal(summary(phase).inboxUnread[0].sent, 4);
+});
+
+test('the rounds of an audit by batches go up to auditRoundLimit, again after a replan and one by one when granted (8, D-116)', () => {
+  assert.equal(proposedState().auditRoundLimit, 3);
+  const s = runningState();
+  const done = (auditRounds, fields = {}, state = s) => partOf(applyEvent(Object.keys(fields).length ? applyEvent(state, { event: 'update', parts: { A: fields } }, { now: NOW }) : state, { ...END_A, auditRounds }, { now: NOW }), 'A');
+  assert.equal(done(2).auditRounds, 2);
+  assert.equal(done(3).auditRounds, 3);
+  assert.throws(() => done(4), /4 rounds of its audit by batches, past auditRoundLimit \(3\): audit rounds exhausted, not done.*"extraAuditRounds": <how many in all>.*"blocked on exhausted audit rounds" in .*stops\.md/);
+  // The plan's own limit.
+  const one = applyEvent(s, { event: 'update', set: { auditRoundLimit: 1 } }, { now: NOW });
+  assert.equal(done(1, {}, one).auditRounds, 1);
+  assert.throws(() => done(2, {}, one), /past auditRoundLimit \(1\)/);
+  // A replan gives it again, and a round granted adds one.
+  assert.equal(done(6, { replanned: true }).auditRounds, 6);
+  assert.throws(() => done(7, { replanned: true }), /\(3 × 2, replanned = 6\)/);
+  assert.equal(done(4, { extraAuditRounds: 1 }).auditRounds, 4);
+  assert.throws(() => done(5, { extraAuditRounds: 1 }), /\(3 \+ 1 granted = 4\)/);
+  // The Critic's rounds granted are not the audit's.
+  assert.throws(() => done(4, { extraCriticRounds: 1 }), /audit rounds exhausted/);
+  // An audit that says no rounds, a count that is none, and the fields' guards.
+  assert.throws(() => applyEvent(s, { ...END_A, batches: { exit: 0, applies: true } }, { now: NOW }), /needs "auditRounds"/);
+  assert.throws(() => done('3'), /"auditRounds" is the rounds/);
+  assert.throws(() => applyEvent(s, { event: 'update', parts: { A: { auditRounds: 1 } } }, { now: NOW }), /may not set/);
+  const invalid = (change) => { const x = structuredClone(applyEvent(s, { ...END_A, auditRounds: 3 }, { now: NOW })); change(x, x.parts[0]); return validateState(x, { now: new Date(NOW) }); };
+  assert.deepEqual(invalid(() => {}), []);
+  assert.deepEqual(invalid((x) => { delete x.auditRoundLimit; }), []);
+  assert.match(invalid((x) => { x.auditRoundLimit = 0; }).join(), /^auditRoundLimit: /);
+  assert.match(invalid((x, p) => { p.auditRounds = 4; }).join(), /^parts\.A\.auditRounds: .*audit rounds exhausted/);
+  assert.match(invalid((x, p) => { p.extraAuditRounds = 'one'; }).join(), /^parts\.A\.extraAuditRounds: must be a count/);
+});
+
+test('the output says an audit\'s limit in force: its done, a replan and a round granted (8, D-116)', () => {
+  const file = path.join(tmpDir(), 'state.json');
+  const limit = (state, ev) => {
+    fs.writeFileSync(file, JSON.stringify(state));
+    return applyFile(file, ev, { now: new Date(NOW) }).auditLimit;
+  };
+  const s = runningState();
+  assert.deepEqual(limit(s, { ...END_A, auditRounds: 2 }), [{ part: 'A', rounds: 2, limit: 3, how: '2 of 3' }]);
+  assert.deepEqual(limit(s, { event: 'update', parts: { A: { extraAuditRounds: 1 } } }), [{ part: 'A', rounds: null, limit: 4, how: '4: 3 + 1 granted' }]);
+  assert.deepEqual(limit(s, { event: 'update', part: 'A', auditRounds: 3, parts: { A: { replanned: true } } }), [{ part: 'A', rounds: 3, limit: 6, how: '3 of 6: 3 × 2, replanned' }]);
+  assert.equal(limit(s, END_A), undefined);
+});
+
+test('a run proposed with 0.7 and updated in the middle of a part goes on by its old rules: an inbox and five rounds do not hold its done (D-116)', () => {
+  const old = from07(runningState());
+  delete old.auditRoundLimit;
+  for (const s of [old, { ...old, auditRoundLimit: 3 }]) {
+    const sent = applyEvent(s, { event: 'update', part: 'A', inboxSent: 1 }, { now: NOW });
+    const done = applyEvent(sent, { ...END_A, auditRounds: 5, batches: { exit: 0, applies: true } }, { now: NOW });
+    assert.deepEqual([partOf(done, 'A').status, partOf(done, 'A').auditRounds, partOf(done, 'A').inboxSent], ['done', 5, 1]);
+    assert.deepEqual(validateState(done, { now: new Date(NOW) }), []);
+    assert.equal(partOf(applyEvent(sent, { ...END_A, batches: { exit: 0, applies: true } }, { now: NOW }), 'A').status, 'done');
+  }
+});
+
+test('a row holds its skills by repo and path, in the shape batches.mjs takes (13, D-116)', () => {
+  const errors = (repoSkills) => validateState(applyEvent(runningState(), { event: 'update', parts: { A: { 'reviewer.repoSkills': repoSkills } } }, { now: NOW }), { now: new Date(NOW) });
+  for (const ok of [null, [], [{ repo: 'root', skills: ['a'] }, { repo: 'root', skills: ['b'], paths: ['Templates/**'] }]]) assert.deepEqual(errors(ok), []);
+  for (const bad of ['a', [{ skills: ['a'] }], [{ repo: 'root', skills: 'a' }], [{ repo: 'root', skills: ['a'], paths: 'x' }]]) assert.match(errors(bad).join(), /^parts\.A\.reviewer\.repoSkills: \[\{ "repo"/, JSON.stringify(bad));
 });

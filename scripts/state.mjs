@@ -134,7 +134,7 @@ const SESSION_NAME_MAX = 24;
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
 const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades', 'chatBelowDue']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait', 'noBlock']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait', 'noBlock', 'inboxSent', 'inbox', 'auditRounds']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -158,6 +158,14 @@ export function atLeast(version, min) {
   if (!a || !b) return false;
   const n = a.findIndex((x, k) => x !== b[k]);
   return n === -1 || a[n] > b[n];
+}
+
+/**
+ * Whether the run was proposed with `min` or later (D-116). An `upgrade` raises `pluginVersion` and not the prompts
+ * of a run alive, so what its sessions have to say asks for this, and not for `atLeast` of the state's version.
+ */
+export function proposedSince(state, min) {
+  return atLeast(Array.isArray(state.upgrades) && state.upgrades.length ? state.upgrades[0]?.from : state.pluginVersion, min);
 }
 
 /**
@@ -314,6 +322,9 @@ function checkShaMap(map, at, errors, legacy = false) {
 
 function checkRow(row, at, errors) {
   if (!isObj(row)) { errors.push(`${at}: missing (model, effort)`); return; }
+  // The row's skills by repo and path (13, D-116), as `batches.mjs inventory --skills` takes them.
+  const texts = (v) => Array.isArray(v) && v.every(isText);
+  if (row.repoSkills !== undefined && row.repoSkills !== null && (!Array.isArray(row.repoSkills) || !row.repoSkills.every((e) => isObj(e) && isText(e.repo) && texts(e.skills) && (e.paths === undefined || e.paths === null || texts(e.paths))))) errors.push(`${at}.repoSkills: [{ "repo", "skills": [names], "paths": [globs] }], the row's skills by repo, "paths" only for those of reviewSkillsByPath ("The reviewer's skills" in /baton:run)`);
   if (typeof row.model !== 'string' || !row.model) errors.push(`${at}.model: missing`);
   if (typeof row.effort !== 'string' || !row.effort) errors.push(`${at}.effort: missing`);
   // What takes its place at Fable's limit (D-108): a row approved with it, with no reserve of its own, or false, the
@@ -575,11 +586,23 @@ function criticSets(part) {
  * criticRoundLimit, again after a replan, and the rounds granted one by one in `extraCriticRounds`. `how` is
  * its sum in words («3 × 2, replanned, + 1 granted»); null in a state without the limit.
  */
-function criticLimitOf(state, part) {
-  if (!isCount(state.criticRoundLimit)) return null;
-  const [sets, extra] = [criticSets(part), isCount(part.extraCriticRounds) ? part.extraCriticRounds : 0];
-  const how = `${state.criticRoundLimit}${sets > 1 ? ` × ${sets}, replanned` : ''}${extra ? `${sets > 1 ? ',' : ''} + ${extra} granted` : ''}`;
-  return { limit: state.criticRoundLimit * sets + extra, how };
+const criticLimitOf = (state, part) => limitOf(state.criticRoundLimit, part, part.extraCriticRounds);
+
+/** The same for the rounds of the part's audit by batches (D-116): `auditRoundLimit` and `extraAuditRounds`. */
+const auditLimitOf = (state, part) => limitOf(state.auditRoundLimit, part, part.extraAuditRounds);
+
+function limitOf(base, part, granted) {
+  if (!isCount(base)) return null;
+  const [sets, extra] = [criticSets(part), isCount(granted) ? granted : 0];
+  const how = `${base}${sets > 1 ? ` × ${sets}, replanned` : ''}${extra ? `${sets > 1 ? ',' : ''} + ${extra} granted` : ''}`;
+  return { limit: base * sets + extra, how };
+}
+
+/** «past auditRoundLimit …», for a part's audit rounds over its limit in force; null within it, and in a run proposed before 0.8, whose sessions know no limit. */
+function pastAuditLimit(state, part, rounds) {
+  const l = auditLimitOf(state, part);
+  if (l === null || rounds <= l.limit || !proposedSince(state, '0.8.0')) return null;
+  return `${rounds} rounds of its audit by batches, past auditRoundLimit (${l.how}${l.how === String(l.limit) ? '' : ` = ${l.limit}`}): audit rounds exhausted`;
 }
 
 /** «past criticRoundLimit …», for a count over the part's limit in force; null within it. */
@@ -861,6 +884,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (state.coordinatorEvents !== undefined && !v05) errors.push('coordinatorEvents: must be a list');
   // The most Critic rounds a part runs per set of rounds, and so the review rounds they open (L13, D-88).
   if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the plan\'s criticRounds=, else the profile\'s, else 3)');
+  // The most rounds of a part's audit by batches (D-116); a run proposed before 0.8 has none.
+  if (state.auditRoundLimit !== undefined && state.auditRoundLimit !== null && (!isCount(state.auditRoundLimit) || state.auditRoundLimit === 0)) errors.push('auditRoundLimit: the most rounds of a part\'s audit by batches, a count from 1 (the plan\'s auditRounds=, else the profile\'s, else 3; D-116)');
   // A part's review rounds (L15, D-90): the plan's reviewRounds=, else the profile's, else 3.
   if (v05 && (!isCount(state.reviewRounds) || state.reviewRounds === 0)) errors.push('reviewRounds: a 0.5 state holds a part\'s review rounds, a count from 1 (the plan\'s reviewRounds=, else the profile\'s, else 3; D-90)');
   // The sessions the launch opens ahead (40, D-92): 0 (the default) opens none. Each costs a message and a
@@ -934,8 +959,10 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     checkShaMap(part.endSha, `${label}.endSha`, errors, legacy);
     // `rounds` counts the part's review rounds and `criticRounds` its Critic rounds, apart (43);
     // `criticReviewRounds`, the review rounds among `rounds` that a Critic round opened (L13, D-88).
-    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'extraCriticRounds', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
+    for (const k of ['rounds', 'criticRounds', 'criticReviewRounds', 'extraCriticRounds', 'auditRounds', 'extraAuditRounds', 'inboxSent', 'inbox', 'retries']) if (part[k] !== undefined && !isCount(part[k])) errors.push(`${label}.${k}: must be a count`);
     if (v05) checkCriticRounds(state, part, label, errors);
+    const pastAudit = isCount(part.auditRounds) ? pastAuditLimit(state, part, part.auditRounds) : null;
+    if (pastAudit) errors.push(`${label}.auditRounds: ${pastAudit}`);
     const skipped = part.criticSkipped !== undefined && part.criticSkipped !== null;
     if (skipped && (!isText(part.criticSkipped) || !part.critic?.when || part.criticRounds > 0 || part.criticReviewRounds > 0)) errors.push(`${label}.criticSkipped: why the part's Critic did not run, in a part whose Critic row has a "when" and that ran no Critic round (D-110)`);
     // A pause's step of the person (L4, D-89): null when its text asks none, so a plan-pause delegated
@@ -1354,6 +1381,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     s.current = null;
     // The Critic's round limit (L13, D-88): the profile's, which the proposal writes, else 3.
     if (s.criticRoundLimit === undefined || s.criticRoundLimit === null) s.criticRoundLimit = 3;
+    // The rounds of a part's audit by batches (D-116): the plan's auditRounds= or the profile's, which the proposal writes, else 3.
+    if (s.auditRoundLimit === undefined || s.auditRoundLimit === null) s.auditRoundLimit = 3;
     // A part's review rounds (L15, D-90): the plan's reviewRounds= or the profile's, which the proposal writes, else 3.
     if (s.reviewRounds === undefined || s.reviewRounds === null) s.reviewRounds = 3;
     // The repos the snapshot hook records (L15, D-90): the plan's snapshot=, else null (its default).
@@ -1516,6 +1545,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       if (before !== null && before !== given.id && p === part) {
         delete p.monitorWait;
         delete p.noBlock;
+        delete p.inbox;
         if (isObj(p.implementer)) for (const k of ['raised', 'raiseOffered']) delete p.implementer[k];
       }
       retireSession(p, before);
@@ -1554,6 +1584,16 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       const past = pastCriticLimit(s, part, opened);
       if (past) throw new StateError(`part ${part.id}: ${past}, not done (D-88). A round granted without a replan is written before it runs, "parts": { "${part.id}": { "extraCriticRounds": <how many in all> } }, with the decisions.md row that grants it ("blocked on exhausted review rounds after a Critic FAIL" in ${PLUGIN}/skills/event/stops.md)`);
     }
+    // The rounds of the part's audit by batches, up to auditRoundLimit (8, D-116).
+    if (ev.auditRounds !== undefined && !isCount(ev.auditRounds)) throw new StateError('"auditRounds" is the rounds of the part\'s audit by batches, a count: the "round" that `batches.mjs check` printed (check 3c of done.md)');
+    const pastAudit = pastAuditLimit(s, part, ev.auditRounds ?? 0);
+    if (pastAudit) throw new StateError(`part ${part.id}: ${pastAudit}, not done (D-116). A round granted without a replan is written before it runs, "parts": { "${part.id}": { "extraAuditRounds": <how many in all> } }, with the decisions.md row that grants it ("blocked on exhausted audit rounds" in ${PLUGIN}/skills/event/stops.md)`);
+    if (proposedSince(s, '0.8.0')) {
+      if (isObj(ev.batches) && ev.batches.applies !== false && !ev.auditRounds) throw new StateError(`part ${part.id} has an audit by batches: "done" needs "auditRounds", its rounds, the "round" that \`batches.mjs check\` printed ("The audit batches", check 3c, in ${PLUGIN}/skills/event/done.md)`);
+      // The part did not see what the inbox holds (7, D-116).
+      const read = Math.max(part.inbox ?? 0, isCount(ev.inbox) ? ev.inbox : 0);
+      if (read < (part.inboxSent ?? 0)) throw new StateError(`part ${part.id} is not done: inbox-${part.id}.md goes to entry ${part.inboxSent} and its result has attended ${read ? `to ${read}` : 'none'} ("inbox", the result's line, goes in this event). Send it the entries it lacks as a normal message ("The inbox" in ${PLUGIN}/skills/event/SKILL.md): this turn's STATE is an "update" with "part", "inbox": ${read} and "sent": 1`);
+    }
     // The result's reviewer_usage, in its fixed shape, one entry per round (D-86); required in a 0.5 state.
     let usage = null;
     if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
@@ -1575,6 +1615,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (ev.criticRounds !== undefined) part.criticRounds = ev.criticRounds;
     if (ev.criticReviewRounds !== undefined) part.criticReviewRounds = ev.criticReviewRounds;
     else if (isV05(s)) part.criticReviewRounds = 0;
+    if (ev.auditRounds !== undefined) part.auditRounds = ev.auditRounds;
     if (skipped) part.criticSkipped = ev.criticSkipped;
     else delete part.criticSkipped;
     part.doneAt = now;
@@ -1613,6 +1654,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (ev.sent > 0) s.lastSentAt = now;
     if (ev.sent > 0) messageEndsWaits(s, ev, now);
   }
+  if (ev.inboxSent !== undefined || ev.inbox !== undefined) applyInbox(s, ev);
   for (const k of ['rows', 'supervisorDecisions']) {
     if (ev[k] === undefined) continue;
     if (!isCount(ev[k])) throw new StateError(`"${k}" is a count`);
@@ -1717,6 +1759,30 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   s.updatedAt = now;
   return s;
 }
+
+/**
+ * The inbox of a part (7, D-116), `inbox-<part>.md`: a session at work reads no message until its turn ends, so what
+ * this chat has for it is written there. `inboxSent` is its last entry; `inbox`, the last one a result of the
+ * part says it attended, never past what was written.
+ */
+function applyInbox(s, ev) {
+  const part = findPart(s, ev.part, 'the inbox');
+  const last = part.inboxSent ?? 0;
+  if (ev.inboxSent !== undefined) {
+    if (!isCount(ev.inboxSent) || ev.inboxSent === 0) throw new StateError(`"inboxSent" is the number of the last entry written in inbox-${part.id}.md, a count from 1 ("The inbox" in /baton:event)`);
+    if (ev.inboxSent <= last && proposedSince(s, '0.8.0')) throw new StateError(`"inboxSent" ${ev.inboxSent}: inbox-${part.id}.md goes to entry ${last} already, so the new one is ${last + 1} ("The inbox" in /baton:event)`);
+    part.inboxSent = Math.max(last, ev.inboxSent);
+  }
+  if (ev.inbox !== undefined) {
+    if (!isCount(ev.inbox)) throw new StateError('"inbox" is the last entry of the inbox that the result says it attended, a count: its "inbox:" line ("The inbox" in /baton:event)');
+    part.inbox = Math.max(part.inbox ?? 0, Math.min(ev.inbox, part.inboxSent ?? 0));
+  }
+}
+
+/** The parts at work, or in a phase, with entries of their inbox that no result has attended. */
+const inboxUnreadOf = (state) => (Array.isArray(state.parts) ? state.parts : [])
+  .filter((p) => isObj(p) && (p.inboxSent ?? 0) > (p.inbox ?? 0) && (['working', 'paused'].includes(p.status) || (p.id === state.current && phaseOn(state))))
+  .map((p) => ({ part: p.id, read: p.inbox ?? 0, sent: p.inboxSent, next: `entries ${(p.inbox ?? 0) + 1} to ${p.inboxSent} of inbox-${p.id}.md are not read: decide nothing as if part ${p.id} knew them, and list_events is no proof that it does. When its turn ends, with any result or none, they go to it as a normal message ("The inbox" in /baton:event)` }));
 
 /**
  * `monitorWait` (8, D-109): the turn ends in a row of a part at work, or of a phase, that open with the line of a
@@ -2432,6 +2498,7 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     ...((['working', 'paused'].includes(current?.status) || phaseOn(state)) && isObj(current?.monitorWait) && asking !== current ? { monitorWait: monitorWaitOf(state, current, at) } : {}),
     // A turn end with no result that nobody has asked about yet (D-109).
     ...(asking ? { noBlock: noBlockOf(state, asking, at) } : {}),
+    ...(inboxUnreadOf(state).length ? { inboxUnread: inboxUnreadOf(state) } : {}),
     // Checks still running at the last look, and red ones the person has not answered (3, D-111).
     ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
     ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer goes in "ciAnswered", the repos it is for' } } : {}),
@@ -2820,6 +2887,22 @@ function criticLimitsOf(state, events) {
   });
 }
 
+/**
+ * `auditLimit` (8, D-116): the same for the part's audit by batches, when these events say its rounds, or grant some
+ * by a replan or one by one: the number that the message to its session carries.
+ */
+function auditLimitsOf(state, events) {
+  const touched = new Set(events.flatMap((ev) => [
+    ...(isCount(ev.auditRounds) && ev.auditRounds > 0 ? [ev.part] : []),
+    ...Object.entries(isObj(ev.parts) ? ev.parts : {}).filter(([, f]) => isObj(f) && ('extraAuditRounds' in f || f.replanned === true)).map(([id]) => id),
+  ]));
+  return state.parts.filter((p) => isObj(p) && touched.has(p.id) && auditLimitOf(state, p)).map((p) => {
+    const { limit, how } = auditLimitOf(state, p);
+    const rounds = events.findLast((ev) => ev.part === p.id && isCount(ev.auditRounds))?.auditRounds ?? null;
+    return { part: p.id, rounds, limit, how: `${rounds === null ? '' : `${rounds} of `}${limit}${how === String(limit) ? '' : `: ${how}`}` };
+  });
+}
+
 /** The rows above an effort that have not started, or that `started` names while at work; one opened ahead has its effort already. */
 function rowsAbove(state, effort, started) {
   return state.parts
@@ -3029,6 +3112,8 @@ export function applyFile(stateFile, eventOrList, { now = new Date() } = {}) {
   if (ended) out.waitEnded = ended;
   const critics = criticLimitsOf(next, events);
   if (critics.length) out.criticLimit = critics;
+  const audits = auditLimitsOf(next, events);
+  if (audits.length) out.auditLimit = audits;
   const said = [...repaired.map((k) => `duplicate key kept once: ${k}`), ...[...kept].map((id) => `part ${id} stays "done": it ended at ${next.parts.find((p) => p.id === id).doneAt}, and a phase's work or a pause does not reopen it (D-107)`)];
   if (said.length) out.repaired = said;
   // The trace is written after the state, so a lost line never loses the state; a failure is said.
