@@ -539,6 +539,8 @@ test('a subagent of this chat is a session without a window: one call per piece 
   // The rest of the texts send there what looks for a session: a resume, a pause, the watchdog, the delivery, the close.
   for (const f of ['SKILL.md', 'answer.md', 'start.md', 'resume.md', 'stops.md', 'close.md', 'limit.md']) assert.match(texts[f], /`subagent\.md`/, f);
   assert.match(read('skills/status/SKILL.md'), /subagent\.md/);
+  // The steps after the first go to the `-steps` session, and to no subagent.
+  assert.match(texts['close.md'], /goes before the start and without `sent`\. It is the session of `current` from then on[^\n]* each step is a subagent's call/);
   // What a session does not need, a subagent needs only for a real case: the file stays short.
   assert.ok(text.length < 7500, `${text.length} characters`);
 });
