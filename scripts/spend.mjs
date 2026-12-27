@@ -430,7 +430,7 @@ function versionLine(v, n, first) {
     if (first.fable && v.fable?.total.mid !== first.fable.total.mid) takes += v.fable ? ` and ${v.fable.total.mid} % of Fable's limit` : ", without using Fable's limit";
   }
   const [table, own] = [first.week?.verdict, v.week?.verdict];
-  const room = !table || table === 'fits' || own === 'fits' ? '' : own === 'no' ? ', which does not fit either' : `, which may ${table === 'no' ? 'fit' : 'not fit either'}`;
+  const room = !table || table === 'fits' || own === 'fits' ? '' : own === 'no' ? '; it does not fit either' : `; it may ${table === 'no' ? 'fit' : 'not fit either'}`;
   return `${v.name[0].toUpperCase()}${v.name.slice(1)} · ${v.what}: ${takes}${room}. ${ends(v.loses)}`;
 }
 
@@ -549,7 +549,7 @@ export function check(state, answer, { now = Date.now() } = {}) {
   if (week?.percent > 0 && week.resetsAt === null) week.resetsAt = [wake, spend.counters?.all?.resetsAt].find((t) => Date.parse(t) > now) ?? null;
   out.counters = counters && { plan: counters.plan, all: week, fable, credits };
 
-  // Their word is for the reset it was said for, and up to the part they named, if any.
+  // Their word is for the reset it was said for, and up to the part they named (`accept.until`), if any.
   const reached = isObj(spend.accept) && parts.some((p) => p.id === spend.accept.until && p.status === 'done');
   const said = week && isObj(spend.accept) && !reached && sameReset(spend.accept.resetsAt, week.resetsAt) ? spend.accept.word : null;
   const pays = credits && said === 'credits';

@@ -290,10 +290,10 @@ test('money is said whenever the reading gives the credits, and no more than wha
 
 test('a cheaper version that does not fit either says so; one that saves under a point where the table fits is not shown (six readers)', () => {
   const lines = (week, more = {}, history = past(5)) => propose({ usage: account({ week }), ...more }, history, before(100)).block.filter((l) => /^(The c|C)heaper/.test(l));
-  assert.deepEqual(lines(97).map((l) => /, which does not fit either\. It may lose/.test(l)), [true, true]);
-  assert.deepEqual(lines(88).map((l) => /, which may not fit either\. /.test(l)), [true, false]);
-  assert.match(lines(94)[1], /, which may fit\. /);
-  for (const l of lines(40)) assert.doesNotMatch(l, /which/);
+  assert.deepEqual(lines(97).map((l) => /; it does not fit either\. It may lose/.test(l)), [true, true]);
+  assert.deepEqual(lines(88).map((l) => /; it may not fit either\. /.test(l)), [true, false]);
+  assert.match(lines(94)[1], /; it may fit\. /);
+  for (const l of lines(40)) assert.doesNotMatch(l, / fit/);
   // One alone has no number, in the state neither.
   const one = propose({ versions: CHEAPER.slice(0, 1), usage: account({ week: 88 }) }, past(5), before(100));
   assert.deepEqual([one.spend.versions[0].name, /^The cheaper one · a row lower: 7 % of your week instead of 9/.test(one.block[2])], ['the cheaper one', true]);
@@ -302,7 +302,7 @@ test('a cheaper version that does not fit either says so; one that saves under a
   const none = propose({}, past(5, 0.5));
   assert.deepEqual([none.spend.versions, none.block.length, none.block[2]], [[], 3, NONE]);
   // Where the table does not fit, the little it saves counts.
-  assert.match(lines(100, {}, past(5, 0.5))[0], /: almost the same of your week, which does not fit either\. /);
+  assert.match(lines(100, {}, past(5, 0.5))[0], /: almost the same of your week; it does not fit either\. /);
   // At 1.8 USD the first saves 0.98 and the second, on top of it, 1.4: one line says both changes.
   const both = propose({ versions: CHEAPER.map((v, n) => ({ ...v, what: `change ${n + 1}`, loses: `Loses ${n + 1}` })) }, past(5, 1.8));
   assert.match(both.block[2], /^The cheaper one · change 1; change 2: 2 % of your week instead of 3\. Loses 1\. Loses 2\.$/);
