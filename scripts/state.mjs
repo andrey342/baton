@@ -412,7 +412,7 @@ function needsFinalReview(state) {
 }
 
 /** Whether a final review ended `done` at or after `at` (`delivery.finalReview`, D-78). */
-function finalReviewSince(state, at) {
+export function finalReviewSince(state, at) {
   const list = isObj(state.delivery) ? state.delivery.finalReview : null;
   return Array.isArray(list) && list.some((f) => isObj(f) && Date.parse(f.at) >= Date.parse(at));
 }
@@ -3083,8 +3083,9 @@ function startChainOf(state, events) {
   events.forEach((ev, n) => {
     if (!isObj(ev) || !isObj(ev.trace) || ev.trace.start !== 'refused') return;
     const part = ev.part ?? state.current;
-    // A session opened ahead that was refused holds nothing: its part starts at its turn (D-92).
-    if ((state.parts || []).find((p) => p.id === part)?.status !== 'pending') stopped.push({ part, n });
+    // A session opened ahead that was refused holds nothing: its part starts at its turn (D-92), the one that waits for the week at its reset (D-115).
+    const its = (state.parts || []).find((p) => p.id === part);
+    if (its?.status !== 'pending' && !waitsForWeek(state, its)) stopped.push({ part, n });
   });
   const wrote = lastStartWait(state, events);
   if (wrote !== -1 && !carded) stopped.push({ part: waiting.part ?? state.current, n: wrote });

@@ -3795,6 +3795,12 @@ test('openDue: in a turn of the person, the parts with no session this chat may 
   assert.equal(due(held, { event: 'update', wake: true, coordinator: chat('high'), trace: { origin: 'scheduled' } }), undefined);
   assert.equal(due({ ...held, spend: { ...held.spend, warnedAt: {} } }), undefined);
   assert.equal(due({ ...held, paused: { ...wait, next: null, parts: ['A'] } }), undefined);
+  // The app refuses its session: it holds nothing, and no chain starts the part before the reset (final review 3, F-1).
+  const no = (part) => ({ event: 'update', person: 'sí, lanza', part, coordinator: chat('high'), trace: { origin: 'person', turn: NOW, start: 'refused' } });
+  for (const id of ['A', 'B']) assert.equal(applyTo(held, no(id)).startChain, undefined, id);
+  // At the wake it is the start that was refused, and the chain goes on.
+  const taken = applyTo(held, [{ event: 'update', wake: true, trace: { origin: 'scheduled' }, set: { status: 'running', paused: null } }, { event: 'update', part: 'A', trace: { origin: 'scheduled', start: 'refused' } }, { event: 'update', part: 'A', trace: { origin: 'scheduled' }, set: { status: 'waiting', waiting: { kind: 'start', part: 'A', question: 'q', push: NOW, since: NOW } } }], LATER);
+  assert.ok(taken.startChain?.steps.length);
   const mineA = open('A');
   const waits = applyEvent(applyEvent(held, mine(), { now: NOW }), mineA, { now: NOW });
   assert.deepEqual([partOf(waits, 'A').status, partOf(waits, 'A').startedAt, partOf(waits, 'A').session.openedBy], ['working', null, 'local_coord1']);
