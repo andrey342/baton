@@ -451,7 +451,8 @@ test('the inbox: written while a session works, read at three moments, and what 
   assert.match(skill, /With `inboxUnread` and its `toSend` for the part whose turn ended, one more message of reads, Grep `\^inbox:` in its result file and `get_session` for it/);
   assert.match(skill, /\*\*Each entry goes as a message once\*\*[^\n]*`inboxMessaged`/);
   assert.match(skill, /The turn end does not mean that the session is at rest: `isRunning: true`/);
-  assert.match(rules, /\*\*before each commit, before each review, Critic or audit round \(the final review's too\), and last of all before you save the block that ends the turn\*\*/);
+  assert.match(rules, /\*\*before each commit, before each review, Critic or audit round \(the final review's too\), each time a wait of rule 9 returns, and last of all before you save the block that ends the turn\*\*/);
+  assert.match(skill, /In every run, one proposed with 0\.7 too, it is not read until a result after it[^\n]*«queued, not read yet»/);
   assert.match(rules, /^inbox: <n> /m);
   assert.match(texts['done.md'], /A `done` whose `inbox` is lower than the part's `inboxSent` is not one/);
   assert.match(read('skills/status/SKILL.md'), /messages in its inbox, not read yet/);
@@ -465,6 +466,8 @@ test('the limit of an audit goes from the plan and the profile to the state, the
   assert.match(read('templates/brief.md'), /\{\{auditRoundLimit\}\} rounds of an audit/);
   assert.match(run, /`\{\{auditRoundLimit\}\}` \(the state's/);
   assert.match(rules, /`reason: audit rounds exhausted`/);
+  // Each command of the rules that takes the limit says which number it is.
+  assert.deepEqual([...rules.matchAll(/--limit (<[^>]*>)/g)].map((m) => m[1]), Array(2).fill("<the part's audit rounds>"));
   assert.match(stops, /\*\*blocked on exhausted audit rounds\*\*[^\n]*`reason: audit rounds exhausted`/);
   assert.match(stops, /\*\*one audit round more, without a replan\*\*[^\n]*`extraAuditRounds`/);
 });
@@ -480,6 +483,12 @@ test('a run proposed before 0.8 keeps the names of its skills, in an added part 
 
 test('a criterion «no X» asks for its sweep where it is written, weighed, done and reviewed (D-116)', () => {
   for (const f of ['skills/plan/SKILL.md', 'templates/plan.md', 'prompts/models.md', 'prompts/implementer.md', 'agents/reviewer.md']) assert.match(read(f), /sweep/, f);
+  // Only over a set that can be listed: a criterion over inputs or time has no sweep that could hold it.
+  for (const f of ['prompts/implementer.md', 'agents/reviewer.md']) {
+    const rule = read(f).split('\n').find((l) => l.includes('**A criterion that says that something happens nowhere'));
+    assert.match(rule, /in a set (you can list|that can be listed)/, f);
+    assert.doesNotMatch(rule, /«never»/, f);
+  }
 });
 
 test('a later round loads the skills of what changed, and still reads the whole diff (D-116)', () => {
@@ -487,6 +496,7 @@ test('a later round loads the skills of what changed, and still reads the whole 
   assert.match(reviewer, /A later round loads those that match a file changed since the last review of the part that names the skill/);
   assert.match(reviewer, /`Head: <repo> <commit>`, one line per repo/);
   assert.match(reviewer, /Fewer skills never means fewer files/);
+  assert.match(reviewer, /\*\*In doubt, load the skill\*\*: more is never a fault/);
   assert.match(texts['SKILL.md'], /--skills '<the reviewer row's repoSkills, as JSON in one line>'/);
   assert.match(reviewer, /for a repo with no `Head:` line in the previous review, all of that repo's matching ones/);
   assert.match(read('skills/run/SKILL.md'), /in `repoSkills`: `\[\{ "repo", "skills", "paths" \}\]`/);
