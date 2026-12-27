@@ -616,6 +616,13 @@ test('where the inbox meets the subagent, the refused message, the pause and the
   assert.match(read('skills/status/SKILL.md'), /Messages of a part's inbox that it had not attended[^\n]*say each/);
 });
 
+test('a batch whose inventory does not hold goes back once to its own auditor, and the answer that counts has the usual name (D-78, D-114)', () => {
+  const rule = texts['subagent.md'].split('\n').find((l) => l.startsWith("**A batch's inventory**"));
+  const at = ['of a part or of the final review', 'goes back once, to the same id', '`mv -n "<its file>" "<workerRunDir>/thrown-<its name>"`, alone in its call', 'the usual name', '`blocked`'].map((w) => rule.indexOf(w));
+  assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);
+  assert.match(texts['subagent.md'], /checks its inventory \("A batch's inventory" above\), and launches the next once it holds/);
+});
+
 test('a silent subagent has its own button, whose way takes it out before anything starts (D-109, D-114)', () => {
   const way = texts['stops.md'].split('\n').find((l) => l.includes('- «Stop it and start again»'));
   const at = ['`TaskStop` with its id', 'one STATE takes it out before anything starts', '`"subagent": null`', 'down the chain again from its first step'].map((w) => way.indexOf(w));

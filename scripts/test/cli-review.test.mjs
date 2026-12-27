@@ -241,6 +241,12 @@ test('the command line finds the subagent by its id, writes its answer only when
   assert.equal(JSON.parse(ok.stdout).transcript, file);
   assert.equal(fs.readFileSync(out, 'utf8'), REVIEW);
   assert.equal(cli('a1', out).status, 2); // the round's file is there already
+  // Sent back by its id, it answers whole again: the first answer steps aside, and the last one takes the name (D-114).
+  const second = REVIEW.concat('\nThe rest of the batch, read now.\n');
+  fs.appendFileSync(file, jsonl([{ type: 'user', message: { role: 'user', content: 'baton · your inventory does not hold' } }, request(), answer('m3', ID, [{ type: 'tool_use', id: 't3', name: 'SubagentHandback', input: { message: second } }])]));
+  fs.renameSync(out, path.join(dir, 'thrown-review-A-r1.md'));
+  assert.equal(cli('a1', out).status, 0);
+  assert.equal(fs.readFileSync(out, 'utf8'), second);
   const mixed = cli('agent-b2', path.join(dir, 'review-A-r2.md'));
   assert.equal(mixed.status, 1);
   assert.equal(fs.existsSync(path.join(dir, 'review-A-r2.md')), false);

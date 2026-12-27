@@ -41,6 +41,8 @@ Each step's reads go in one message: `state.json`, the step's file and its time,
 
   What check 3c would send back to a session is done here, by the same calls.
 
+**A batch's inventory** is checked at the notice of its `audit`, of a part or of the final review, with the `batches.mjs inventory … --file <its file> --batch <the batches file>:<k>` of step 2 of "The final review" in `implementer.md` (`"<X>"` in place of `final` for a part's, with the row's `repoSkills`). One that does not hold goes back once, to the same id, with `sent: 1` and its `step` and `round` as they are: "baton · your inventory does not hold: <its `reasons`>. Read what it lacks, and give your whole answer again, from its `Verdict:` line on." Nothing of the first answer is logged, and its file steps aside before the second is saved, since none is written over: `mv -n "<its file>" "<workerRunDir>/thrown-<its name>"`, alone in its call. So the usual name, the one that the register, the checks and the `fix` read, holds the answer that counts. Not holding twice is a step with no verdict twice: `blocked`, as step 4 of "The review loop" says.
+
 **The part is decided** at the notice of its last round, from its files, as a session's `done`: the rest of the reads of step 1 of `/baton:event`, then `done.md`, whole. `result-<X>.md` counts whether its time was decided before or not; `reviewerUsage` comes from the rounds' rows. The `done` clears `subagent`, and the next part's start goes down the chain from its first step.
 
 ## The delivery and the close
@@ -50,7 +52,7 @@ A phase with no session goes down the same chain ("A session for the close's wor
 - **`deliver`**, **`local-ci`**, **`steps <the step>`** and **`close`**: one call each, its task the phase's message whole («baton · entrega: …», «baton · local ci: …», «baton · close step: …», «baton · close: …» or «baton · after merge: …»).
 - **`review`** (the final review) splits, since its auditors are subagents too. This chat runs steps 1, 2 and 5 of "The final review" in `<workerRunDir>/implementer.md`:
   1. the batches, with the `split … --out` of its step 1, in this turn: no part and no `--limit`, since its rounds are not the part's audit's (D-78, D-116). For a part added after the delivery every file below has the part in its name, as that section says;
-  2. **`audit <repo>-b<k>`**, `round` n: one auditor per batch, `baton:reviewer` on the state's `finalReview` row (round 1 on its `firstRound`, when it has one), **one at a time**: each notice saves its answer as a review's, in `final-<repo>-r<n>-b<k>.md`, checks its inventory with `batches.mjs`, and launches the next;
+  2. **`audit <repo>-b<k>`**, `round` n: one auditor per batch, `baton:reviewer` on the state's `finalReview` row (round 1 on its `firstRound`, when it has one), **one at a time**: each notice saves its answer as a review's, in `final-<repo>-r<n>-b<k>.md`, checks its inventory ("A batch's inventory" above), and launches the next once it holds;
   3. **`fix`**, `round` n, after the last one, with findings or without: "Do steps 3, 4 and 6 of "The final review" in `implementer.md` for round <n>, whose answers are <files>: fix every 🟠 and 🟡, and these notes the parts left open: <them, or none>; run the gates it asks for, and save `result-<current>-final.md`." Without a round (`· ci gates only`), this step alone;
   4. with a 🟠 in round 1, round 2, on the files its step 5 names. A 🟠 still there after it: the `fix` leaves it, and ends with the `question` of that step; a round the person grants then runs the same way.
 
