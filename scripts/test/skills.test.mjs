@@ -630,7 +630,7 @@ test('the inbox: written while a session works, read at three moments, and what 
   assert.match(skill, /With `inboxUnread` and its `toSend` for the part whose turn ended, one more message of reads, Grep `\^inbox:` in its result file and `get_session` for it/);
   assert.match(skill, /\*\*Each entry goes as a message once\*\*[^\n]*`inboxMessaged`/);
   assert.match(skill, /The turn end does not mean that the session is at rest: `isRunning: true`/);
-  assert.match(rules, /\*\*before each commit, before each review, Critic or audit round \(the final review's too\), each time a wait of rule 9 returns, and last of all before you save the block that ends the turn\*\*/);
+  assert.match(rules, /\*\*before each commit \(its own call, then the one that commits\), before each review, Critic or audit round \(the final review's too\), after each wait of rule 9, and last before you save the block that ends the turn\*\*/);
   assert.match(skill, /In every run, one proposed with 0\.7 too, it is not read until a result after it[^\n]*«queued, not read yet»/);
   assert.match(rules, /^inbox: <n> /m);
   assert.match(texts['done.md'], /A `done` whose `inbox` is lower than the part's `inboxSent` is not one/);
