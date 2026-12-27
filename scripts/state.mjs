@@ -1233,6 +1233,18 @@ function retireSession(part, before) {
   if (!part.replacedSessions.includes(before)) part.replacedSessions.push(before);
 }
 
+/**
+ * What was said of the session a part lost is not its next one's (D-109, D-116): the counts of its silence, its raise
+ * and what it attended of the inbox, which the next one reads from entry 1. A part already `done` keeps the last two:
+ * the session of its delivery or its close takes its id, and does no work of the part.
+ */
+function forgetSession(part) {
+  for (const k of ['monitorWait', 'noBlock']) delete part[k];
+  if (part.status === 'done') return;
+  for (const k of ['inbox', 'inboxMessaged']) delete part[k];
+  if (isObj(part.implementer)) for (const k of ['raised', 'raiseOffered']) delete part.implementer[k];
+}
+
 function switchCoordinator(state, coordinator, now) {
   if (!isObj(coordinator) || typeof coordinator.sessionId !== 'string') throw new StateError('"coordinator" needs { sessionId, model, effort }');
   // `coordinators` marks a state that 0.3.1 started (it is asked for 0.3.1's fields): a state of 0.3.0
@@ -1543,10 +1555,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       p.session = { archived: false, archiveTries: 0, ...was, ...given, ...(opened || {}) };
       // Another session for the part: what was said of the one before it is not its own (D-109).
       if (before !== null && before !== given.id && p === part) {
-        delete p.monitorWait;
-        delete p.noBlock;
-        delete p.inbox;
-        delete p.inboxMessaged;
+        forgetSession(p);
         if (isObj(p.implementer)) for (const k of ['raised', 'raiseOffered']) delete p.implementer[k];
       }
       retireSession(p, before);
@@ -1701,6 +1710,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       }
       // A result decided ends the wait on the session's own work, and the asking for one (8, D-109).
       if ('resultAt' in fields) for (const k of ['monitorWait', 'noBlock']) delete part[k];
+      // A replacement clears the id here, before its `session` event brings the new one.
+      if (before !== null && sessionIdOf(part) !== before) forgetSession(part);
       retireSession(part, before);
     }
   }

@@ -4034,6 +4034,36 @@ test('an entry of the inbox goes as a message once, however many turns end witho
   assert.equal(partOf(other, 'A').inboxMessaged, undefined);
 });
 
+test('a replacement, its id cleared first and given later, starts with nothing said of the session before it, and a close session does not (D-116)', () => {
+  const clear = (state, set) => applyEvent(state, { event: 'update', ...(set ? { set } : {}), parts: { A: { session: { name: 'baton-demo-a', id: null } } } }, { now: NOW });
+  const give = (state, id) => applyEvent(state, { event: 'session', part: 'A', sent: 1, session: { id, name: 'baton-demo-a' }, coordinator: COORD }, { now: NOW });
+  const base = applyEvent(give(clear(runningState()), 'local_a1'), { event: 'update', part: 'A', inboxSent: 2 }, { now: NOW });
+  // The old session attended both entries, or got them as a message: neither is the new one's.
+  for (const fields of [{ inbox: 2 }, { inboxMessaged: 2, sent: 1 }]) {
+    const old = applyEvent(base, { event: 'update', part: 'A', ...fields }, { now: NOW });
+    const noted = structuredClone(old);
+    Object.assign(partOf(noted, 'A'), { monitorWait: { n: 2, since: NOW, askedAt: null }, noBlock: { n: 1, asked: 0, askedAt: null } });
+    partOf(noted, 'A').implementer.raised = { effort: 'high', at: NOW };
+    const cleared = clear(noted);
+    for (const k of ['inbox', 'inboxMessaged', 'monitorWait', 'noBlock']) assert.equal(partOf(cleared, 'A')[k], undefined, k);
+    assert.equal(partOf(cleared, 'A').implementer.raised, undefined);
+    const fresh = give(cleared, 'local_a2');
+    assert.deepEqual([partOf(fresh, 'A').inboxSent, summary(fresh).inboxUnread[0].toSend], [2, { from: 1, to: 2 }]);
+    assert.throws(() => applyEvent(fresh, { ...END_A, inbox: 0 }, { now: NOW }), /has attended none.*as a normal message/);
+    assert.equal(partOf(applyEvent(fresh, { ...END_A, inbox: 2 }, { now: NOW }), 'A').status, 'done');
+    // The id written again, or another field of the session, loses nothing.
+    const same = applyEvent(old, { event: 'update', parts: { A: { 'session.archived': false } } }, { now: NOW });
+    assert.deepEqual([partOf(same, 'A').inbox, partOf(same, 'A').inboxMessaged], [partOf(old, 'A').inbox, partOf(old, 'A').inboxMessaged]);
+  }
+  // A session for the close's work takes the id of a part already done, and is sent nothing of the part's.
+  const done = applyEvent(base, { ...END_A, inbox: 2 }, { now: NOW });
+  const phase = clear(done, { status: 'closing', 'closing.phase': 'review' });
+  assert.equal(partOf(phase, 'A').inbox, 2);
+  const final = give(phase, 'local_final');
+  assert.deepEqual([partOf(final, 'A').session.id, partOf(final, 'A').inbox, summary(final).inboxUnread], ['local_final', 2, undefined]);
+  assert.equal(partOf(give(final, 'local_final2'), 'A').inbox, 2);
+});
+
 test('the output says which entries of an inbox nobody has read, while the part is at work or in a phase (7, D-116)', () => {
   const s = applyEvent(runningState(), { event: 'update', part: 'A', inboxSent: 3, inbox: 1 }, { now: NOW });
   const [unread] = summary(s).inboxUnread;
