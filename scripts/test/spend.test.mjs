@@ -494,3 +494,26 @@ test('check on the command line adds what the part that ended spent, and writes 
   assert.match(l.run(['check', l.stateFile, '--part', 'Z'], account()).stderr, /no part Z/);
   assert.equal(l.run(['spend'], {}).status, 2);
 });
+
+test('check on a part that a subagent of the chat did, with what it started itself, and nothing of the rest of the chat (D-114)', () => {
+  const l = repo({ transcripts: ['A'] });
+  const r = propose({ parts: [part('A', 'M'), part('B', 'L'), part('C', 'L')], versions: [] });
+  const b = { ...l.state.parts[1], status: 'working', session: null, subagentIds: ['w1'] };
+  l.save({ ...l.state, status: 'running', parts: [l.state.parts[0], b, { ...part('C', 'L'), status: 'pending' }], spend: { ...r.spend, parts: { A: { usd: 24, fableUsd: 0 } } } });
+  const dir = path.join(l.projects, 'C--repo', 'chat', 'subagents');
+  fs.mkdirSync(dir, { recursive: true });
+  const agent = (id, meta, model) => {
+    fs.writeFileSync(path.join(dir, `agent-${id}.jsonl`), `${JSON.stringify({ type: 'assistant', timestamp: '2026-12-03T09:00:00Z', message: { id: `m-${id}`, model, usage: { input_tokens: 1e6, output_tokens: 1e6 } } })}\n`);
+    fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), JSON.stringify(meta));
+  };
+  agent('w1', { agentType: 'general-purpose' }, 'claude-opus-5-6');
+  agent('c1', { agentType: 'baton:reviewer', parentAgentId: 'w1' }, 'claude-fable-5-2');
+  agent('x1', { agentType: 'baton:worker' }, 'claude-opus-5-6'); // the chat's own
+  const out = l.run(['check', l.stateFile, '--part', 'B', '--coordinator-title', 'Launch demo'], account());
+  assert.equal(out.status, 0, out.stderr);
+  const printed = JSON.parse(out.stdout);
+  assert.deepEqual(printed.set['spend.parts'].B, { usd: 72, fableUsd: 48 });
+  assert.equal(printed.notMeasured, undefined);
+  // With no title the chat is not found, and it says so.
+  assert.match(JSON.parse(l.run(['check', l.stateFile, '--part', 'B'], account()).stdout).notMeasured ?? '', /part B/);
+});
