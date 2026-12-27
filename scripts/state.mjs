@@ -2948,7 +2948,8 @@ function openDueOf(state, events) {
   const room = state.openAhead - state.parts.filter(openedAhead).length;
   if (!without.length || room <= 0) return null;
   const chat = events.findLast((ev) => isObj(ev?.coordinator) && isText(ev.coordinator.effort))?.coordinator;
-  if (!chat) return { parts: [], why: OPEN_DUE_UNREAD };
+  // Asked once, at the turn's first event: a later one of a turn that read it, or that a refusal ended, says nothing.
+  if (!chat) return events.some((ev) => ev?.person !== undefined) ? { parts: [], why: OPEN_DUE_UNREAD } : null;
   const over = (rank, wants, has) => rank(has) !== -1 && rank(wants) > rank(has);
   const parts = without
     .filter((p) => !over(effortRank, effortsOf(p).start, chat.effort) && !over(familyRank, p.implementer?.model, chat.model))

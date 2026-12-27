@@ -8,6 +8,7 @@ What only one session may use at a time (D11 of 0.3, D-95): `state.resources`, t
 
 **Where the sessions compete, and where they do not.** The parts run one at a time, so two parts never hold a resource together. `baton:worker` runs in the foreground, inside this chat's turn, and ends in it, so a part never waits for the worker either. The one case is a pause **inside** a part (`waiting.inside`, the `plan-pause` row): the part's session is stopped there with the resource in hand (a browser and its tabs, the stack it started), and the worker does the pause's work. Waiting for the part's `done` would lock both, the part waiting for the pause and the pause for the worker; so the part lends the worker what it holds, and gets it back before it goes on. Nothing else competes:
 - the close's `FIX-<n>` parts: the close waits for them (`close.md`), and they are parts like the others, one at a time;
+- a part done in subagents of this chat: its steps go one at a time, each prompt naming what the part holds;
 - sessions opened ahead (`openAhead`): they do nothing until their start message, which goes out after the previous part's `done`;
 - the final review's auditors in parallel (`implementer.md`, «The final review», step 2): subagents of one session, which deals out a pool's items among them itself. No part holds anything then, so the message that starts the final review names each pool's items: "Pools for your auditors: <name>: <items>".
 

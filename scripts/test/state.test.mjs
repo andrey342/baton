@@ -3591,6 +3591,8 @@ test('openDue: in a turn of the person, the parts with no session this chat may 
   const unread = due(base(), { event: 'update', person: 'sigue', trace: { origin: 'person', turn: NOW } });
   assert.deepEqual(unread.parts, []);
   assert.match(unread.why, /has not read this chat's effort.*get_session for "self".*"coordinator"/);
+  const later = { event: 'update', trace: { origin: 'person', turn: NOW } };
+  assert.equal(due(applyEvent(base(), { ...later, person: 'sigue' }, { now: NOW }), later), undefined, 'once a turn');
   // Never: an automated turn, openAhead 0, one session for the plan, a pause, a close, a wait, or once the app refused one.
   for (const origin of ['session', 'notification', 'scheduled']) assert.equal(due(base(), { event: 'update', wake: true, coordinator: chat('high'), trace: { origin } }), undefined, origin);
   assert.equal(due(base({ openAhead: 0 })), undefined);

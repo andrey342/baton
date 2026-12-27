@@ -115,7 +115,7 @@
   "addendum": null,
   "closing": { "phase": null, "steps": [], "sessions": [] },
   "archiveSessions": true,
-  "openAhead": 0,
+  "openAhead": 4,
   "machineParts": null,
   "openQuestions": [
     { "id": "Q1", "question": "Which database do the tests run against?", "default": "SQLite in memory", "parts": ["P2"], "answer": "PostgreSQL in Docker", "answeredBy": "person", "words": "Q1: Postgres en Docker", "at": "2026-11-01T10:05:10Z" },
@@ -130,8 +130,6 @@
   "pausedExample": { "at": "2026-11-01T11:00:10Z", "from": "running", "parts": [], "next": "P3", "held": [], "waiting": null, "reason": "usage-limit", "resumeAt": "2026-11-02T21:00:00Z", "pauseAnswered": true },
   "messagesSinceUser": 1,
   "wakesSinceUser": 3,
-  "warnedAt8": null,
-  "wakePushedAt": null,
   "scheduledWake": null,
   "lastSentAt": "2026-11-01T11:00:00Z",
   "waiting": null,
