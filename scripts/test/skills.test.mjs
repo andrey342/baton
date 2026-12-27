@@ -617,6 +617,10 @@ test('a later round loads the skills of what changed, and still reads the whole 
   assert.match(read('skills/run/SKILL.md'), /in `repoSkills`: `\[\{ "repo", "skills", "paths" \}\]`/);
 });
 
+test('the options line shows each of the three limits of rounds that the plan or the profile changes (D-90, D-116)', () => {
+  assert.match(read('skills/run/SKILL.md'), /The options line holds[^\n]*the review, Critic and audit rounds, each when it is not 3 or the plan sets it, with where it comes from/);
+});
+
 test('where the inbox meets the subagent, the refused message, the pause and the stop, each reader finds its case (D-114, D-116)', () => {
   const skill = texts['SKILL.md'], sub = texts['subagent.md'];
   assert.match(skill, /right before any message to a session \(a phase's too\), `get_session` for it \(a `subagent` has no inbox: "Its notice and its messages" in `subagent\.md`\)/);
