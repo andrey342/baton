@@ -153,11 +153,13 @@ test('an unknown plan, or get_usage not read: the USD with no per cent, and it i
 test('what is estimated is called so: Max, Pro, Sonnet; the 5-hour limit; the credits', () => {
   const max = propose({ parts: [part('A', 'M'), part('B', 'L', opus('xhigh'), FABLE), part('C', 'L', opus('xhigh'))], usage: account({ plan: 'max', credits: true }) });
   assert.match(max.spend.notes[0], /Fable's share on Max/);
-  assert.match(max.block[0], /5-hour/);
+  assert.match(max.block[0], /^Spend \(estimated\): .*5-hour/);
+  // Opus alone on Max is measured.
+  assert.match(propose({ usage: account({ plan: 'Max' }) }).block[0], /^Spend: /);
   assert.match(max.block.at(-1), /if none does, a part that does not fit in what is left of the week, or any at 90 %, waits for the reset\. .* the app charges credits\.$/);
   const pro = propose({ parts: [part('A', 'M', { model: 'sonnet', effort: 'high' }), part('B', 'L', opus('xhigh'), FABLE), part('C', 'L', opus('xhigh'))], usage: account({ plan: 'Pro', fable: null }) });
   assert.match(pro.spend.notes.join('; '), /the week of Pro.*Sonnet and Haiku/);
-  assert.match(pro.block[0], /does not include Fable/);
+  assert.match(pro.block[0], /^Spend \(estimated\): .*does not include Fable/);
   assert.equal(pro.versions[0].fable, null);
 });
 

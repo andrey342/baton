@@ -365,13 +365,15 @@ function lineFor(s, counters, basis, screen) {
   const { all = null, fable = null } = counters ?? {};
   const end = screen.length ? ` ${screen.join(' ')}` : '';
   const at = all ? ` You are at ${all.percent} %${s.fable ? ` and ${fable.percent} %` : ''}; ${all.resetsAt ? `${s.fable && fable.resetsAt === all.resetsAt ? 'they reset' : 'it resets'} on ${local(all.resetsAt)}` : 'the reset was not given'}.` : '';
+  // One word for a figure nobody measured, the plan's or Fable's on it; which one is in the notes.
+  const guess = s.week && WEEK[counters.plan].estimated.some((k) => k === 'opus' || s.fableUsd > 0) ? ' (estimated)' : '';
   if (basis.usdPerWeight === null) return `Spend: with no earlier run in this repo, it cannot be estimated.${at}${end}`;
   const few = basis.runs < ENOUGH_RUNS ? `, estimated with ${basis.runs} run${basis.runs > 1 ? 's' : ''}` : '';
   if (!s.week) return `Spend: about ${s.usd.mid} USD (between ${s.usd.low} and ${s.usd.high}) at the API price${few}; its per cent of your week is not known.${end}`;
   const own = s.fable ? ` and ${span(s.fable.total)} of Fable's limit` : '';
   const split = s.week.before && s.week.after && s.week.total.high > s.week.before.free ? ` Before the reset, ${span(s.week.before)}, with ${s.week.before.free} % left; after it, ${span(s.week.after)} of a new week.` : '';
   const ownShort = s.fable?.short && s.verdict !== 'no' ? ` Fable's own limit ${s.fable.short}: its rows then run on their reserve.` : '';
-  return `Spend: ${span(s.week.total)} of your week on ${counters.plan}${own}, other chats not counted.${at}${split} ${FITS[s.week.verdict === 'fits' ? 'fits' : s.verdict]}${few}.${s.week.total.mid > 100 ? ' It is more than a week of your limit: it goes on after each reset.' : ''}${ownShort}${end}`;
+  return `Spend${guess}: ${span(s.week.total)} of your week on ${counters.plan}${own}, other chats not counted.${at}${split} ${FITS[s.week.verdict === 'fits' ? 'fits' : s.verdict]}${few}.${s.week.total.mid > 100 ? ' It is more than a week of your limit: it goes on after each reset.' : ''}${ownShort}${end}`;
 }
 
 /** What the person reads of the spend under the table, a line each, in English: the spend, each cheaper version, how to make it fit, and the credits. */
