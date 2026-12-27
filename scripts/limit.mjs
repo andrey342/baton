@@ -268,6 +268,9 @@ function decideRunning({ state, part, phase, result, read, wentOnAt, opener, sai
   return { ...out, do: 'send', by: past, message, pauseFile };
 }
 
+/** A wake still `scheduled` after its time: a limit cut its own turn, which wrote nothing, and it does not come again. Only the app's continue may say so: a turn of any other origin may be that one. */
+const wakeGone = (wake, opener, now) => opener === 'app-continue' && wake.status === 'scheduled' && (time(wake.wakeAt) ?? Infinity) <= now;
+
 /** What the run does, a paused one included. */
 export function decide(input) {
   const { state, opener, now } = input;
@@ -279,7 +282,7 @@ export function decide(input) {
   if (out.do === 'stop' || (out.do === 'none' && !own && !(opener === 'person'))) return answer(out.do, out.by);
   // The wake of this pause: the pause may have learnt another reset after it was cancelled.
   const woken = state.scheduledWake;
-  const wake = woken && (time(woken.resumeAt) === time(pause.resumeAt) || time(woken.scheduledAt) >= (time(pause.at) ?? Infinity)) ? woken.status : null;
+  const wake = woken && (time(woken.resumeAt) === time(pause.resumeAt) || time(woken.scheduledAt) >= (time(pause.at) ?? Infinity)) && !wakeGone(woken, opener, now) ? woken.status : null;
   if (out.do === 'pause' && out.resumeAt && time(out.resumeAt) !== time(pause.resumeAt) && wake !== 'scheduled') return answer('pause', out.by, out.resumeAt);
   // A new result of another kind is the event's, held or handled as in any pause.
   const stay = input.result && !input.result.limit ? 'none' : 'hold';

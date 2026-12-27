@@ -24,14 +24,14 @@ Read the part first; then take the line of its role and its model, and say what 
 |---|---|---|---|
 | Implementer | Opus 5.6 `medium` | the risk is in writing it (an open design, concurrency, a long part, a mistake that loses data): `high`; steps prescribed one by one and proved by a gate: Sonnet 5.6; a script's work that a gate proves line by line: Haiku 5.5 | cost well, quality fairly |
 | Reviewer | Opus 5.6 `medium` | the risk is in checking it, or its acceptance is subtle: `high`; a routine part with a gate: Sonnet 5.6 | one source |
-| Critic | Fable 5.2 `high`, for being another model than the one that wrote it | a mistake that is cheap to redo, or its price (3.4 times Opus) for what it guards: Opus 5.6 `high`; its meter ("The quota", below): `medium`, or Opus 5.6 `high` | weakly: nobody measured the pair |
+| Critic | Fable 5.2 `high`, for being another model than the one that wrote it | a mistake that is cheap to redo, or its price (3.4 times Opus) for what it guards: Opus 5.6 `high` | weakly: nobody measured the pair |
 | Final review | Opus 5.6 `high` | the size and the riskiest parts of the pull request | weakly |
 
 Of each model's efforts:
 
 - **Opus 5.6:** `medium`; `high` for the implementer when the part's risk is in writing it, and for the reviewer or the Critic when it is in checking it or its acceptance is subtle (the table above); `xhigh` only with a reason that says what `high` would not see; `low` for a short part with its steps prescribed.
 - **Sonnet 5.6:** `medium` for prescribed work, `high` otherwise, never above: Opus `medium` costs no more than Sonnet `xhigh` and scores higher.
-- **Fable 5.2:** `high`, or `medium` with its meter short; only as a Critic or a first round of the final review, or where the person asks for it.
+- **Fable 5.2:** `high`; only as a Critic or a first round of the final review, or where the person asks for it.
 - **Haiku 5.5:** `medium`.
 - **`max`:** only on the person's word, on any model.
 
@@ -119,7 +119,7 @@ Each has `what` it changes, in a few plain words that name the parts, and what i
 - **Every row on Fable carries a reserve** in the same yes, whatever the meter reads, the final review's and its first round's too: the row you would recommend without Fable («B's Critic: Fable high; reserve Opus high»), whoever named Fable. Only words that refuse a substitute («sin reserva», «solo en Fable»), in the plan or in a change, take it out: `reserve: false`, «no reserve» in the table, and the run stops to ask them if the meter fills. On a plan without Fable, or where its own limit does not reach, the row stays and the spend's line says that it runs on its reserve. At 100 % already, the table recommends the row without Fable and says that Fable was the recommendation; the note of one they put on Fable all the same says that it runs on its reserve until the reset. Other chats spend the same meter, and the estimate does not count them: `r1-kit-ia` approved nine Fable rows at 43 %, and it reached 100 % before any ran.
 - **At each part change** the reading goes to `decisions.md`, and a row on Fable with its meter at 100 % goes to its reserve ("A Fable row and its meter" in `skills/event/start.md`).
 
-A short meter moves a row's model or effort, never whether the part needs a Critic: say what you recommended and that the meter moved it.
+**A meter moves a row only at 100 %**, Fable's, to its reserve; short of that, the cheaper versions are the person's to take.
 
 ## The ceiling
 

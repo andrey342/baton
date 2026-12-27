@@ -403,7 +403,7 @@ function checkAddedRow(p, label, errors) {
 }
 
 /** Whether step 0 of deliver.md runs for this run's deliveries: a `finalReview` row or a `ci` gate, and a delivery that publishes. */
-function needsFinalReview(state) {
+export function needsFinalReview(state) {
   const mode = isObj(state.delivery) ? state.delivery.mode : null;
   if (mode === 'branch' || mode === 'none') return false;
   const ci = (gates) => Array.isArray(gates) && gates.some((g) => isObj(g) && g.ci === true);
@@ -412,7 +412,7 @@ function needsFinalReview(state) {
 }
 
 /** Whether a final review ended `done` at or after `at` (`delivery.finalReview`, D-78). */
-function finalReviewSince(state, at) {
+export function finalReviewSince(state, at) {
   const list = isObj(state.delivery) ? state.delivery.finalReview : null;
   return Array.isArray(list) && list.some((f) => isObj(f) && Date.parse(f.at) >= Date.parse(at));
 }
@@ -668,7 +668,7 @@ function checkDelegated(state, errors) {
   if (a.declined !== undefined) {
     if (!Array.isArray(a.declined)) errors.push('authority.declined: must be a list');
     else a.declined.forEach((r, n) => {
-      if (!isObj(r) || !['row', 'at', 'words'].every((k) => isText(r[k])) || (r.pause !== undefined && (r.row !== PLAN_PAUSE || !isText(r.pause)))) errors.push(`authority.declined[${n}]: must be { "row", "at": "$now", "words" }, the row the person took out of the yes and their words, with "pause": "<the part or item it goes before>" when they took out one pause of "${PLAN_PAUSE}" alone ("What the yes includes" in ${PLUGIN}/skills/run/SKILL.md)`);
+      if (!isObj(r) || !['row', 'at', 'words'].every((k) => isText(r[k])) || (r.pause !== undefined && (r.row !== PLAN_PAUSE || !isText(r.pause)))) errors.push(`authority.declined[${n}]: must be { "row", "at": "$now", "words" }, the row the person took out of the yes and their words, with "pause": "<the part or item it goes before>" when they took out one pause of "${PLAN_PAUSE}" alone ("A row taken out of the yes" in ${PLUGIN}/skills/run/SKILL.md)`);
     });
   }
   if (a.delegated === undefined) return;
@@ -844,12 +844,14 @@ function checkSpend(state, ids, errors) {
   const b = sp.basis;
   if (!isObj(b) || !isCount(b.runs) || !(b.usdPerWeight === null || positive(b.usdPerWeight)) || !(Number.isFinite(b.rest) && b.rest >= 0) || !positive(b.pace)) errors.push(`spend.basis: { runs, usdPerWeight, rest, pace }, ${from}; "usdPerWeight" null in a repo with no earlier run`);
   const time = (x) => x === undefined || x === null || (typeof x === 'string' && TIME_RE.test(x));
+  if (isObj(sp.accept) && sp.accept.until !== undefined && !known.has(sp.accept.until)) errors.push(`spend.accept.until: the part their word holds up to, one of ${[...known].join(', ')}; got ${JSON.stringify(sp.accept.until)}`);
   if (!['all', 'fable'].every((k) => time(sp.counters?.[k]?.resetsAt))) errors.push(`spend.counters: { "all", "fable" }, each { "percent", "resetsAt" } with the reset in UTC, or null, ${from}`);
+  if (![undefined, null, true, false].includes(sp.counters?.credits)) errors.push('spend.counters.credits: whether the account\'s credits are on, or null when it was not read');
   const a = sp.accept;
   if (a !== null && !(isObj(a) && SPEND_ACCEPTS.includes(a.word) && a.resetsAt !== undefined && time(a.resetsAt))) errors.push(`spend.accept: null, or what the person said to a part that does not fit, with the week's reset it holds until: { "word": "limit" | "credits", "resetsAt" }, "credits" only by the words that name them; got ${JSON.stringify(a ?? null)}`);
   if (!Array.isArray(sp.versions) || !sp.versions.every((v) => isObj(v) && isText(v.name) && isObj(v.parts))) errors.push('spend.versions: [{ "name", "parts": { "<part>": { "<role>": <its whole row> } }, "estimate" }], the cheaper versions, or an empty list');
   else for (const v of sp.versions) for (const id of Object.keys(v.parts)) if (!known.has(id)) errors.push(`spend.versions, ${v.name}: "${id}" is not a part`);
-  if (sp.warnedAt !== undefined && (!isObj(sp.warnedAt) || !Object.entries(sp.warnedAt).every(([k, t]) => ['all', 'fable'].includes(k) && (t === 'unknown' || (typeof t === 'string' && TIME_RE.test(t)))))) errors.push('spend.warnedAt: { "all", "fable" }, each the reset of the counter a push warned of, or "unknown"');
+  if (sp.warnedAt !== undefined && (!isObj(sp.warnedAt) || !Object.entries(sp.warnedAt).every(([k, t]) => ['all', 'fable', 'unread'].includes(k) && (t === 'unknown' || (typeof t === 'string' && TIME_RE.test(t)))))) errors.push('spend.warnedAt: { "all", "fable" }, each the reset of the counter a push warned of, or "unknown"; and "unread", when one said that the limits could not be read');
 }
 
 function checkCriticRounds(state, part, label, errors) {
@@ -1669,7 +1671,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       const approved = s.proposal?.approvedAt;
       if (typeof approved === 'string' && Date.parse(ev.createdAt) < Date.parse(approved)) throw new StateError(`"createdAt" ${ev.createdAt} is before the table's approval (${approved}): not this run's session`);
     }
-    if (part.status === 'working' && !part.startedAt && given.id) part.startedAt = ev.createdAt ?? now;
+    if (part.status === 'working' && !part.startedAt && given.id && ev.ahead !== true) part.startedAt = ev.createdAt ?? now;
     // A session opened ahead (openAhead, 40, D-92): the launch starts it for a part still `pending`,
     // which it keeps. The part's `startedAt` waits for the start message (`next`), and the session
     // keeps which chat opened it and when, since it wakes that chat alone.
@@ -1678,11 +1680,11 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       if (ev.ahead !== true) throw new StateError('"ahead" is true for a session opened ahead, or left out');
       if (s.sessions === 'per-plan') throw new StateError('a per-plan run has one session for the plan: no session is opened ahead (D-92)');
       if (!isCount(s.openAhead) || s.openAhead === 0) throw new StateError('a session opened ahead needs the run\'s openAhead above 0 (the profile\'s, D-92)');
-      if (part.status !== 'pending') throw new StateError(`a session is opened ahead only for a part "pending"; part ${part.id} is "${part.status}"`);
+      if (part.status !== 'pending' && !(part.status === 'working' && !part.startedAt && waitsForWeek(s, part))) throw new StateError(`a session is opened ahead only for a part "pending", or for the first of a launch that waits for the week; part ${part.id} is "${part.status}"`);
       if (typeof given.id !== 'string' || !given.id) throw new StateError('a session opened ahead has its id');
       const by = isObj(ev.coordinator) && typeof ev.coordinator.sessionId === 'string' ? ev.coordinator.sessionId : s.coordinator?.sessionId;
       if (typeof by !== 'string' || !by) throw new StateError('a session opened ahead names the chat that opened it: "coordinator", or the state\'s');
-      const already = s.parts.filter((p) => p !== part && isObj(p.session) && typeof p.session.openedBy === 'string' && p.status === 'pending').length;
+      const already = s.parts.filter((p) => p !== part && openedAhead(p)).length;
       if (already + 1 > s.openAhead) throw new StateError(`openAhead is ${s.openAhead}: ${already} part(s) already hold a session opened ahead (D-92)`);
       opened = { openedBy: by, openedAt: now };
     }
@@ -2097,8 +2099,14 @@ function needsItsId(part) {
 /** Why no session takes a part, or is about to: a subagent of this chat has it (D-114). */
 const byItsSubagent = (part) => `part ${part.id} is at work in a subagent of this chat ("subagent": step "${part.subagent.step}", id ${part.subagent.id ?? 'not written yet'}), and two on one part would commit on the same branch: no session takes it, and none starts for it, while that field is set. After a cut, its id gets a message ("After a cut" in ${PLUGIN}/skills/event/subagent.md). To give the part to another, TaskStop with that id, then "subagent": null, in an event before this one or beside a "session" with "id": null ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md)`;
 
-/** A part not started whose session was opened ahead (D-92). */
-const openedAhead = (part) => isObj(part) && part.status === 'pending' && typeof part.session?.openedBy === 'string';
+/** A part not started whose session was opened ahead (D-92): the first of a launch that waits is `working` already (D-115). */
+const openedAhead = (part) => isObj(part) && (part.status === 'pending' || (part.status === 'working' && !part.startedAt)) && typeof part.session?.openedBy === 'string';
+
+/** Whether part `p` is the one that waits for the week, as "The wait" in limit.md tells it: a pause that `spend.mjs check` wrote (D-115). */
+const waitsForWeek = (state, p) => {
+  const [w, reset] = [state.paused, state.spend?.warnedAt?.all];
+  return state.status === 'paused' && isObj(w) && w.reason === 'usage-limit' && w.next === p?.id && isText(reset) && (w.resumeAt ?? 'unknown') === reset;
+};
 
 /** The part whose session's silence the run waits on (`waiting.noResult`, D-109), or null. */
 const silentPart = (state) => (isObj(state) && isObj(state.waiting) && state.waiting.kind === 'blocked' && state.waiting.noResult === true ? state.waiting.part : null);
@@ -3075,8 +3083,9 @@ function startChainOf(state, events) {
   events.forEach((ev, n) => {
     if (!isObj(ev) || !isObj(ev.trace) || ev.trace.start !== 'refused') return;
     const part = ev.part ?? state.current;
-    // A session opened ahead that was refused holds nothing: its part starts at its turn (D-92).
-    if ((state.parts || []).find((p) => p.id === part)?.status !== 'pending') stopped.push({ part, n });
+    // A session opened ahead that was refused holds nothing: its part starts at its turn (D-92), the one that waits for the week at its reset (D-115).
+    const its = (state.parts || []).find((p) => p.id === part);
+    if (its?.status !== 'pending' && !waitsForWeek(state, its)) stopped.push({ part, n });
   });
   const wrote = lastStartWait(state, events);
   if (wrote !== -1 && !carded) stopped.push({ part: waiting.part ?? state.current, n: wrote });
@@ -3136,7 +3145,7 @@ function archiveDueOf(state) {
   return due;
 }
 
-const OPEN_DUE = `Pending parts with no session that this chat may open, in the plan's order, each with the "effort" its start asks for. First what the person asked for in this turn, and its writes. Then, one at a time: node "${PLUGIN}/scripts/memory.mjs", and with its "fits" above 0, or null, the start and its "session" event with "ahead": true ("The sessions opened ahead" in ${PLUGIN}/skills/event/start.md). A "fits" of 0, or a start the app refuses (written with "trace": { "start": "refused" }), ends the openings of this turn, and nothing is asked: the parts left are named again in the person's next turn, and each starts at its own all the same.`;
+const OPEN_DUE = `Pending parts with no session that this chat may open, in the plan's order, each with the "effort" its start asks for. First what the person asked for in this turn, and its writes. Then, node "${PLUGIN}/scripts/memory.mjs" once, and as many as its "fits" says (null: all of them), one at a time: the start and its "session" event with "ahead": true ("The sessions opened ahead" in ${PLUGIN}/skills/event/start.md). A "fits" of 0, or a start the app refuses (written with "trace": { "start": "refused" }), ends the openings of this turn, and nothing is asked: the parts left are named again in the person's next turn, and each starts at its own all the same.`;
 const OPEN_DUE_UNREAD = 'Parts are pending with no session, and this turn has not read this chat\'s effort, above which the app starts none: get_session for "self", and "coordinator": { "sessionId", "model", "effort" } in an "update" of this turn, which prints here the parts to open. A turn that has just been refused a start opens none.';
 
 /**
@@ -3144,25 +3153,40 @@ const OPEN_DUE_UNREAD = 'Parts are pending with no session, and this turn has no
  * more than `openAhead` leaves. The app starts sessions only in the person's turns, so each of theirs puts back what the
  * last automated ones used up, or what the memory left out. None above this chat's effort, or on a dearer family, as read
  * in this turn: the app closes a chat for memory and brings it back in `medium`, and a part opened there would work below
- * its row. That part goes down the chain at its turn, and `chatBelow` asks for this chat's effort once.
+ * its row. That part goes down the chain at its turn, and `chatBelow` asks for this chat's effort once. A run that waits for
+ * the week opens them too, the part that waits first (D-115): the wake's turn, an automated one, can open none.
  */
 function openDueOf(state, events) {
-  if (state.version !== 2 || !personTurn(events) || !['running', 'reopened'].includes(state.status) || phaseOn(state)) return null;
+  const held = state.version === 2 ? state.parts.find((p) => waitsForWeek(state, p)) : null;
+  if (state.version !== 2 || !personTurn(events) || !(held || ['running', 'reopened'].includes(state.status)) || phaseOn(state)) return null;
   if (state.sessions === 'per-plan' || !isCount(state.openAhead) || events.some((ev) => ev?.trace?.start === 'refused')) return null;
   // First the part at work: until it has started, the turn is its own.
   const current = state.parts.find((p) => p.id === state.current);
-  if (current?.status !== 'working' || (sessionIdOf(current) === null && !isObj(current.subagent))) return null;
-  const without = state.parts.filter((p) => p.status === 'pending' && sessionIdOf(p) === null);
+  if (!held && (current?.status !== 'working' || (sessionIdOf(current) === null && !isObj(current.subagent)))) return null;
+  const without = state.parts.filter((p) => (p.status === 'pending' || (p === held && !p.startedAt && !isObj(p.subagent))) && sessionIdOf(p) === null);
   const room = state.openAhead - state.parts.filter(openedAhead).length;
   if (!without.length || room <= 0) return null;
   const chat = events.findLast((ev) => isObj(ev?.coordinator) && isText(ev.coordinator.effort))?.coordinator;
   // Asked once, at the turn's first event: a later one of a turn that read it, or that a refusal ended, says nothing.
-  if (!chat) return events.some((ev) => ev?.person !== undefined) ? { parts: [], why: OPEN_DUE_UNREAD } : null;
+  if (!chat) return events.some((ev) => ev?.person !== undefined || (held && isObj(ev?.set?.paused))) ? { parts: [], why: OPEN_DUE_UNREAD } : null;
   const over = (rank, wants, has) => rank(has) !== -1 && rank(wants) > rank(has);
   const parts = without
     .filter((p) => !over(effortRank, effortsOf(p).start, chat.effort) && !over(familyRank, p.implementer?.model, chat.model))
     .slice(0, room).map((p) => ({ part: p.id, effort: effortsOf(p).start }));
   return parts.length ? { parts, why: OPEN_DUE } : null;
+}
+
+/**
+ * `wakeDue` (D-115): the run waits for a reset of the limit still ahead, its row is delegated, and no wake is scheduled for
+ * it. The pause is written before its wake, so a turn cut in between leaves it so. Null once a word of theirs cancelled
+ * one in this pause; one cancelled by the pause itself, or one of another reset that no «para» cancelled, does not count.
+ */
+function wakeDueOf(state, now) {
+  const p = state.paused;
+  if (state.version !== 2 || state.status !== 'paused' || !isObj(p) || p.reason !== 'usage-limit' || !(Date.parse(p.resumeAt) > now) || !rowDelegated(state, USAGE_LIMIT_WAKE)) return null;
+  const w = state.scheduledWake;
+  if (isObj(w) && (w.status === 'scheduled' || (w.status === 'cancelled' && (w.why === 'pause' || Date.parse(w.resumeAt) === Date.parse(p.resumeAt)) && Date.parse(w.endedAt) > Date.parse(p.at)))) return null;
+  return `The run waits for the reset at ${p.resumeAt} and no wake is scheduled for it: CronCreate, then "scheduledWake" in a STATE, then the push and the line ("With the row delegated" in ${PLUGIN}/skills/event/limit.md). A chat with no CronCreate, or whose call was refused, leaves it: the run waits for the person's word.`;
 }
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
@@ -3524,6 +3548,8 @@ export function applyFile(stateFile, eventOrList, { now = new Date(), write = tr
   if (chain) out.startChain = chain;
   const open = chain ? null : openDueOf(next, events);
   if (open) out.openDue = open;
+  const wakeDue = wakeDueOf(next, Date.parse(stamp));
+  if (wakeDue) out.wakeDue = wakeDue;
   if (newer) out.newer = newer;
   if (below.length) out.startBelow = { why: START_BELOW, starts: below };
   if (chatBelow) out.chatBelow = chatBelow;

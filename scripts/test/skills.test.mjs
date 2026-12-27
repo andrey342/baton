@@ -503,12 +503,12 @@ test('a part with no session goes down one chain, whose third step asks nobody, 
   for (const f of ['skills/event/start.md', 'skills/event/answer.md', 'skills/event/deliver.md', 'prompts/supervisor.md']) assert.doesNotMatch(read(f), /before the card, (?:which|with `next-part`)|without `next-part`, takes no card/, f);
 });
 
-test('a session is opened ahead one at a time, with its memory read before, in the launch and in any later turn of theirs (1, D-114)', () => {
+test('a session is opened ahead one at a time, with the memory read once before, in the launch and in any later turn of theirs (1, D-114)', () => {
   const rule = texts['start.md'].split('**The sessions opened ahead** (')[1].split('**A session opened ahead** waits')[0];
   assert.match(rule, /any later turn of theirs whose STATE prints `openDue`: after what they asked for and its writes, for the parts it names, never in a report\. \*\*One at a time\*\*/);
-  const at = ['1. **The memory**, before each: `node "PLUGIN/scripts/memory.mjs"`', '2. **The start**: `start_session`', '3. **Its state**', '**A start the app refuses ends the openings of the turn**'].map((w) => rule.indexOf(w));
+  const at = ['1. **The memory**, once in the turn, before the first: `node "PLUGIN/scripts/memory.mjs"`', '2. **The start**: `start_session`', '3. **Its state**', '**A start the app refuses ends the openings of the turn**'].map((w) => rule.indexOf(w));
   assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);
-  assert.match(rule, /With `fits` at 0 no more are opened in this turn; `null`[^\n]*limits nothing/);
+  assert.match(rule, /As many are opened as its `fits` says, `openAhead` at most; `null`[^\n]*limits nothing/);
   assert.match(rule, /`start_session` as any part's above[^\n]*wait for my message[^\n]*`status: waiting-start`/);
   const run = read('skills/run/SKILL.md');
   assert.match(run, /\*\*The launch opens the smallest of three\*\*: that, the parts after the first, and the `fits` of `node PLUGIN\/scripts\/memory\.mjs`/);
@@ -726,10 +726,28 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   // Each answer of the script has its way, and no other is named.
   assert.deepEqual([...left.matchAll(/^- \*\*`(\w+: \S+)`\*\*/gm)].map((m) => m[1]), ['do: "nothing"', 'do: "wait"', 'reserve: true']);
   assert.match(left, /it lowers no row by itself, and asks nobody/);
-  assert.match(run, /then the spend \("What is left, before a part's start" in `skills\/event\/limit\.md`\)/);
+  assert.match(run, /The spend is next \("What is left, before a part's start" in `skills\/event\/limit\.md`\): a launch that waits there opens its sessions ahead, the first part's too, and ends \([^)]*(?:`[^`]*`[^)]*)\); in one that does not, a row of the part on Fable, with its meter at 100 %/);
+  // The reserve is for a start, never for a wait (final review 3, F-4).
+  assert.match(texts['done.md'], /in `limit\.md`; and, when it does not wait, a row on Fable with its meter at 100 % is settled/);
+  assert.match(left, /`reserve: true`\*\*, only when the part starts/);
+  assert.match(left, /\*\*In a turn of the person, the launch's too\*\*, that STATE carries `coordinator` and prints `openDue`: after the wake, those sessions are opened, `next`'s first/);
+  assert.match(texts['limit.md'], /\*\*`paused` for the limit\*\*:[^\n]*`paused\.next`, by message to its session opened ahead, the first part of a launch too;/);
+  assert.match(texts['start.md'], /at one that waits for the week, the first part's too, once its wake is set/);
   // A push of the wait goes once the pause before the part is answered, the pause worker's answer too (review r2, F-9).
   assert.match(left, /\*\*A pause before the part comes first\*\*[^\n]*`pauseWorker\.call`[^\n]*nothing is checked or pushed/);
-  assert.match(left, /A `FIX`, the final review and the delivery start with no check/);
+  assert.match(left, /A `FIX`, the final review, the delivery and the close never wait: with credits on, the push says that they may be charged/);
+  // What may be charged is said before it is (final review of part 3).
+  assert.match(left, /the launch's first, a `FIX` and an addendum's too, after the last part's `done`, and before the close's first step/);
+  assert.match(left, /credits not read are not credits off/);
+  assert.match(left, /With no `spend` in the state\*\* \(a run proposed before 0\.8\), once: at its launch, or in the turn that writes its `upgrade`/);
+  const text = (...at) => fs.readFileSync(path.join(root, ...at), 'utf8');
+  for (const file of ['reopen.md', 'close.md', 'resume.md']) assert.match(text('skills', 'event', file), /"What is left, before a part's start" in `limit\.md`/, file);
+  assert.match(text('skills', 'event', 'limit.md'), /in `brief\.md` gets «· credits chosen until <reset>»/);
+  assert.match(text('prompts', 'implementer.md'), /\*\*Fable's limit\*\* is its meter at 100 % in that reading, unless the line says «credits chosen» until a reset still ahead/);
+  assert.match(text('prompts', 'models.md'), /A meter moves a row only at 100 %/);
+  assert.doesNotMatch(text('prompts', 'models.md'), /[Ss]hort meter|meter short|its meter \(/);
+  assert.doesNotMatch(text('skills', 'run', 'SKILL.md'), /Cheaper 1 · C at medium/);
+  assert.equal(JSON.parse(text('templates', 'state.json')).pluginVersion, '0.8.0');
   // A change at the table keeps the word already given (review r2, F-11), and no wake in the yes is said to the script.
   assert.match(run, /its `spend` in `set` with the `accept` they gave/);
   assert.match(run, /`wake`, `false` without `CronCreate` or with `usage-limit-wake` taken out by their words or the profile/);
@@ -746,19 +764,23 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   assert.match(row('«paga con créditos»'), /`"until": "B"` to `accept`: `check` ends it at B's `done`\. With a cap in money it is not written: the line says that baton cannot hold one/);
   // With no reset known it is a wait too, or «sigue» would go round (review r3, F-3).
   assert.match(words, /^\*\*The wait\*\* is a run that `check` paused:[^\n]*or null with `"unknown"` there\.$/m);
-  assert.match(left, /with `reserve: false`, asked, without «Wait for the reset»: with credits on, «Pay with credits»/);
+  assert.match(left, /with `reserve: false`, asked; with credits on, «Pay with credits» is one more answer, in place of «Wait for the reset» on a plan without Fable/);
   assert.ok(left.indexOf('first of all:') < left.indexOf('**A pause before the part'), 'what a launch does first is said first');
-  assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`\), with its wake/);
+  assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on, or not read, it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*«mis créditos están apagados»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`, `paused\.at: "\$now"`\), with its wake \(`early`\)/);
   assert.match(row('«paga con créditos», at any time'), /word `"credits"`[^\n]*never a yes to something else/);
   assert.match(row('a cheaper version'), /holds its rows, whole/);
   // The rule for a word before the reset has the same exception where a pause is taken up (review r1, F-2).
-  assert.match(texts['resume.md'], /In a wait of the spend their first «sigue» or «continúa» is enough, but with credits on \("Their words on the spend" in `limit\.md`/);
+  assert.match(texts['resume.md'], /In a wait of the spend their first «sigue» or «continúa» is enough, but with credits on, or not read \("Their words on the spend" in `limit\.md`/);
   assert.match(read('prompts/implementer.md'), /\*\*Before each review, Critic or audit round\*\*, `mcp__ccd_session_mgmt__get_usage`[^\n]*once in the part/);
 });
 
 test('the week\'s wake: set at the launch, put back at a part\'s change, cancelled by the delivery and by some words, never by a «¿cómo va?» (22, D-115, D-99)', () => {
   const limit = texts['limit.md'];
   assert.match(read('skills/run/SKILL.md'), /with `usage-limit-wake` delegated, "The week's wake" in `skills\/event\/limit\.md`/);
+  // A wait's is the week's, so taking the run up swaps none; one whose turn was cut is taken out (critic of 0.8, F-5, F-8).
+  assert.match(limit, /its row and its wake, as in any pause above, but with `"early": true`; the push/);
+  assert.match(limit, /a wake still `scheduled` there is one whose turn the limit cut, and goes `cancelled`/);
+  assert.match(read('skills/run/SKILL.md'), /and ends \(a `per-plan` run, none: at the wake each part goes down "When the app will not start it"/);
   const wake = limit.split("## The week's wake")[1].split('\n## ')[0];
   for (const said of ['`"early": true`', 'in the launch\'s last STATE', '`CronList` goes with the reads of each part\'s change and, with a wake `scheduled`, of any turn of the person, a report too', 'the STATE that writes `delivered` or `stopped` cancels it']) assert.ok(wake.includes(said), said);
   assert.equal(texts['deliver.md'].match(/wake cancelled, `limit\.md`|that wake as in step 5/g).length, 2);
