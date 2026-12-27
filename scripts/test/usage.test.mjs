@@ -119,6 +119,51 @@ test('usage gives the cost by role and by part, work subagents apart, each messa
   cents(u.total, 12 + 24 * 3 + 24 + 48 + 0.501 + 24 + 24 + 12);
 });
 
+test('a part done in a subagent of the coordinating chat has its cost and that of those it started, each once, and the chat keeps the rest (1f, D-114)', () => {
+  const { projects, state } = lab();
+  const subs = path.join(projects, 'C--repo', 'co', 'subagents');
+  const sub = (id, meta, ...m) => {
+    fs.writeFileSync(path.join(subs, `agent-${id}.jsonl`), jsonl(m));
+    fs.writeFileSync(path.join(subs, `agent-${id}.meta.json`), JSON.stringify(meta));
+  };
+  sub('w9', { agentType: 'general-purpose', description: 'Part C' }, msg('w9', 'claude-opus-5-5'));
+  // Its reviewer, whose file holds a message of its own too; its Critic; and one more layer, an explorer the reviewer started.
+  sub('r9', { agentType: 'baton:reviewer', description: 'Review part C round 1', parentAgentId: 'w9', spawnDepth: 2 }, msg('w9', 'claude-opus-5-5'), msg('r9', 'claude-sonnet-5-5'));
+  sub('c9', { agentType: 'baton:reviewer', description: 'Critic part C round 1', parentAgentId: 'agent-w9', spawnDepth: 2 }, msg('c9', 'claude-fable-5-2'));
+  sub('a9', { agentType: 'baton:explorer', description: 'Find the callers', parentAgentId: 'r9', spawnDepth: 3 }, msg('a9', 'claude-sonnet-5-5'));
+  // One that a subagent of no part started is the chat's.
+  sub('n9', { agentType: 'baton:reviewer', description: 'Review of the plan', parentAgentId: 'k', spawnDepth: 2 }, msg('n9', 'claude-sonnet-5-5'));
+  state.parts[2].subagentIds = ['agent-w9'];
+  const u = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(u.parts.C.implementer.usd, 24);
+  cents(u.parts.C.reviewer.usd, 12);
+  cents(u.parts.C.critic.usd, 48);
+  cents(u.parts.C.explorer.usd, 12);
+  cents(u.roles.coordinatorSubagents.usd, 12 + 12); // agent-k, of no part, and the one it started
+  cents(u.roles.implementer.usd, 12 + 24 + 24 + 24 + 24);
+  assert.deepEqual(u.partsWithoutTranscript, [], 'part C has no session, and its cost was found');
+  // The same transcripts with no ids kept, as 0.7 wrote them: the chat's.
+  delete state.parts[2].subagentIds;
+  const old = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(old.roles.coordinatorSubagents.usd, 12 + 12 + 24 + 12 + 48 + 12);
+  cents(old.total, u.total);
+  // The final review's own work is an implementer's, whatever its words say, as in a session of the run.
+  sub('f9', { agentType: 'general-purpose', description: 'Final review of the pull request' }, msg('f9', 'claude-opus-5-5'));
+  state.parts[1].subagentIds = ['f9'];
+  const final = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(final.parts.B.implementer.usd, 24 + 24 + 24);
+  assert.equal(final.parts.B.reviewer.usd, 0);
+});
+
+test("the coordinating chat's spend since the run began is apart from what it spent before (22, D-115)", () => {
+  const { projects, state } = lab();
+  const file = path.join(projects, 'C--repo', 'co.jsonl');
+  fs.appendFileSync(file, jsonl([{ ...msg('k0', 'claude-opus-5-5'), timestamp: '2026-12-01T09:00:00Z' }]));
+  const u = usage({ ...state, startedAt: '2026-12-02T00:00:00Z' }, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(u.roles.coordinator.usd, 48);
+  cents(u.coordinatorSinceStart, 24 + 12); // k1 and its subagent's k2, not k0
+});
+
 test('the rounds run by claude -p are added from the parts\' reviewerUsage, the Agent tool\'s are not (D-91)', () => {
   const { projects, state, stateFile } = lab();
   state.parts[0].reviewerUsage = [
@@ -126,24 +171,30 @@ test('the rounds run by claude -p are added from the parts\' reviewerUsage, the 
     { round: 'r2', usd: null, tokens: 41200, cli: false },
     { round: 'r3', usd: null, tokens: null, cli: true },
     { round: 'c1', usd: 3, tokens: null, cli: true },
+    { round: 'a2', usd: 14.1, tokens: null, cli: true },
   ];
   // An Agent round given in USD is already in its subagent's transcript: not added again.
   state.parts[1].reviewerUsage = [{ round: 'r1', usd: 5, tokens: null, cli: false }];
   const before = usage({ ...state, parts: state.parts.map((p) => ({ ...p, reviewerUsage: [] })) }, { projects, coordinatorTitles: ['Lanza el plan demo'] });
   const u = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
-  cents(u.roles.reviewer.usd, 24 + 2);
+  // A round of the audit by batches is the reviewers' (14, D-115).
+  cents(u.roles.reviewer.usd, 24 + 2 + 14.1);
   cents(u.roles.critic.usd, 48 + 3);
-  cents(u.parts.A.reviewer.usd, 24 + 2);
+  cents(u.parts.A.reviewer.usd, 24 + 2 + 14.1);
   cents(u.parts.A.critic.usd, 48 + 3);
   cents(u.parts.B.reviewer.usd, 0);
-  cents(u.total, before.total + 5);
-  assert.deepEqual(u.claudeP, { usd: 5, rounds: ['A r1', 'A c1'], unmeasured: ['A r3'] });
-  assert.deepEqual(before.claudeP, { usd: 0, rounds: [], unmeasured: [] });
+  cents(u.total, before.total + 19.1);
+  assert.deepEqual(u.claudeP, { usd: 19.1, rounds: ['A r1', 'A c1', 'A a2'], unmeasured: ['A r3'], audits: { usd: 14.1, rounds: ['A a2'] } });
+  // A state of 0.7 has none.
+  assert.deepEqual(before.claudeP, { usd: 0, rounds: [], unmeasured: [], audits: { usd: 0, rounds: [] } });
+  // Fable's share, for its own limit: the Critic's subagent, and a round by claude -p by its row (22, D-115).
+  const onFable = usage({ ...state, parts: state.parts.map((p) => ({ ...p, critic: { model: 'claude-fable-5-2', effort: 'high' }, reviewer: { model: 'opus', effort: 'high' } })) }, { projects });
+  assert.deepEqual([onFable.parts.A.critic.fable, onFable.parts.A.reviewer.fable, before.parts.A.critic.fable, before.roles.critic.fable], [51, 0, 48, 48]);
   // The command line reads them from the state file.
   fs.writeFileSync(stateFile, JSON.stringify(state));
   const r = spawnSync(process.execPath, [script, stateFile, '--projects', projects], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(JSON.parse(r.stdout).claudeP.usd, 5);
+  assert.equal(JSON.parse(r.stdout).claudeP.usd, 19.1);
 });
 
 test('the command line prints the JSON, and says the coordinator was not found without its title', () => {

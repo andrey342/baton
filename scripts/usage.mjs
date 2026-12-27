@@ -23,10 +23,14 @@
 // though its title names the first (D-111). The coordinator's chats are found by their
 // title (--coordinator-title, one per chat that led the run, as get_session "self" gives it).
 // --transcript adds any other file by hand. A subagent is in
-// <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
-// A review or Critic round run by `claude -p` on an exact model (D-91) is a process of its own, in none of
-// those transcripts: its USD, from the run's JSON, come from the part's `reviewerUsage` in the state, the
-// entries tagged `cli` (`r2 4.61 USD (claude -p)`), added to the reviewer's or the Critic's role as declared.
+// <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind. One of the
+// coordinator's whose id a part holds in `subagentIds` did that part, or its phase, in place of a session (D-114): it
+// counts in the part as its implementer. Those it started are in the same folder, each with its `parentAgentId`, and
+// count in the part too, each by its own kind, as a session's do.
+// A review or Critic round run by `claude -p` on an exact model (D-91), or a round of a part's audit by batches run
+// so (`a2`, 14, D-115), is a process of its own, in none of those transcripts: its USD, from the run's JSON, come from
+// the part's `reviewerUsage` in the state, the entries tagged `cli` (`r2 4.61 USD (claude -p)`), added as declared to
+// the reviewer's role, a Critic round's to the Critic's. `claudeP.audits` gives the audits' share apart.
 // Node 18 or later, no dependencies.
 
 import fs from 'node:fs';
@@ -288,21 +292,30 @@ export function findTranscripts(state, { projects = null, coordinatorTitles = []
   return found;
 }
 
-const zero = () => ({ usd: 0, messages: 0, models: {} });
+const zero = () => ({ usd: 0, fable: 0, messages: 0, models: {} });
+// Fable's family has a limit of its own beside the week's (22, D-115): each role's `fable` is its share of `usd`.
+const ofFable = (model) => /fable|mythos/i.test(String(model ?? ''));
 
-/** The cost of a run by role and by part, from the transcripts found. */
+/**
+ * The cost of a run by role and by part, from the transcripts found. `until` ends `coordinatorSinceStart`: when the chat
+ * began to lead another run (D-115).
+ */
 export function usage(state, opts = {}) {
   const transcripts = findTranscripts(state, opts);
   const roles = Object.fromEntries(ROLES.map((r) => [r, zero()]));
   const parts = {};
   const ids = new Set();
-  const count = (bucket, d) => {
+  // A chat may have led other runs before this one, and after it: what it spent on this one is apart (22, D-115).
+  let sinceStart = 0;
+  const count = (bucket, d, chat = false) => {
     const m = d.message || {};
     if (d.type !== 'assistant' || !m.usage || !m.id || ids.has(m.id)) return;
     ids.add(m.id);
     const usd = messageCost(m.usage, m.model);
+    if (chat && !(Date.parse(d.timestamp) < Date.parse(state.startedAt)) && !(Date.parse(d.timestamp) >= Date.parse(opts.until))) sinceStart += usd;
     for (const b of bucket) {
       b.usd += usd;
+      if (ofFable(m.model)) b.fable += usd;
       b.messages += 1;
       if (m.model) b.models[m.model] = (b.models[m.model] || 0) + 1;
     }
@@ -323,42 +336,62 @@ export function usage(state, opts = {}) {
     t.stretches.forEach((x, n) => {
       if (t.role !== 'coordinator' && t.part && !x.part) return; // another run's
       const into = t.role === 'coordinator' ? [roles.coordinator] : [roles.implementer, ...(x.part ? [partBucket(x.part, 'implementer')] : [])];
-      for (const d of rows.slice(x.from, t.stretches[n + 1]?.from)) count(into, d);
+      for (const d of rows.slice(x.from, t.stretches[n + 1]?.from)) count(into, d, t.role === 'coordinator');
     });
   }
+  const inChat = new Map((Array.isArray(state.parts) ? state.parts : []).flatMap((p) => (Array.isArray(p?.subagentIds) ? p.subagentIds : []).map((id) => [String(id).replace(/^agent-/, ''), p.id])));
+  const doneInChat = new Set();
+  const metaOf = (dir, id) => { try { return JSON.parse(fs.readFileSync(path.join(dir, `agent-${id}.meta.json`), 'utf8')); } catch { return {}; /* no meta: work */ } };
+  /** The part that a subagent of the coordinator's works for: its own, or that of the one that started it. */
+  const partInChat = (dir, id) => {
+    for (let at = id, seen = new Set(); at && !seen.has(at); at = String(metaOf(dir, at).parentAgentId ?? '').replace(/^agent-/, '')) {
+      if (inChat.has(at)) return inChat.get(at);
+      seen.add(at);
+    }
+    return undefined;
+  };
   for (const t of transcripts) {
     const dir = path.join(path.dirname(t.file), path.basename(t.file, '.jsonl'), 'subagents');
     if (!fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort()) {
-      const metaFile = path.join(dir, f.replace(/\.jsonl$/, '.meta.json'));
-      let meta = {};
-      try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch { /* no meta: work */ }
-      const kind = t.role === 'coordinator' ? 'coordinatorSubagents' : subagentKind(meta);
+    // A part's own first, so a message copied into one that it started counts for it.
+    const own = (f) => inChat.has(f.replace(/^agent-|\.jsonl$/g, ''));
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')).sort((a, b) => own(b) - own(a) || (a < b ? -1 : 1))) {
+      const id = f.replace(/^agent-|\.jsonl$/g, '');
+      const ofPart = t.role === 'coordinator' ? partInChat(dir, id) : undefined;
+      const kind = ofPart && own(f) ? 'implementer' : t.role === 'coordinator' && !ofPart ? 'coordinatorSubagents' : subagentKind(metaOf(dir, id));
       const rows = [...lines(path.join(dir, f))];
+      if (ofPart) {
+        doneInChat.add(ofPart);
+        for (const d of rows) count([roles[kind], partBucket(ofPart, kind)], d);
+        continue;
+      }
       // A subagent is of the part at work when it started.
       const at = Date.parse(rows.find((d) => d.timestamp)?.timestamp ?? '');
       const { part } = t.stretches.findLast((x) => x.ms <= at) ?? t.stretches[0];
       if (t.part && !part) continue;
       const into = [roles[kind], ...(part && kind !== 'coordinatorSubagents' ? [partBucket(part, kind)] : [])];
-      for (const d of rows) count(into, d);
+      for (const d of rows) count(into, d, kind === 'coordinatorSubagents');
     }
   }
   // The rounds run by `claude -p` (D-91): their USD as the part's result declared them, never in a transcript.
-  const cli = { usd: 0, rounds: [], unmeasured: [] };
+  const cli = { usd: 0, rounds: [], unmeasured: [], audits: { usd: 0, rounds: [] } };
   for (const p of Array.isArray(state.parts) ? state.parts : []) {
     for (const e of Array.isArray(p?.reviewerUsage) ? p.reviewerUsage : []) {
       if (!e || e.cli !== true) continue;
       const name = `${p.id} ${e.round}`;
       if (!Number.isFinite(e.usd)) { cli.unmeasured.push(name); continue; }
       const kind = String(e.round).startsWith('c') ? 'critic' : 'reviewer';
-      for (const b of [roles[kind], partBucket(p.id, kind)]) b.usd += e.usd;
+      // Its JSON gives no model here: the row's says whose limit it spent.
+      const row = kind === 'critic' ? p.critic : p.reviewer;
+      for (const b of [roles[kind], partBucket(p.id, kind)]) { b.usd += e.usd; if (ofFable(row?.model)) b.fable += e.usd; }
       cli.usd += e.usd;
       cli.rounds.push(name);
+      if (String(e.round).startsWith('a')) { cli.audits.usd += e.usd; cli.audits.rounds.push(name); }
     }
   }
-  const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100 });
+  const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100, fable: Math.round(b.fable * 100) / 100 });
   const missing = (Array.isArray(state.parts) ? state.parts : [])
-    .filter((p) => p && p.status !== 'pending' && !(parts[p.id]?.transcripts))
+    .filter((p) => p && p.status !== 'pending' && !(parts[p.id]?.transcripts) && !doneInChat.has(p.id))
     .map((p) => p.id);
   const total = Object.values(roles).reduce((s, b) => s + b.usd, 0);
   return {
@@ -368,8 +401,9 @@ export function usage(state, opts = {}) {
     parts: Object.fromEntries(Object.entries(parts).map(([id, p]) => [id, { transcripts: p.transcripts, ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'transcripts').map(([k, b]) => [k, round(b)])) }])),
     transcripts: transcripts.flatMap((t) => [...new Set(t.stretches.map((x) => x.part))].map((part) => ({ role: t.role, part, file: t.file }))),
     coordinatorFound: transcripts.some((t) => t.role === 'coordinator'),
+    coordinatorSinceStart: Math.round(sinceStart * 100) / 100,
     partsWithoutTranscript: missing,
-    claudeP: { usd: Math.round(cli.usd * 100) / 100, rounds: cli.rounds, unmeasured: cli.unmeasured },
+    claudeP: { usd: Math.round(cli.usd * 100) / 100, rounds: cli.rounds, unmeasured: cli.unmeasured, audits: { usd: Math.round(cli.audits.usd * 100) / 100, rounds: cli.audits.rounds } },
   };
 }
 

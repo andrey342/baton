@@ -27,6 +27,7 @@
 //
 // The report is published, as a pull request's body: a message of the person that `presses` does not hold goes in it
 // by its time alone, and its first words only in what the script prints, for the coordinator.
+// At a delivery it writes the run's line in <runsDir>/spend.jsonl too, for the estimates to come (spend.mjs, D-115).
 // In the foreground; Node 18 or later, no dependencies.
 
 import { spawnSync } from 'node:child_process';
@@ -37,6 +38,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkoutOf, cleanText, rootsOf } from './clean.mjs';
 import { nowIso } from './decisions.mjs';
+import { lineOf, nextRunAt, writeLine } from './spend.mjs';
 import { UsageError, usage } from './usage.mjs';
 
 /** The report's sections, in the template's order; the script's own, by the name of their comments. */
@@ -270,13 +272,14 @@ export function obsKind(text) {
   return tool ?? KINDS.find(([re]) => re.test(text))?.[1] ?? null;
 }
 
+/** The label of an observation is written in its Stop («obs: usage») or opens its Decision; the first is then its kind. */
 export function observationsBlock(decisions, file) {
   const kinds = new Map();
   for (const r of tableRows(decisions)) {
-    const tagged = /^obs:\s*/i.test(r.decision);
-    if (r.stop !== 'obs' && !tagged) continue;
+    const stop = /^obs(?::\s*(.*))?$/i.exec(r.stop);
+    if (!stop && !/^obs:/i.test(r.decision)) continue;
     const text = r.decision.replace(/^obs:\s*/i, '');
-    const kind = obsKind(text);
+    const kind = stop?.[1] ? obsKind(stop[1]) ?? stop[1] : obsKind(text);
     const k = kinds.get(kind) ?? { n: 0, parts: [], example: null };
     k.n += 1;
     if (r.part && r.part !== '—' && !k.parts.includes(r.part)) k.parts.push(r.part);
@@ -346,6 +349,7 @@ export function costBlock(state, u, { planUsage = null, trace = null, traceFile 
   const own = parts.filter((p) => list(p.reviewerUsage).length).map((p) => `${p.id}: ${list(p.reviewerUsage).map(round).join(', ')}`);
   out.push(`- **Each part's own count** (\`reviewer_usage\`; an entry in tokens is that subagent's context at its last turn, not its spend): ${own.join(' · ') || 'none recorded'}`);
   if (u.claudeP.rounds.length) out.push(`- **Rounds run by \`claude -p\`**, in the reviewers' and the Critics' rows: ${usd(u.claudeP.usd)} USD (${u.claudeP.rounds.join(', ')})`);
+  if (u.claudeP.audits.rounds.length) out.push(`- **Audits by batches run by \`claude -p\`**, part of the line above: ${usd(u.claudeP.audits.usd)} USD (${u.claudeP.audits.rounds.join(', ')})`);
   out.push(`- **Your plan's usage** (\`get_usage\`, at the delivery): ${planUsage ? oneLine(planUsage) : 'not read'}`);
   out.push(`- **Trace:** ${trace === null ? 'no events.jsonl' : `\`${traceFile}\`, ${trace} lines: one per event, with what opened it, the part, the decision, the counters and the start or card`}`);
   return out;
@@ -488,7 +492,7 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
   const clean = (t) => cleanText(t, { roots: rootsOf(state) });
   const branches = branchesOf(state);
   const idle = Object.keys(branches).filter((n) => branches[n].head === state.repos[n].baseSha);
-  const u = usage(state, { projects, coordinatorTitles, extra });
+  const u = usage(state, { projects, coordinatorTitles, extra, until: nextRunAt(state, path.dirname(dir)) });
   const chats = u.transcripts.filter((t) => t.role === 'coordinator').map((t) => t.file);
   const messages = personMessages(chats.flatMap((f) => jsonLines(readText(f))));
   const compared = chats.length ? comparePresses(list(state.presses).filter(isObj), messages, state.closedAt ?? null) : null;
@@ -510,6 +514,9 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
+  // The run's line of <runsDir>/spend.jsonl, from which the next proposals estimate (22, D-115): one a run, the last delivery's.
+  const spend = delivering || state.status === 'delivered' || state.closedAt ? lineOf(state, u, { events: jsonLines(events) }) : null;
+  if (spend) writeLine(path.dirname(dir), spend);
   return {
     report: file,
     rebuilt: ['header', ...Object.values(OWN)],
@@ -518,6 +525,7 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
     ...(pathsCleaned ? { pathsCleaned } : {}),
     ...(commits ? { commits: { ...commits, next: 'Cited and not on the branch, in no repo, or a head to publish that the report does not cite: mend the report and run this again before it is published; one that is rightly another\'s is said so beside it' } } : {}),
     total: u.total,
+    ...(spend ? { spend } : {}),
     notMeasured: { coordinator: !u.coordinatorFound, parts: u.partsWithoutTranscript, rounds: u.claudeP.unmeasured },
     presses: list(state.presses).length,
     messagesWithoutPress: (compared?.without ?? []).map((m) => ({ at: m.at, text: cut(m.text, 80) })),

@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "pluginVersion": "0.7.0",
+  "pluginVersion": "0.8.0",
   "upgrades": [
-    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.7.0", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
+    { "at": "2026-11-01T11:00:30Z", "from": "0.5.0", "to": "0.8.0", "by": "version", "applied": ["hooks.beforePart as a list: the session hook and the machine check"], "pending": ["standingDelegations: the person writes them with /baton:setup"] }
   ],
   "run": "example",
   "plan": "docs/plans/example.md",
@@ -25,7 +25,8 @@
   "proposal": {
     "approvedAt": "2026-11-01T10:05:00Z",
     "words": "Sí, lanza cada parte en su sesión con esta tabla",
-    "revisions": 2
+    "revisions": 2,
+    "yesIncludes": []
   },
   "repos": {
     "root": { "path": "C:/path/to/repo", "branch": "feat/example", "base": "main", "baseSha": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36", "branchSha": "bf54f0bb9fcc79755a125f402d359e4454b55063", "createdBy": "baton" },
@@ -35,8 +36,9 @@
   "install": "npm ci",
   "reviewRounds": 3,
   "criticRoundLimit": 3,
+  "auditRoundLimit": 3,
   "snapshotRepos": null,
-  "pauseWorker": { "model": "sonnet", "effort": "medium" },
+  "pauseWorker": { "model": "sonnet", "effort": "medium", "call": null },
   "delivery": {
     "mode": "pr", "why": "CLAUDE.md asks for a pull request", "order": ["backend", "root"], "repos": {}, "partial": [], "prs": [], "url": null, "comment": null, "worktree": null,
     "size": [
@@ -52,7 +54,7 @@
       "id": "P1", "title": "First piece", "repos": ["root"], "status": "done",
       "implementer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Steps prescribed by the plan; a mistake is cheap", "actual": { "model": "claude-sonnet-5-6", "effort": "medium", "at": "2026-11-01T10:06:00Z" } },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Mechanical part" },
-      "critic": null, "weight": "S", "uses": [], "pauses": [],
+      "critic": null, "weight": "S", "size": "S", "uses": [], "pauses": [],
       "session": { "id": "local_…", "name": "baton-example-p1", "transcript": "<its Claude Code session id>", "archived": false, "archiveTries": 0 },
       "startSha": { "root": "b024e3ae8f8239831f3a0415a58a8b10c0f19c36" }, "endSha": { "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" },
       "startedAt": "2026-11-01T10:06:00Z", "doneAt": "2026-11-01T11:00:00Z",
@@ -65,10 +67,10 @@
       "implementer": { "model": "opus", "effort": "medium", "skills": [], "reason": "Authorization: security and a public contract (§3)", "actual": { "model": "claude-opus-5-6", "effort": "medium", "at": "2026-11-01T11:01:00Z" } },
       "reviewer": { "model": "opus", "effort": "high", "skills": [], "reason": "One step above the implementer on a risky part" },
       "critic": { "model": "claude-fable-5-2", "effort": "high", "skills": [], "reason": "Independent acceptance of the contract, by another model", "reserve": { "model": "opus", "effort": "high" } },
-      "weight": "L", "uses": ["docker-stack"],
+      "weight": "L", "size": "L", "uses": ["docker-stack"],
       "pauses": [{ "before": "P2.8", "text": "data reset", "step": null }],
       "session": { "id": "local_…", "name": "baton-example-p2", "transcript": "<its Claude Code session id>", "archived": false, "archiveTries": 0 },
-      "monitorWait": null, "noBlock": null,
+      "monitorWait": null, "noBlock": null, "subagent": null, "subagentIds": [],
       "startSha": { "backend": "06b81e55c92e2f277ea6103765188548b6b4c487", "root": "bf54f0bb9fcc79755a125f402d359e4454b55063" }, "endSha": null,
       "startedAt": "2026-11-01T11:00:00Z", "doneAt": null,
       "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null, "resultAt": null, "stalled": null, "replacedSessions": []
@@ -79,13 +81,23 @@
         { "text": "Add your account to the docker-users group (sudo)", "expires": false, "doneAt": "2026-11-01T11:30:00Z", "words": "hecho" },
         { "text": "Sign in to the staging organization in the browser (the OAuth flow's link expires in 10 minutes)", "expires": true, "doneAt": null }
       ] },
-      "implementer": { "model": "sonnet", "effort": "high", "skills": [], "reason": "Documentation with the design already chosen", "actual": null },
+      "implementer": { "model": "sonnet", "effort": "xhigh", "accepted": "high", "skills": [], "reason": "Documentation with the design already chosen", "actual": null },
       "reviewer": { "model": "sonnet", "effort": "medium", "skills": [], "reason": "Documentation" },
-      "critic": null, "weight": "M", "uses": [], "pauses": [],
+      "critic": null, "weight": "M", "size": "M", "uses": [], "pauses": [],
       "session": null, "startSha": null, "endSha": null, "startedAt": null, "doneAt": null,
       "rounds": 0, "criticRounds": 0, "criticReviewRounds": 0, "supervisorDecisions": 0, "rows": 0, "retries": 0, "replanned": false, "verified": null
     }
   ],
+  "spend": {
+    "at": "2026-11-01T10:00:00Z",
+    "plan": "Ultra",
+    "basis": {"runs": 5, "usdPerWeight": 5, "rest": 0.09, "pace": 13.625},
+    "estimate": {"usd": {"low": 102, "mid": 146, "high": 278}, "week": {"low": 2, "mid": 4, "high": 7}, "fable": {"low": 2, "mid": 4, "high": 7}, "verdict": "fits"},
+    "counters": {"all": {"percent": 51, "resetsAt": "2026-11-02T21:00:00Z"}, "fable": {"percent": 54, "resetsAt": "2026-11-02T21:00:00Z"}, "credits": false},
+    "versions": [{"name": "the cheaper one", "parts": {"P2": {"critic": {"model": "opus", "effort": "high", "skills": [], "reason": "cheaper version: P2's Critic on Opus"}}}, "estimate": {"usd": {"low": 89, "mid": 127, "high": 241}, "week": {"low": 2, "mid": 2, "high": 4}, "fable": null, "verdict": "fits"}}],
+    "accept": null,
+    "warnedAt": {}
+  },
   "current": "P2",
   "humanBeforePublish": "ask-once",
   "authority": {
@@ -96,6 +108,7 @@
       { "row": "destructive", "scope": "the reset of P2.8", "at": "2026-11-01T10:30:00Z", "words": "autorizo el reset de P2.8" },
       { "row": "plan-pause", "scope": "the plan's pauses whose text asks no step of the person", "at": "2026-10-20T08:00:00Z", "words": "las pausas sin paso mío, sigue solo", "from": "profile" }
     ],
+    "declined": [{ "row": "subagent-implementer", "at": "2026-11-01T10:04:00Z", "words": "sin subagente" }],
     "publishList": [],
     "publishApproved": null
   },
@@ -113,7 +126,7 @@
   "addendum": null,
   "closing": { "phase": null, "steps": [], "sessions": [] },
   "archiveSessions": true,
-  "openAhead": 0,
+  "openAhead": 4,
   "machineParts": null,
   "openQuestions": [
     { "id": "Q1", "question": "Which database do the tests run against?", "default": "SQLite in memory", "parts": ["P2"], "answer": "PostgreSQL in Docker", "answeredBy": "person", "words": "Q1: Postgres en Docker", "at": "2026-11-01T10:05:10Z" },
@@ -128,8 +141,6 @@
   "pausedExample": { "at": "2026-11-01T11:00:10Z", "from": "running", "parts": [], "next": "P3", "held": [], "waiting": null, "reason": "usage-limit", "resumeAt": "2026-11-02T21:00:00Z", "pauseAnswered": true },
   "messagesSinceUser": 1,
   "wakesSinceUser": 3,
-  "warnedAt8": null,
-  "wakePushedAt": null,
   "scheduledWake": null,
   "lastSentAt": "2026-11-01T11:00:00Z",
   "waiting": null,

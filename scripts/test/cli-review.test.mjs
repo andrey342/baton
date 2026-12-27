@@ -207,6 +207,18 @@ test('a subagent that has not ended is at work, no failed round, and is sent a m
   const waits = [request(), gate, result, request(), line('m2', 'end_turn', text('The tests are still running. I will wait.'))];
   working(waits, 'a turn it closed with no verdict', QUIET_MINUTES.closed);
   assert.equal(at([...waits, ...oneModel.slice(4)]).ok, true);
+  // With that command still running, its id is said, after an earlier hand-back too, until the notice of its end, its stop
+  // or its own hand-back.
+  const [note, monitor] = [(status) => ({ type: 'user', origin: { kind: 'task-notification' }, message: { content: `<task-notification>\n<task-id>b1x</task-id>\n${status}</task-notification>` } }), 'Monitor started (task b1x, timeout 600000ms).'];
+  const leaves = (words) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: words }] } });
+  const closes = line('m2', 'end_turn', text('The suite still runs. I will report.')), sent0 = { type: 'user', message: { content: 'Fix the five.' } };
+  const forms = ['Command running in background with ID: b1x. Output is', 'some lines\nCommand was moved to the background (ID: b1x) after running for 180s.', 'Command did not complete within its 178s timeout and was moved to the background (ID: b1x).', monitor];
+  for (const words of forms) for (const before of [[], [...oneModel, sent0]]) {
+    const now = [...before, request(), gate, leaves(words), closes];
+    assert.deepEqual(at(now, 1).atWork?.background, ['b1x'], words);
+    assert.equal(at([...now, note('<event>12 tests</event>'), line('m3', 'end_turn', text('Not yet.'))], 1).atWork?.background?.[0], 'b1x');
+    for (const over of [[note('<status>completed</status>'), line('m3', 'end_turn', text('It ended.'))], [line('m3', 'tool_use', [{ type: 'tool_use', id: 't3', name: 'TaskStop', input: { task_id: 'b1x' } }]), line('m4', 'end_turn', text('Stopped.'))], oneModel.slice(4)]) assert.equal(at([...now, ...over], 1).atWork?.background, undefined);
+  }
   // Ended: handed back, whatever comes after; an answer that closes the turn with its verdict; an error; an interruption.
   assert.equal(at([...oneModel, result, line('m3', null, text('Delivered.'))]).ok, true);
   assert.equal(at([request(), line('m1', 'end_turn', text(REVIEW))]).ok, true);
@@ -221,6 +233,17 @@ test('a subagent that has not ended is at work, no failed round, and is sent a m
     assert.match(r.problems[0], /has no verdict/);
     assert.equal(at([request(), gate, end, request(), gate]).atWork.on, 'Bash: npm test'); // it went on after it
   }
+  // Sent a message after it ended, it is at work again before its first call; what it hands back then is its answer.
+  const sent = { type: 'user', isMeta: true, message: { role: 'user', content: 'The coordinator sent a message: your inventory does not hold.' } };
+  const handed = [...oneModel, result];
+  assert.equal(at(handed).ok, true);
+  for (const more of [[sent], [sent, request()], [sent, request(), line('m4', null, text('I look again.'))]]) assert.equal(at([...handed, ...more]).atWork?.on, 'its next answer');
+  assert.equal(at([...handed, sent, request(), gate]).atWork.on, 'Bash: npm test');
+  const second = line('m5', 'tool_use', [{ type: 'tool_use', id: 't5', name: 'SubagentHandback', input: { message: REVIEW.replace('Verdict: OK', 'Verdict: NO') } }]);
+  assert.equal(at([...handed, sent, request(), second]).verdict, 'NO');
+  // One that closes that turn with words, or stays quiet after a notification that was no question, answered already.
+  assert.equal(at([...handed, sent, line('m6', 'end_turn', text('Delivered.'))]).ok, true);
+  assert.equal(at([...handed, sent], QUIET_MINUTES.call).ok, true);
   // How long it has been quiet: from its last line, or from the file's own time when that is later.
   const now = Date.parse('2026-12-22T10:30:00Z');
   const lines = jsonl([{ type: 'user', timestamp: '2026-12-22T10:00:00Z' }, { type: 'attachment', timestamp: '2026-12-22T09:00:00Z' }]);
@@ -256,7 +279,153 @@ test('the command line finds the subagent by its id, writes its answer only when
   fs.utimesSync(running, before, before);
   assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 4);
   assert.equal(fs.existsSync(path.join(dir, 'busy.md')), false);
+  // One that waits for a subagent of its own is at work while that one is (D-114); of another's, it says nothing.
+  const nested = (id, parentAgentId) => { fs.writeFileSync(path.join(path.dirname(running), `agent-${id}.jsonl`), '{}\n'); fs.writeFileSync(path.join(path.dirname(running), `agent-${id}.meta.json`), JSON.stringify({ agentType: 'baton:reviewer', parentAgentId, spawnDepth: 2 })); };
+  nested('d4', 'zz');
+  assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 4);
+  nested('d5', 'c3');
+  assert.equal(cli('c3', path.join(dir, 'busy.md')).status, 3);
   const none = cli('zz', path.join(dir, 'none.md'));
   assert.equal(none.status, 2);
   assert.match(none.stderr, /no transcript of the subagent zz under .*give the path of its \.jsonl/);
+});
+
+test('the pause worker\'s call is settled by one command: its answer, at work, or the call again (D-114)', () => {
+  const dir = tmpDir(), projects = path.join(dir, 'projects'), folder = path.join(projects, 'C--repo', 'chat', 'subagents'), file = path.join(dir, 'state.json');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(path.dirname(folder) + '.jsonl'), '{}\n');
+  const at = '2026-12-27T10:00:00Z';
+  const ask = (call, args = []) => {
+    fs.writeFileSync(file, JSON.stringify({ parts: [{ id: 'B' }], pauseWorker: { model: 'sonnet', effort: 'low', call: call && { id: null, at, part: 'B', for: 'the pause before B', ...call } } }));
+    const r = spawnSync(process.execPath, [script, 'worker', file, '--session', 'chat', '--projects', projects, ...args], { encoding: 'utf8' });
+    return { code: r.status, err: r.stderr, out: r.stdout ? JSON.parse(r.stdout) : null };
+  };
+  const say = (id, model, stop, content) => ({ type: 'assistant', message: { id, model, usage: { input_tokens: 10, output_tokens: 10 }, stop_reason: stop, content } });
+  const runs = say('m1', 'claude-sonnet-5-6', 'tool_use', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'docker ps' } }]);
+  const launch = (id, rows, { agentType = 'baton:worker', minutes = 0 } = {}) => {
+    const to = path.join(folder, `agent-${id}.jsonl`), when = new Date(Date.now() - minutes * 6e4);
+    fs.writeFileSync(to, jsonl([{ type: 'user', message: { role: 'user', content: 'Work at the pause.' } }, ...rows].map((d) => ({ timestamp: when.toISOString(), ...d }))));
+    fs.writeFileSync(path.join(folder, `agent-${id}.meta.json`), JSON.stringify({ agentType, spawnDepth: 1 }));
+    fs.utimesSync(to, when, when);
+  };
+  const back = say('m2', 'claude-sonnet-5-6', 'tool_use', [{ type: 'tool_use', id: 't2', name: 'SubagentHandback', input: { message: 'Worker: done\nModel: claude-sonnet-5-6\ndocker ps: exit 0' } }]);
+  assert.match(ask(null).err, /no call of the pause worker is awaited/);
+  // Never launched, though a part's subagent was: made now, with the state as it is.
+  launch('part', [runs], { agentType: 'general-purpose' });
+  assert.deepEqual([ask({}).code, ask({}).out.id], [1, null]);
+  assert.match(ask({}).out.next, /the call never went out, and is made now/);
+  // At work, its id found; and with the answer given, printed, by a hand-back or by its last words.
+  launch('w1', [runs]);
+  assert.deepEqual([ask({}).code, ask({}).out.id, ask({}).out.atWork.on], [3, 'w1', 'Bash: docker ps']);
+  assert.match(ask({}).out.next, /nothing goes to the part that waits; STATE "set": \{ "pauseWorker\.call\.id": "w1" \}/);
+  for (const end of [back, say('m2', 'claude-sonnet-5-6', 'end_turn', [{ type: 'text', text: 'Worker: done\ndocker ps: exit 0' }])]) {
+    launch('w1', [runs, end]);
+    const r = ask({ id: 'w1' });
+    assert.deepEqual([r.code, r.out.answer.split('\n')[0]], [0, 'Worker: done']);
+    assert.match(r.out.next, /decided in this turn.*"set": \{ "pauseWorker\.call": null \}/);
+  }
+  // Whatever its first line: an answer already given is never asked for again.
+  for (const words of ['**Worker: done**\ndocker ps: exit 0', 'Worker:done', 'The stack is up; docker ps: exit 0']) {
+    for (const end of [say('m2', 'claude-sonnet-5-6', 'end_turn', [{ type: 'text', text: words }]), say('m2', 'claude-sonnet-5-6', 'tool_use', [{ type: 'tool_use', id: 't2', name: 'SubagentHandback', input: { message: words } }])]) {
+      launch('w1', [runs, end]);
+      assert.deepEqual([ask({ id: 'w1' }).code, ask({ id: 'w1' }).out.answer], [0, words]);
+    }
+  }
+  // Two workers since the call, and no id written: one may be another run's, so the chat says which is this one's.
+  launch('w2', [runs, back]);
+  assert.deepEqual([ask({}).code, ask({}).out.id, ask({}).out.answer, ask({}).out.calls.map((c) => c.id).sort()], [1, null, null, ['w1', 'w2']]);
+  assert.match(ask({}).out.next, /2 workers were launched since .*STATE "set": \{ "pauseWorker\.call\.id": "<the one whose words are this work's>" \}, and this command again/);
+  fs.rmSync(path.join(folder, 'agent-w2.jsonl'));
+  // A turn closed while a command of its own runs in the background: at work for as long as a call, and its words are no answer.
+  const left = [runs, { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Command running in background with ID: b1x. Output is being written to: C:\\o' }] } }, say('m2', 'claude-sonnet-5-6', 'end_turn', [{ type: 'text', text: 'It is still running. I will report when it ends.' }])];
+  for (const [minutes, code] of [[0, 3], [19, 3], [21, 1]]) {
+    launch('w1', left, { minutes });
+    assert.deepEqual([ask({ id: 'w1' }).code, ask({ id: 'w1' }).out.answer, ask({ id: 'w1' }).out.atWork.background], [code, null, ['b1x']], `${minutes} min`);
+  }
+  // Ended with none, silent for too long, or with no transcript: the call again, in place of that one.
+  launch('w1', [runs, { type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } }]);
+  const again = /STATE "set": \{ "pauseWorker\.call": \{ "id": null, "at": "\$now", "part": "B", "for": <the same>, "replaces": "w[19]" \} \}, and the call.*run nothing again that already ran/;
+  assert.equal(ask({ id: 'w1' }).code, 1);
+  assert.match(ask({ id: 'w1' }).out.next, again);
+  assert.match(ask({ id: 'w9' }).out.next, again);
+  launch('w1', [runs], { minutes: 21 });
+  assert.deepEqual([ask({ id: 'w1' }).code, ask({ id: 'w1' }).out.atWork.quiet], [1, true]);
+  // The chat's process started after its last line: it died with the one before, the app closed say, and that is known at
+  // once. A file left by a process that is gone, or another chat's, says nothing.
+  launch('w1', [runs], { minutes: 2 });
+  const starts = (sessionId, minutes, pid = process.pid) => { fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true }); fs.writeFileSync(path.join(dir, 'sessions', '1.json'), JSON.stringify({ pid, sessionId, startedAt: Date.now() - minutes * 6e4 })); };
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  for (const [who, minutes, pid, code] of [['chat', 5, undefined, 3], ['chat', 1, undefined, 1], ['chat', 1, gone, 3], ['other', 1, undefined, 3]]) { starts(who, minutes, pid); assert.equal(ask({ id: 'w1' }).code, code, `${who} ${minutes}`); }
+  // In doubt it is alive: a start later than now, the clock put back; and a fork's process, whose folder has a copy of it,
+  // written last, while the chat that launched it is still open.
+  starts('chat', -5);
+  assert.equal(ask({ id: 'w1' }).code, 3);
+  const fork = path.join(projects, 'C--repo', 'fork', 'subagents');
+  fs.mkdirSync(fork, { recursive: true });
+  for (const n of ['agent-w1.jsonl', 'agent-w1.meta.json']) fs.copyFileSync(path.join(folder, n), path.join(fork, n));
+  const copied = new Date(Date.now() - 1.5 * 6e4);
+  fs.utimesSync(path.join(fork, 'agent-w1.jsonl'), copied, copied);
+  const forked = path.join(dir, 'sessions', '2.json');
+  fs.writeFileSync(forked, JSON.stringify({ pid: process.pid, sessionId: 'fork', startedAt: Date.now() - 6e4 }));
+  for (const [minutes, code] of [[30, 3], [1, 1]]) { starts('chat', minutes); assert.equal(ask({ id: 'w1' }).code, code, `the first chat opened ${minutes} min ago`); }
+  fs.rmSync(forked);
+  fs.rmSync(path.dirname(fork), { recursive: true });
+  // So is a part's subagent, or a review's: one message to it, which resumes it.
+  starts('chat', 1);
+  const seen = spawnSync(process.execPath, [script, 'subagent', 'w1', '--model', 'claude-sonnet-5-6', '--projects', projects], { encoding: 'utf8' });
+  assert.equal(seen.status, 4);
+  assert.match(JSON.parse(seen.stdout).problems[0], /its chat's process started again after its last line[^"]*send it one message/);
+  // A usage limit's words are kept: that is decided first.
+  launch('w1', [runs, { type: 'assistant', error: 'rate_limit', message: { id: 'x', model: '<synthetic>', content: [{ type: 'text', text: 'You hit your limit · resets 9pm' }] } }]);
+  assert.deepEqual([ask({ id: 'w1' }).code, ask({ id: 'w1' }).out.limit], [1, 'You hit your limit · resets 9pm']);
+  assert.match(ask({ id: 'w1' }).out.next, /a usage limit cut it: "After a cut" in subagent\.md/);
+});
+
+test('a subagent whose id the state lacks is looked for among the subagents launched since, before its call is made again (D-114)', () => {
+  const dir = tmpDir();
+  const at = '2026-12-27T10:00:00Z';
+  const state = (subagent, more = {}) => ({ run: 'plan-x', workerRunDir: 'C:/repo/.baton/runs/plan-x', parts: [{ id: 'A', subagentIds: ['old1'], subagent: { id: null, step: 'part', at, ...subagent } }, { id: 'B', subagentIds: ['old2'] }], ...more });
+  const file = path.join(dir, 'state.json');
+  const launch = (session, id, time, { at: project = 'C--repo', meta = { agentType: 'general-purpose', description: 'part A', spawnDepth: 1 } } = {}) => {
+    const folder = path.join(dir, 'projects', project, session, 'subagents');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(`${path.dirname(folder)}.jsonl`, '{}\n');
+    fs.writeFileSync(path.join(folder, `agent-${id}.jsonl`), jsonl([{ type: 'user', timestamp: time, message: { role: 'user', content: 'Do part A: read C:/repo/.baton/runs/plan-x/brief.md' } }]));
+    if (meta) fs.writeFileSync(path.join(folder, `agent-${id}.meta.json`), JSON.stringify(meta));
+  };
+  const calls = (s, { args = [], env = { CLAUDE_CODE_SESSION_ID: 'chat' } } = {}) => {
+    fs.writeFileSync(file, JSON.stringify(s));
+    const r = spawnSync(process.execPath, [script, 'calls', file, '--part', 'A', '--projects', path.join(dir, 'projects'), ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+    return { code: r.status, err: r.stderr, out: r.status === 0 ? JSON.parse(r.stdout) : null };
+  };
+  const ids = (r) => r.out.calls.map((c) => c.id);
+  // Launched before it, held by a part already, the pause worker's, one that a subagent started, or of another chat: none is the part's.
+  launch('chat', 'before', '2026-12-27T09:59:59Z');
+  launch('chat', 'old1', '2026-12-27T10:01:00Z');
+  launch('chat', 'old2', '2026-12-27T10:01:00Z');
+  launch('chat', 'worker', '2026-12-27T10:01:00Z', { meta: { agentType: 'baton:worker', spawnDepth: 1 } });
+  launch('chat', 'nested', '2026-12-27T10:01:00Z', { meta: { agentType: 'general-purpose', spawnDepth: 2, parentAgentId: 'old1' } });
+  launch('chat', 'nested2', '2026-12-27T10:01:00Z', { meta: { agentType: 'baton:reviewer', parentAgentId: 'old1' } });
+  launch('other', 'elsewhere', '2026-12-27T10:01:00Z');
+  const none = calls(state());
+  assert.deepEqual([none.code, ids(none)], [0, []]);
+  assert.match(none.out.next, /the call never went out, and is made now/);
+  // The one that went out, with no word of its kind needed, is not launched again; the latest goes first.
+  launch('chat', 'lost', '2026-12-27T10:00:00Z', { meta: null });
+  assert.deepEqual(ids(calls(state())), ['lost']);
+  assert.match(calls(state()).out.next, /its call went out: STATE "subagent": \{ "id": "lost" \}.*It is not made again/);
+  launch('chat', 'later', '2026-12-27T10:02:00Z', { at: 'C--repo--worktree' });
+  assert.deepEqual(ids(calls(state())), ['later', 'lost']);
+  assert.deepEqual(ids(calls(state(), { args: ['--session', 'other'], env: { CLAUDE_CODE_SESSION_ID: '' } })), ['elsewhere']);
+  // The pause worker's is never a part's.
+  assert.match(calls(state(), { args: ['--worker', 'x'] }).err, /unknown option --worker/);
+  // With its id there is nothing to look for; what cannot be looked at says so, and says «none» of nothing.
+  assert.match(calls(state({ id: 'a1' })).out.next, /the state has its id, a1/);
+  const bare = state();
+  delete bare.parts[0].subagent;
+  assert.match(calls(bare).err, /part A has no subagent in the state/);
+  assert.equal(calls(state(), { args: ['--projects', path.join(dir, 'no-such')] }).code, 2);
+  assert.match(calls(state(), { args: ['--session', 'nobody'] }).err, /no transcript of this chat, nobody/);
+  assert.match(calls(state(), { env: { CLAUDE_CODE_SESSION_ID: '' } }).err, /which chat is this\?/);
+  assert.equal(calls(state(), { args: ['--part', 'Z'] }).code, 2);
 });

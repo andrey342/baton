@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
+import { addRows } from '../decisions.mjs';
 import { ORDER, comparePresses, modelName, obsKind, observationsBlock, oldNames, personMessages, rebuild, report } from '../report.mjs';
 import { applyEvent } from '../state.mjs';
 
@@ -90,6 +91,45 @@ test('a reopening and its redelivery: the FIX in the cost, the header up to date
   assert.equal(still(l.read()), still(text));
 });
 
+test("each delivery leaves the run's line in the runs' spend.jsonl, one a run, and a report of a run at work leaves none (22, D-115)", () => {
+  const l = lab();
+  const file = path.join(path.dirname(l.runDir), 'spend.jsonl');
+  const lines = () => fs.readFileSync(file, 'utf8').trim().split('\n').map((x) => JSON.parse(x));
+  const rows = { size: 'M', implementer: { model: 'opus', effort: 'high' }, reviewer: { model: 'opus', effort: 'high' }, critic: null };
+  l.state.parts = l.state.parts.map((p, n) => ({ ...p, ...rows, startedAt: p.doneAt.replace(/T(\d\d):\d\d/, `T0${9 - n}:00`) }));
+  l.write('state.json', JSON.stringify({ ...l.state, status: 'running' }));
+  assert.equal(l.run().out.spend, undefined);
+  assert.equal(fs.existsSync(file), false);
+  l.write('state.json', JSON.stringify(l.state));
+  const { out } = l.run();
+  assert.deepEqual(lines(), [out.spend]);
+  assert.deepEqual([out.spend.run, out.spend.at, out.spend.weight, out.spend.restUsd > 0], ['demo', '2026-12-04T09:40:00Z', 21.6, true]);
+  assert.equal(out.spend.usd + out.spend.restUsd, out.total);
+  // The chat led another run later: its report rebuilt, this one keeps only what went before that one began.
+  const next = path.join(path.dirname(l.runDir), 'later');
+  fs.mkdirSync(next);
+  const other = (coordinator, startedAt) => fs.writeFileSync(path.join(next, 'state.json'), JSON.stringify({ version: 2, run: 'later', startedAt, coordinator }));
+  other({ sessionId: 'local_c' }, '2026-12-03T11:00:00Z'); // the chat's one message is of 12:00
+  l.run();
+  assert.deepEqual(lines().map((x) => [x.run, x.restUsd]), [['demo', 0]]);
+  other({ sessionId: 'local_other' }, '2026-12-03T11:00:00Z');
+  l.run();
+  assert.equal(lines()[0].restUsd, out.spend.restUsd);
+});
+
+test('an audit run by `claude -p` is shown apart, and a run with none has no such line (14, D-115)', () => {
+  const l = lab();
+  l.run();
+  assert.doesNotMatch(l.read(), /Audits by batches run by/);
+  l.state.parts[0].reviewerUsage.push({ round: 'r2', usd: 1.5, tokens: null, cli: true }, { round: 'a2', usd: 14.1, tokens: null, cli: true });
+  l.write('state.json', JSON.stringify(l.state));
+  assert.equal(l.run().code, 0);
+  const cost = inside(l.read(), 'cost');
+  assert.match(cost, /\*\*Rounds run by `claude -p`\*\*[^\n]* 15\.60 USD \(A r2, A a2\)/);
+  assert.match(cost, /\*\*Audits by batches run by `claude -p`\*\*[^\n]* 14\.10 USD \(A a2\)/);
+  assert.match(cost, /A: [^\n]*a2 14\.10 USD \(claude -p\)/);
+});
+
 test('each kind of `obs:` row is one line, with its count, its parts and an example (7, D-111)', () => {
   const l = lab();
   l.run();
@@ -103,6 +143,31 @@ test('each kind of `obs:` row is one line, with its count, its parts and an exam
   assert.deepEqual(observationsBlock(null, 'x'), ['None.']);
   const kinds = { "FIX-2's start_session refused in this turn": 'start_session', 'P3 started in a session of its own': 'part started', 'quiet wake, part P2 (reviewing)': 'quiet wake', 'turn end 2 in a row with no result; asked for the block': 'turn end with no result', '3 turn ends with its own work running; told to go on in the foreground': 'turn ends with its own work running', 'the stack was down': null };
   assert.deepEqual(Object.fromEntries(Object.keys(kinds).map((t) => [t, obsKind(t)])), kinds);
+});
+
+test('an `obs:` label in the Stop column counts as one in the Decision, in one table as decisions.mjs writes it (the round of 0.8)', () => {
+  const row = (part, stop, decision) => ({ part, stop, decision, why: 'w' });
+  const table = addRows(null, [
+    row('A', 'obs', 'obs: start_session refused in an automated turn'),
+    row('B', 'obs: start_session', 'refused; no live session of the run to take it'),
+    row('C', 'obs: start_session', 'obs: start_session refused again'),
+    row('A', 'obs: usage', 'all models 40 %, at the start of A'),
+    row('B', 'obs', 'usage: all models 41 %'),
+    row('B', 'obs: effort', 'the chat is at medium'),
+    row('B', 'obs: result-B.md taken from C:/notes', 'as it was'),
+    row(null, 'obs:', 'the stack was down'),
+    row('A', 'start', 'decided under delegation'),
+    row('A', 'observed', 'no observation'),
+  ], { now: '2026-12-27T10:00:00Z' });
+  assert.deepEqual(observationsBlock(table, 'd.md'), [
+    '- `obs: start_session` × 3 (parts A, B, C): refused in an automated turn',
+    '- `obs: usage` × 2 (parts A, B): all models 40 %, at the start of A',
+    '- `obs: effort` × 1 (part B): the chat is at medium',
+    '- `obs: file taken from the notes folder` × 1 (part B): as it was',
+    '- Other notes × 1: the stack was down',
+    '',
+    'The rows themselves: `d.md`',
+  ]);
 });
 
 test('the presses against the chat: a message with none is in the report by its time alone (7, D-111)', () => {
