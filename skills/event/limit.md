@@ -54,7 +54,7 @@ Read by the coordinator from `/baton:event` when the usage limit stopped a sessi
 
 ## Their words on the spend
 
-(22, D-115.) In the STATE of their turn. **The wait** below is a run that `check` paused: `paused.next` a part, and `paused.resumeAt` the reset in `spend.warnedAt.all`.
+(22, D-115.) In the STATE of their turn. **The wait** below is a run that `check` paused, its reset still ahead: `paused.next` a part, and `paused.resumeAt` the reset in `spend.warnedAt.all`.
 
 | They say | What it does |
 |---|---|
