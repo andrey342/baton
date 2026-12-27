@@ -4526,6 +4526,30 @@ test('a subagent has no inbox: what the session before it left unread goes in it
   assert.deepEqual(unread(put(work, { subagent: null })).toSend, { from: 1, to: 2 });
 });
 
+test('a subagent lost in a phase leaves unsaid what its prompt took, and only that: what the part attended before its done is not sent again (D-114, D-116)', () => {
+  const put = (state, fields) => applyEvent(state, { event: 'update', part: 'A', ...fields }, { now: NOW });
+  const unread = (state) => summary(state).inboxUnread?.[0];
+  // The part attended one entry; the second came in its final review, whose session is gone before reading it.
+  const done = applyEvent(put(runningState(), { inboxSent: 1 }), { ...END_A, inbox: 1 }, { now: NOW });
+  const phase = put(put(done, { set: { status: 'closing', 'closing.phase': 'review' }, inboxSent: 2 }), { parts: { A: { session: { name: 'baton-demo-final', id: null } } } });
+  const called = put(phase, { subagent: { step: 'review' } });
+  assert.deepEqual(unread(called).inPrompt, { from: 2, to: 2 });
+  const work = put(put(called, { subagent: { id: 'f1' } }), { subagent: { id: 'f1' } });
+  assert.deepEqual([partOf(work, 'A').inbox, partOf(work, 'A').subagent.read, unread(work)], [2, 1, undefined]);
+  assert.deepEqual(validateState(work, { now: new Date(NOW) }), []);
+  // Lost, twice: the one that takes the work gets the second entry each time, and never the first.
+  const again = put(work, { subagent: { step: 'review', gone: 'No agent f1' } });
+  assert.deepEqual(unread(again).inPrompt, { from: 2, to: 2 });
+  assert.deepEqual(unread(put(put(again, { subagent: { id: 'f2' } }), { subagent: { step: 'review', gone: 'No agent f2' } })).inPrompt, { from: 2, to: 2 });
+  // Given up: a session of the phase gets it as a message.
+  assert.deepEqual(unread(put(work, { subagent: null })).toSend, { from: 2, to: 2 });
+  // Its work decided, nothing is left to say; and one that took nothing in its prompt gives nothing back.
+  const next = put(work, { set: { 'closing.phase': 'deliver' }, subagent: { step: 'deliver' } });
+  assert.deepEqual([partOf(next, 'A').inbox, unread(next)], [2, undefined]);
+  const gone = put(put(next, { subagent: { id: 'd1' } }), { subagent: { step: 'deliver', gone: 'No agent d1' } });
+  assert.deepEqual([partOf(gone, 'A').inbox, unread(gone)], [2, undefined]);
+});
+
 test('a message with entries of the inbox that the app refuses is held with its mark taken back, and any word sends it (3, D-114, D-116)', () => {
   const put = (state, fields) => applyEvent(state, { event: 'update', part: 'A', ...fields }, { now: NOW });
   const sent = put(put(runningState(), { inboxSent: 2 }), { inbox: 0, inboxMessaged: 2, sent: 1 });

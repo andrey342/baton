@@ -1320,11 +1320,15 @@ function retireSession(part, before) {
  * What was said of the session a part lost is not its next one's (D-109, D-116): the counts of its silence, its raise
  * and what it attended of the inbox, which the next one reads from entry 1. A part already `done` keeps its raise and
  * `inbox`: the session of its delivery or its close takes its id, does no work of the part, and reads only what is
- * written after its start. So an entry that went to the one before it and that nobody attended is to send again.
+ * written after its start. So an entry that went to the one before it and that nobody attended is to send again; so too
+ * one that a lost subagent of the phase got in its prompt (`subagent.read`), and none of those before it.
  */
 function forgetSession(part) {
   for (const k of ['monitorWait', 'noBlock', 'inboxMessaged']) delete part[k];
-  if (part.status === 'done') return;
+  if (part.status === 'done') {
+    if (isCount(part.subagent?.read)) part.inbox = part.subagent.read;
+    return;
+  }
   delete part.inbox;
   if (isObj(part.implementer)) for (const k of ['raised', 'raiseOffered']) delete part.implementer[k];
 }
@@ -1977,8 +1981,8 @@ function atWorkPart(s, ev, field) {
 
 /** `subagent` in a part (1f, D-114): the background call of this chat that does it, or its phase's work, or null. */
 function checkSubagent(sub, label, errors) {
-  if (!isObj(sub) || (sub.id !== null && !isText(sub.id)) || typeof sub.step !== 'string' || !SUBAGENT_STEP_RE.test(sub.step) || typeof sub.at !== 'string' || !TIME_RE.test(sub.at)) {
-    errors.push(`${label}: { id, step, at }: the id the Agent call gave (null until it is written), what it does (${SUBAGENT_STEPS.join(', ')}; "steps <step>" for one of the close), and when it was launched, in UTC (D-114)`);
+  if (!isObj(sub) || (sub.id !== null && !isText(sub.id)) || typeof sub.step !== 'string' || !SUBAGENT_STEP_RE.test(sub.step) || typeof sub.at !== 'string' || !TIME_RE.test(sub.at) || (sub.read !== undefined && !isCount(sub.read))) {
+    errors.push(`${label}: { id, step, at }: the id the Agent call gave (null until it is written), what it does (${SUBAGENT_STEPS.join(', ')}; "steps <step>" for one of the close), and when it was launched, in UTC (D-114); the script adds "read", the last entry of the inbox attended before its prompt took the rest`);
   }
 }
 
@@ -2017,7 +2021,10 @@ function applySubagent(s, ev, now) {
   const { id } = part.subagent;
   // Kept for the cost of the part (usage.mjs), which holds those it started too.
   if (id !== null) part.subagentIds = [...new Set([...(part.subagentIds ?? []), id])];
-  if (id !== null && (part.inboxSent ?? 0) > (part.inbox ?? 0)) part.inbox = part.inboxSent;
+  if (id !== null && (part.inboxSent ?? 0) > (part.inbox ?? 0)) {
+    part.subagent.read = part.inbox ?? 0;
+    part.inbox = part.inboxSent;
+  }
 }
 
 /** What a subagent of this chat does for a part: the part whole, or the work of the phase that is on, by its message. */
