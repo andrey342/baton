@@ -90,13 +90,14 @@ export const WAKE_AFTER_RESET_MS = 5 * 60 * 1000;
 // The rows of 0.6 that are off until the person delegates them by name (D-99): a bet until their probe is measured.
 // Its third, `wake-cap`, is what every run does since 0.7.0 (D-112): a state that holds it is read, and it changes nothing.
 export const USAGE_LIMIT_WAKE = 'usage-limit-wake';
-// The wakes since the person's last word at which one push goes out (`quotaOf`, D-112).
-export const WAKE_PUSH_AT = 8;
 // Emptying a live session before it takes a part (L10, D-100): off in the same way.
 export const LIVE_SESSION_CLEAR = 'live-session-clear';
 // The person's word not to stop between parts (D-109): a start refused in an automated turn goes to a live
 // session before the card, which waits for a click. A delegation of every row (`*`) covers it: it is no bet.
 export const NEXT_PART = 'next-part';
+// A part, a delivery or a close with no session, done in subagents of this chat, in the background (1f, D-114). Never by
+// a delegation of every row: the yes to the table names it.
+export const SUBAGENT_IMPLEMENTER = 'subagent-implementer';
 // The rows the yes to a table carries (D-113), each with the scope it writes in `authority.delegated`; the scope of
 // `plan-pause` names the plan's own pauses. In the order the table says them.
 const PLAN_PAUSE = 'plan-pause';
@@ -104,7 +105,7 @@ export const YES_ROWS = {
   [NEXT_PART]: 'the run goes on from part to part without asking',
   [PLAN_PAUSE]: 'the pauses that ask no step of the person',
   'machine-environment': 'the recommended option of the machine check',
-  'subagent-implementer': 'a part the app starts no session for and no live session takes, run in this chat',
+  [SUBAGENT_IMPLEMENTER]: 'a part the app starts no session for and no live session takes, run in this chat',
   [USAGE_LIMIT_WAKE]: 'one wake when the usage limit resets',
 };
 // A turn end with the session's own Monitor at work (8, D-109) is silent up to here: the third in a row, or the
@@ -119,6 +120,12 @@ export const NO_BLOCK_MAX = 4;
 export const NO_BLOCK_MS = 5 * 60 * 1000;
 // And no second message under a minute after the last one, while the session runs (D-109).
 export const NO_BLOCK_GAP_MS = 60 * 1000;
+// The sessions kept open ahead of the part at work, unless the profile says another number (1a, D-114): with that part's
+// and this chat they are the six live processes the app's log once gave as its cap.
+export const OPEN_AHEAD = 4;
+// What one background call of this chat does: its first word, and with it which one of several (`audit api-b2`, `steps qaMatrix`).
+export const SUBAGENT_STEPS = ['work', 'review', 'critic', 'fix', 'audit', 'deliver', 'local-ci', 'steps', 'close'];
+const SUBAGENT_STEP_RE = new RegExp(`^(?:${SUBAGENT_STEPS.join('|')})(?: [\\w.-]{1,40})?$`);
 // start_session, the card, a message to a live session of the run, create_session, the implementer
 // as a subagent (D-81), or a start the app refused.
 export const TRACE_STARTS = ['start_session', 'card', 'message', 'create_session', 'subagent', 'refused'];
@@ -143,8 +150,8 @@ const SESSION_NAME_MAX = 24;
 // `openQuestions` and `sheetReview` are answered only through `answers`, and a part's `prep` steps
 // are done only through `prepStep` (D-83), so an answer or a step always carries the person's words.
 // The close's steps move only through `closeStep` (D-94), one at a time and in order.
-const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'proposal.yesIncludes', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades', 'chatBelowDue']);
-const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait', 'noBlock']);
+const PROTECTED = new Set(['version', 'updatedAt', 'presses', 'coordinatorEvents', 'messagesSinceUser', 'wakesSinceUser', 'lastSentAt', 'proposal.approvedAt', 'proposal.words', 'proposal.yesIncludes', 'coordinators', 'coordinator', 'parts', 'reopens', 'addendum', 'openQuestions', 'sheetReview', 'closing.steps', 'resources', 'locks', 'pluginVersion', 'upgrades', 'chatBelowDue', 'newerSeen']);
+const PART_PROTECTED = new Set(['id', 'supervisorDecisions', 'rows', 'startedAt', 'doneAt', 'verified', 'retries', 'added', 'replacedSessions', 'prep', 'reviewerUsage', 'criticReviewRounds', 'criticSkipped', 'inventory', 'batches', 'monitorWait', 'noBlock', 'subagent', 'subagentIds']);
 
 export class StateError extends Error {
   constructor(message, errors = []) {
@@ -669,9 +676,6 @@ export function rowDelegated(state, row) {
   return Array.isArray(a.delegated) && a.delegated.some((d) => isObj(d) && d.row === row);
 }
 
-/** Whether the person's word lets the run go on without stopping between parts (`next-part`, D-109), by its row or with every row. */
-export const nextPartDelegated = (state) => rowDelegated(state, NEXT_PART) || (isObj(state.authority) && Array.isArray(state.authority.delegated) && state.authority.delegated.some((d) => isObj(d) && d.row === '*'));
-
 /**
  * The pauses of these parts whose text asks no step of the person, each by what it goes before: a part, or an item inside one.
  * From 0.8 a null says so; a step left out says nothing, and its pause is asked (D-113).
@@ -952,12 +956,9 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
   if (v05 && (!isCount(state.criticRoundLimit) || state.criticRoundLimit === 0)) errors.push('criticRoundLimit: a 0.5 state holds the Critic\'s round limit, a count from 1 (the plan\'s criticRounds=, else the profile\'s, else 3)');
   // A part's review rounds (L15, D-90): the plan's reviewRounds=, else the profile's, else 3.
   if (v05 && (!isCount(state.reviewRounds) || state.reviewRounds === 0)) errors.push('reviewRounds: a 0.5 state holds a part\'s review rounds, a count from 1 (the plan\'s reviewRounds=, else the profile\'s, else 3; D-90)');
-  // The sessions the launch opens ahead (40, D-92): 0 (the default) opens none. Each costs a message and a
-  // wake more than a plain start (its start at the launch and its waiting turn), so with one turn end per
-  // part the k-th of them starts at 1 + n + k messages: the n-th stays below the hold at 9 only up to 3
-  // (review-7-r1, F-01). A per-plan run has one session.
+  // The sessions kept open ahead of the part at work (40, D-92): 0 opens none. A per-plan run has one session.
   if (state.openAhead !== undefined && state.openAhead !== null) {
-    if (!isCount(state.openAhead) || state.openAhead > 3) errors.push('openAhead: the sessions the launch opens ahead, a count from 0 to 3 (with more, the quota would hold the start message of a part opened ahead: 1 + 2n messages for the last of them, against the hold at 9; D-92)');
+    if (!isCount(state.openAhead)) errors.push('openAhead: the sessions kept open ahead of the part at work, a count; 0 opens none (the profile\'s openAhead, else 4; D-92, D-114)');
     else if (state.openAhead > 0 && state.sessions === 'per-plan') errors.push('openAhead: a per-plan run has one session for the plan, so it opens none ahead (0; D-92)');
   }
   // The repos the `snapshot` hook records (L15, D-90): the plan's snapshot=, or null for its default,
@@ -1043,6 +1044,8 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
       if (!Array.isArray(part.replacedSessions) || !part.replacedSessions.every((x) => typeof x === 'string' && x)) errors.push(`${label}.replacedSessions: must be a list of session ids`);
       else if (part.replacedSessions.includes(sessionIdOf(part))) errors.push(`${label}.session.id: a session this chat replaced is never the part's again (replacedSessions, D-81)`);
     }
+    if (part.subagent !== undefined && part.subagent !== null) checkSubagent(part.subagent, `${label}.subagent`, errors);
+    if (part.subagentIds !== undefined && (!Array.isArray(part.subagentIds) || !part.subagentIds.every(isText))) errors.push(`${label}.subagentIds: the ids of the part's subagents, a list the script keeps (D-114)`);
     const wait = part.monitorWait;
     if (wait !== undefined && wait !== null && (!isObj(wait) || !isCount(wait.n) || ['since', 'askedAt'].some((k) => wait[k] !== null && (typeof wait[k] !== 'string' || !TIME_RE.test(wait[k]))))) errors.push(`${label}.monitorWait: { n, since, askedAt }, the turn ends in a row with the session's own Monitor at work, when the first came and when the message went out, each null or in UTC (D-109)`);
     const miss = part.noBlock;
@@ -1116,8 +1119,6 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     }
   }
   checkScheduledWake(state, errors);
-  // The wake count the last push past the cap was sent at (L7, D-99), null with none since the person's word.
-  if (state.wakePushedAt !== undefined && state.wakePushedAt !== null && !isCount(state.wakePushedAt)) errors.push('wakePushedAt: the wake count the last push was sent at, or null');
   checkUpgrades(state, errors);
   if (state.status === 'closing') {
     const notDone = state.parts.find((p) => isObj(p) && p.id === state.current && p.status !== 'done');
@@ -1237,8 +1238,6 @@ function addPress(state, what, now, turn = null) {
 function personSpoke(state, what, now, turn = null) {
   state.messagesSinceUser = 0;
   state.wakesSinceUser = 0;
-  state.warnedAt8 = null;
-  if (state.wakePushedAt !== undefined) state.wakePushedAt = null;
   addPress(state, what, now, turn);
 }
 
@@ -1451,9 +1450,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (s.reviewRounds === undefined || s.reviewRounds === null) s.reviewRounds = 3;
     // The repos the snapshot hook records (L15, D-90): the plan's snapshot=, else null (its default).
     if (s.snapshotRepos === undefined) s.snapshotRepos = null;
-    // The sessions the launch opens ahead (40, D-92): what the proposal settled (the profile's openAhead, or the
-    // parts above the chat's effort, D-109), else 0, which opens none.
-    if (s.openAhead === undefined || s.openAhead === null) s.openAhead = 0;
+    // The sessions kept open ahead (40, D-92): the profile's openAhead, which the proposal writes, else 4 (D-114); none
+    // in a per-plan run, which has one session.
+    if (s.openAhead === undefined || s.openAhead === null) s.openAhead = OPEN_AHEAD;
     // The pause worker's row (L10, D-89) is the table's recommendation, always in the proposal (D-97): the validation refuses a propose without it.
     // The Terminal tabs this chat opens (L10, D-87): none before the launch.
     if (!Array.isArray(s.tabs)) s.tabs = [];
@@ -1462,9 +1461,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     s.locks = {};
     s.messagesSinceUser = 0;
     s.wakesSinceUser = 0;
-    s.warnedAt8 = null;
-    // The push past the wake cap (L7, D-99) and the usage limit's scheduled wake (L2, D-99): none yet.
-    s.wakePushedAt = null;
+    // The usage limit's scheduled wake (L2, D-99): none yet.
     s.scheduledWake = null;
     s.lastSentAt = null;
     // The version of the plugin that proposes the run, from its plugin.json, beside the schema's `version`,
@@ -1547,8 +1544,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     // A part whose session starts after this event gets its `startedAt` from the `session` event (D-86).
     // A `next` that names another start (`start_session`, `card`, `create_session`: a replacement of a
     // session that is gone) sets nothing, though the part still holds the old id (critic-1-r1, F-01).
-    // A start by message goes out only when this event counts its message (`sent` ≥ 1): a start held
-    // for the quota counts none, and its `startedAt` waits for «Continuar» (review-1-r5, F-01).
+    // A start by message goes out only when this event counts its message (`sent` ≥ 1): one the app refused
+    // counts none, and its `startedAt` waits until it goes (review-1-r5, F-01).
     const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
     const counted = Number.isInteger(ev.sent) && ev.sent > 0;
     const byMessage = counted && (start === 'message' || (start === null && sessionIdOf(part) !== null));
@@ -1562,6 +1559,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     const part = findPart(s, ev.part, 'session');
     const given = ev.session;
     if (!isObj(given) || !('id' in given)) throw new StateError('"session" needs "session": { id, name, transcript }');
+    const byChat = (s.sessions === 'per-plan' ? s.parts : [part]).find((p) => isObj(p.subagent));
+    if (given.id && byChat) throw new StateError(`part ${byChat.id} is at work in a subagent of this chat ("subagent": step "${byChat.subagent.step}", id ${byChat.subagent.id ?? 'not written yet'}), and two on one part would commit on the same branch: no session takes it while that field is set. After a cut, its id gets a message ("After a cut" in ${PLUGIN}/skills/event/subagent.md); once it has ended, and nothing of it follows, "subagent": null in an event before this one`);
     // A session this chat started reads this chat's effort, the ceiling of the start, in that same turn (2c, D-103).
     // The `session` that clears a lost session's id before its replacement starts has started nothing yet.
     const how = isObj(ev.trace) ? ev.trace.start : null;
@@ -1661,6 +1660,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     Object.assign(part, checks);
     delete part.monitorWait;
     delete part.noBlock;
+    delete part.subagent;
     part.status = 'done';
     part.endSha = ev.endSha;
     part.rounds = ev.rounds;
@@ -1764,6 +1764,8 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
       else throw new StateError(`"push" needs a list at "${k}"`);
     }
   }
+  // A table with one session for the plan opens none ahead, whatever the profile says (D-114).
+  if (['propose', 'revise'].includes(ev.event) && s.sessions === 'per-plan') s.openAhead = 0;
   takeOutDeclined(s);
   // Last, with the rows, the pauses and the delegations as this event leaves them (D-113).
   const table = openTable(s);
@@ -1777,6 +1779,9 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   applyCi(state, s, ev, now);
   // After `set`, so one event can put the run in `closing` with phase "steps" and start a step (D-94).
   if (ev.closeStep !== undefined) applyCloseStep(s, ev.closeStep, now);
+  if (ev.subagent !== undefined) applySubagent(s, ev, now);
+  // A phase that ended leaves nothing of it at work in the part that did it.
+  if (s.version === 2 && Array.isArray(s.parts) && !phaseOn(s)) for (const p of s.parts) if (isObj(p) && p.status === 'done') delete p.subagent;
   // What the person's merge leaves without an answer is said, not closed over (D-111).
   if (s.closedAt && !state?.closedAt && s.status === 'delivered') {
     const ci = [...new Set(['red', 'pending'].flatMap((k) => ciList(s, k)))];
@@ -1865,6 +1870,44 @@ function atWorkPart(s, ev, field) {
   const part = findPart(s, ev.part, `"${field}"`);
   if (!['working', 'paused'].includes(part.status) && !(part.id === s.current && phaseOn(s)) && !(field === 'noBlock' && openedAhead(part))) throw new StateError(`"${field}" is a turn end of a part at work, or of a phase's; part ${part.id} is "${part.status}" ("Turn ends that need no reads" in /baton:event)`);
   return part;
+}
+
+/** `subagent` in a part (1f, D-114): the background call of this chat that does its step, or null. */
+function checkSubagent(sub, label, errors) {
+  if (!isObj(sub) || (sub.id !== null && !isText(sub.id)) || typeof sub.step !== 'string' || !SUBAGENT_STEP_RE.test(sub.step) || !isCount(sub.round) || sub.round === 0 || typeof sub.at !== 'string' || !TIME_RE.test(sub.at)) {
+    errors.push(`${label}: { id, step, round, at }: the id the Agent call gave (null until it is written), the step (${SUBAGENT_STEPS.join(', ')}, with one more word when it is one of several), its round from 1, and when it was launched, in UTC (D-114)`);
+  }
+}
+
+/**
+ * `subagent`, with `part` (1f, D-114): the step of a part, or of the phase its last one does, that a background call of
+ * this chat runs. `{ step, round }` goes before the call, and leaves `id` null; `{ id }` after it, with the id the call
+ * gave; `null` when it ended and nothing follows. A cut between the two leaves a null `id`, which says to look whether
+ * the call went out. The next step replaces one that ended; the same step again, over an id, needs `gone`, the app's
+ * words that it does not know that id: two at once would commit on the same branch.
+ */
+function applySubagent(s, ev, now) {
+  const part = findPart(s, ev.part, 'subagent');
+  const [given, at] = [ev.subagent, isObj(part.subagent) ? part.subagent : null];
+  if (given === null) { delete part.subagent; return; }
+  if (!isObj(given)) throw new StateError('"subagent" is { "step", "round" } before the Agent call, { "id" } after it, or null when it ended and nothing follows ("One step" in subagent.md)');
+  if (given.step === undefined) {
+    if (!isText(given.id)) throw new StateError('"subagent": { "id" } is the id the Agent call gave, as text');
+    if (!at) throw new StateError(`part ${part.id} has no step in a subagent: "subagent": { "step", "round" } goes before the Agent call, and its "id" after it`);
+    if (at.id !== null && at.id !== given.id) throw new StateError(`part ${part.id} already has the subagent ${at.id} on "${at.step}", and never two at once: its next step, once this one ended, is written with "step" first`);
+    at.id = given.id;
+  } else {
+    const round = given.round ?? 1;
+    const closing = part.status === 'done';
+    if (closing ? !(phaseOn(s) && part.id === s.current) : !['working', 'paused'].includes(part.status)) throw new StateError(`part ${part.id} is "${part.status}": a step in a subagent is of a part at work (its "next" goes first), or of the phase ("closing.phase") that the last part done does`);
+    if (!closing && sessionIdOf(part) !== null) throw new StateError(`part ${part.id} has its session (${sessionIdOf(part)}), and two on one part would commit on the same branch: a session that is gone is cleared first, "session" event with "session": { "name", "id": null }`);
+    if (at && at.id !== null && at.step === given.step && at.round === round && !isText(given.gone)) throw new StateError(`part ${part.id} already has the subagent ${at.id} on "${at.step}", round ${at.round}: a message to that id resumes it, at work or ended. Only when the app says that it does not exist does another take the step, with "gone": "<the app's words>"`);
+    part.subagent = { id: given.id ?? null, step: given.step, round, at: now };
+    if (!closing && !part.startedAt) part.startedAt = now;
+  }
+  const { id } = part.subagent;
+  // Kept for the cost of the part (usage.mjs), and so that a second notice of one that ended is known.
+  if (id !== null) part.subagentIds = [...new Set([...(part.subagentIds ?? []), id])];
 }
 
 /** A part not started whose session was opened ahead (D-92). */
@@ -2370,8 +2413,6 @@ function applyUpgrade(s, ev, now, loaded) {
   }
   s.upgrades = [...(Array.isArray(s.upgrades) ? s.upgrades : []), { at: now, from, to: loaded, by: ev.by, ...lists }];
   s.pluginVersion = loaded;
-  // Until 0.7.0 the wakes' warning wrote `warnedAt8` too, and the messages' own would never come (D-112).
-  if ((s.messagesSinceUser ?? 0) < 8) s.warnedAt8 = null;
 }
 
 /**
@@ -2485,24 +2526,9 @@ function applyReopen(s, ev, now) {
 }
 
 /**
- * The quota after a write (D10). The messages: `warn` at 8 once (`warnedAt8`) and `hold` at 9, since the app's
- * 10 is measured (D-33). The wakes never hold: the app has had no cap on them since Claude Code 2.1.341 (D-112).
- * `push` from 8 on, once per word of the person (`wakePushedAt`): it says that a run gone quiet, on an older
- * Claude Code, goes on with «sigue». Said again it adds nothing: r0's 29 wakes were five pushes in 3 h 48, all well.
- * It says «goes on», so it waits while the run does not: paused, over, or with a question, whose push is its own.
+ * What the coordinator needs back after a write: the status and the counts (D10). baton has no cap of its own on the
+ * messages or the wakes (D-114): the app took 21 in one turn, and what stops one is its refusal, `waiting.kind: "quota"`.
  */
-export function quotaOf(state) {
-  const msgs = state.messagesSinceUser ?? 0;
-  const wakes = state.wakesSinceUser ?? 0;
-  if (msgs >= 9) return 'hold';
-  const goesOn = ['running', 'reopened', 'closing'].includes(state.status) && !isObj(state.waiting);
-  const push = goesOn && wakes >= WAKE_PUSH_AT && !isCount(state.wakePushedAt);
-  // Both due in the same write: one push carries both, so neither is lost (critic-3-r1, F-02).
-  if (msgs === 8 && !state.warnedAt8) return push ? 'warn+push' : 'warn';
-  return push ? 'push' : null;
-}
-
-/** What the coordinator needs back after a write: the status and the quota (D10). */
 export function summary(state, { pluginVersion = loadedPluginVersion(), at = Date.now(), noBlockOfPart = null } = {}) {
   const msgs = state.messagesSinceUser ?? 0;
   // The plugin that runs this script is not the one the state names (L11, D-101): baton was updated with the
@@ -2511,7 +2537,6 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
   // A run of 0.2 (version 1) is never written in another version (review-5-r1, critic-5-r1 notes): no upgrade there.
   const upgrade = state.version === 2 && pluginVersion && stored !== pluginVersion ? { state: stored, loaded: pluginVersion } : null;
   const wakes = state.wakesSinceUser ?? 0;
-  const quota = quotaOf(state);
   const current = (state.parts || []).find((p) => p.id === state.current);
   // The part this event counted, then the current one, then one opened ahead; a quiet one only for its own turn end.
   const asking = [(state.parts || []).find((p) => p.id === noBlockOfPart), current, ...(state.parts || []).filter(openedAhead)]
@@ -2523,7 +2548,6 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     current: state.current ?? null,
     messagesSinceUser: msgs,
     wakesSinceUser: wakes,
-    quota,
     ...(isObj(state.scheduledWake) && state.scheduledWake.status === 'scheduled' ? { scheduledWake: { id: state.scheduledWake.id, wakeAt: state.scheduledWake.wakeAt } } : {}),
     part: current ? { id: current.id, status: current.status, supervisorDecisions: current.supervisorDecisions, rows: current.rows } : null,
     updatedAt: state.updatedAt,
@@ -2572,10 +2596,8 @@ const askSet = (state, wait) => (state.status === 'paused'
 /** The escalation of a session's silence, with the exact wait (D-109). */
 const escalateSilence = (state, id, says) => `send no other. Escalate, with the session's link, its last words and the buttons «Start a new session for ${id}» / «I'll look at it» ("A part stopped without a result" in ${PLUGIN}/skills/event/stops.md), in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "blocked", "part": "${id}", "noResult": true, "question": "Part ${id}'s session ${says} without a result. Start a new session for it, or will you look at it?", "push": "$now" }`)}, the question in the conversation's language.`;
 
-/** A message to the part's session or, with the quota at its hold, the wait that holds it ("The message quota" in /baton:event). */
-const sendOrHold = (state, id, message, row) => (quotaOf(state) === 'hold'
-  ? `the message to the part's session is held, since the quota is at its hold ("The message quota" in /baton:event): send nothing. Escalate, in a STATE with no "wake" (this turn end is counted) and one decisions.md row, the escalation's, in place of the quiet one: ${askSet(state, `{ "kind": "quota", "part": "${id}", "held": "<the message below, whole>", "question": "Nine messages since your last word: the app needs one from you to let baton go on.", "push": "$now" }`)}, with the button «Continuar». The message: "${message}"`
-  : `in this turn, SendMessage to the part's session: "${message}" With it, STATE "update" with "part": "${id}", "sent": 1, "rows": 1 and no "wake" (this turn end is counted), and one decisions.md row, in place of the quiet one: "obs: ${row}".`);
+/** The message a turn end asks for, and what is written with it. */
+const sendNow = (part, message, row) => `in this turn, SendMessage to ${part.subagent?.id ? `the subagent that does this step (${part.subagent.id})` : 'the part\'s session'}: "${message}" With it, STATE "update" with "part": "${part.id}", "sent": 1, "rows": 1 and no "wake" (this turn end is counted), and one decisions.md row, in place of the quiet one: "obs: ${row}".`;
 
 /** `delivery.localCi`'s list of repos, `red` or `pending`; a state from before the lists has the pending ones in `checks`. */
 function ciList(state, what) {
@@ -2638,7 +2660,7 @@ function monitorWaitOf(state, part, at) {
   const w = part.monitorWait;
   const asked = silenceAsked(state) === part.id;
   const due = monitorWaitOver(w, at);
-  const other = due && (Boolean(w.askedAt) || quotaOf(state) === 'hold') && otherWait(state);
+  const other = due && Boolean(w.askedAt) && otherWait(state);
   const over = due && !asked && !other;
   const minutes = MONITOR_WAIT_MS / 60000;
   return {
@@ -2653,12 +2675,12 @@ function monitorWaitOf(state, part, at) {
         ? `work of the session's own runs: answer and escalate nothing. The silence ends at ${w.askedAt ? '' : `the turn end ${MONITOR_WAIT_MAX} in a row, or at `}the first ${minutes} minutes after "since".`
       : w.askedAt
         ? `${minutes} minutes of that line since "since", and the message to go on in the foreground went out already ("askedAt"): ${escalateSilence(state, part.id, `has said for ${minutes} minutes that its own work still runs,`)}`
-        : `the silence is over: ${sendOrHold(state, part.id, `baton · part ${part.id}: go on, in the foreground: wait for that work inside your turn, with a command that blocks until it ends, never with the turn ended (rule 9 of implementer.md), and end with your baton-result block.`, `${w.n} turn ends with its own work running; told to go on in the foreground`)}`,
+        : `the silence is over: ${sendNow(part, `baton · part ${part.id}: go on, in the foreground: wait for that work inside your turn, with a command that blocks until it ends, never with the turn ended (rule 9 of implementer.md), and end with your baton-result block.`, `${w.n} turn ends with its own work running; told to go on in the foreground`)}`,
   };
 }
 
-/** Whether a turn end with no result sends nothing: the person was asked already, or, past the limit, is asked something else, or its part, opened ahead, has its start message still to come. The quota's hold is a limit too. */
-const noBlockQuiet = (state, part, at) => silenceAsked(state) === part.id || ((openedAhead(part) || otherWait(state)) && (noBlockOver(part.noBlock, at) || quotaOf(state) === 'hold'));
+/** Whether a turn end with no result sends nothing: the person was asked already, or, past the limit, is asked something else, or its part, opened ahead, has its start message still to come. */
+const noBlockQuiet = (state, part, at) => silenceAsked(state) === part.id || ((openedAhead(part) || otherWait(state)) && noBlockOver(part.noBlock, at));
 
 /** What about half of 159 real turn ends with no block were (D-109). */
 const REVIEWER_OUT = 'If a reviewer or a Critic of yours has not given its verdict yet, that block is the one with `status: reviewing`.';
@@ -2682,7 +2704,7 @@ function noBlockOf(state, part, at) {
         ? `${w.asked} message(s) sent to a session opened ahead, whose part has not started: send nothing and escalate nothing, since nothing waits on it. The quiet row of "Turn ends that need no reads" in /baton:event; its start message opens its next turn, and the count starts again there.`
       : over
         ? `${w.n} turn ends in a row with no result, and it was asked for one, the first time at ${w.askedAt}: ${escalateSilence(state, part.id, `has ended ${w.n} turns in a row`)}`
-        : `${recent ? `the last message went out under a minute ago, so this may be the end of a turn that had not read it. Call get_session for that session. With "isRunning": true, send nothing: the quiet row of "Turn ends that need no reads" in /baton:event, and no more. Idle, it stopped after that message: ` : ''}${sendOrHold(state, part.id, `baton · part ${part.id}: end your turn with the baton-result block and save it as \`<the result file's name>\`. ${line}`, `turn end ${w.n} in a row with no result; asked for the block`)}`,
+        : `${recent ? `the last message went out under a minute ago, so this may be the end of a turn that had not read it. Call get_session for that session. With "isRunning": true, send nothing: the quiet row of "Turn ends that need no reads" in /baton:event, and no more. Idle, it stopped after that message: ` : ''}${sendNow(part, /^(?:review|critic|audit)\b/.test(part.subagent?.step) ? `baton · part ${part.id}: your answer came without its review. Give it whole, from its \`Verdict:\` line on.` : `baton · part ${part.id}: end your turn with the baton-result block and save it as \`<the result file's name>\`. ${line}`, `turn end ${w.n} in a row with no result; asked for the block`)}`,
   };
 }
 
@@ -2736,7 +2758,7 @@ function startsPartOf(ev, partId) {
   if (!isObj(ev) || ev.part !== partId) return false;
   const start = isObj(ev.trace) ? (ev.trace.start ?? null) : null;
   if (start === 'refused') return false;
-  if (start === 'subagent') return true;
+  if (start === 'subagent' || isText(ev.subagent?.step)) return true;
   if (ev.event === 'session') return isObj(ev.session) && Boolean(ev.session.id);
   return ev.event === 'next' && start === 'message' && Number.isInteger(ev.sent) && ev.sent > 0;
 }
@@ -2760,34 +2782,41 @@ function closingStart(state, partId) {
 /** Whether these events come from a turn of the person: their word in it, or the origin its trace gives. */
 const personTurn = (events) => events.some((ev) => isObj(ev) && (ev.person !== undefined || ev.trace?.origin === 'person'));
 
-// The chain of a start the app refused (D-81), in the order its section gives it and with its numbers: (1) is the
-// start itself. With `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing.
-// With `next-part` delegated and nobody in the turn, (3) goes before (2) (D-109): a card the app takes waits for a click.
-function startChainSteps(state, partId, events) {
+// The chain of a part with no session (D-81; its order, D-114), with the numbers of its section: (1) is the start itself.
+// `below` is this chat's effort when it is under the part's: then (1) is not tried, since the app would refuse it. With
+// `closing` (closingStart) no part starts: the session is the done part's, and the run stays closing. With
+// `subagent-implementer` in the yes nothing waits for a click: (3) ends the chain, and (4) is of a run without it.
+function startChainSteps(state, partId, events, below = null) {
   const part = partId ?? '<part>';
   const closing = closingStart(state, partId);
   const what = closing ? 'work' : 'part';
-  const automated = !personTurn(events);
   const { row, start } = effortsOf(state.parts.find((p) => p.id === partId));
-  const liveFirst = automated && nextPartDelegated(state);
-  const steps = [
+  const session = closing
+    ? `the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat's { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" } (a question of another part keeps its "status" and its "waiting")`
+    : 'the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat\'s { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting for this start, "set" { "status": "running", "waiting": null }';
+  const inChat = rowDelegated(state, SUBAGENT_IMPLEMENTER);
+  return [
     (state.status === 'paused' ? 'The run is still "paused": the "set" of the step that is taken also carries "paused": null, with the rest of step 3 of "Resuming a paused run" in PLUGIN/skills/event/resume.md. '.replace('PLUGIN', PLUGIN) : '')
       + (closing ? `The session has not started: it is the one for the work of "closing.phase": "${closing.phase}" ("A session for the close's work" in ${PLUGIN}/skills/event/start.md). Part ${part} stays "done", the session that takes the work becomes its session, and "closing.phase" stays as it is.` : `Part ${part} has not started.`)
-      + ` What is left of "When the app will not start it" in ${PLUGIN}/skills/event/start.md, in this order and in this turn. When this turn already tried the card and each session, only the wait of (4) is left, and nothing once it is written.${liveFirst ? ' (3) goes before (2) here: the person asked the run not to stop ("next-part" is delegated) and no one is in this turn, so the card, which waits for a click, is only for when no session takes it.' : ''} This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each wait below carries its own):`,
-    `(2) the card, ${liveFirst ? 'only when no session took it, and ' : ''}unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card;`,
-    `(3) a live session of the run takes the ${what}, the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row${start !== row ? ` (its effort ${start}, as the person let it go)` : ''}, never above this chat: set_session_effort when its effort differs, and set_session_model only when its model does (another version of the alias the row names is no difference), to this chat\'s own model id or a cheaper family alone (any other asks the person, and the run waits), each with ${LABEL}. Then get_session again: one still above the row in model or effort does not take the ${what}, so try the next; one below it does.`
+      + (below ? ` (1) is not tried: this chat is at ${below}, below the ${start} the ${what} starts at, and the app starts no session above its chat.` : '')
+      + ` What is left of "When the app will not start it" in ${PLUGIN}/skills/event/start.md, in this order and in this turn. This chain goes before the archives (a session that takes the ${what} is no longer due) and before a push asked in this same output (each step below carries its own):`,
+    `(2) a live session of the run at the row takes the ${what}: the first of "sessions" whose get_session qualifies (not archived, not running, not needs_input, started by this chat). First, in a message of its own, set it to ${closing ? `part ${part}'s` : "the part's"} approved implementer row${start !== row ? ` (its effort ${start}, as the person let it go)` : ''} where it differs: set_session_effort, and set_session_model only when its model does (another version of the alias the row names is no difference), each with ${LABEL}, and neither above this chat (the effort up to its own, the model its own id or a cheaper family): for any other the app waits for a click with this turn open. Then get_session again: one that is not at the row in model and effort does not take the ${what} here.`
       + (rowDelegated(state, LIVE_SESSION_CLEAR) ? (closing ? CLEAR_FOR_CLOSING : CLEAR_FOR_PART) : '')
-      + (closing
-        ? ` Then the message the refused session would have started with, saying that its result file goes under part ${part}'s id, and a "session" event for part ${part} with that session's id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat's { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" }, "set" { "status": "closing", "waiting": null }, never "running", and "push" { "closing.sessions": "<that session's id>" } (a question of another part keeps its "status" and its "waiting");`
-        : ' Then the message that starts the part, and a "session" event for the part with that session\'s id and name, "actual": { "model", "effort" } from that get_session, "coordinator": this chat\'s { "sessionId", "model", "effort" } from get_session, "sent": 1, "trace": { "start": "message" } and, when the run was waiting for this start, "set" { "status": "running", "waiting": null };')
-      + ` with it, set_session_title to "baton · <plan title> · ${closing ? '<final, ci, steps or close>' : part}" when the session's label says "(title set by an agent)";`,
-    `(4) only with the card refused and no session left to take it, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": null, "push": "$now" } }, with a push notification.`,
+      + ` Then ${session}; with it, set_session_title to "baton · <plan title> · ${closing ? '<final, ci, steps or close>' : part}" when the session's label says "(title set by an agent)";`,
+    ...(inChat ? [
+      `(3) no session at the row: the ${what} is done in a subagent of this chat, in the background, as the yes that names "subagent-implementer" covers ("One step" in ${PLUGIN}/skills/event/subagent.md). STATE "update" with "part": "${part}", "subagent": { "step": "${closing ? '<the first step of that phase>' : 'work'}", "round": 1 }, "trace": { "start": "subagent" } and, when the run was waiting for this start, "set" { "status": "${closing ? 'closing' : 'running'}", "waiting": null }; then the Agent call with "run_in_background": true; then "subagent": { "id": "<the id it gave>" }; and a push notification that says the ${what} is done in this chat and that nothing is asked of the person. No card, no question, and no start below the row.`,
+    ] : [
+      `(4) no session at the row, and no yes for a subagent ("subagent-implementer"), each only when the one before it does not go: `
+        + (below ? `(a) start_session at this chat's effort, ${below}, written as any start, whose raise is offered later; ` : '')
+        + `${below ? '(b)' : '(a)'} the live session, though below the row, set as near to it as (2) lets, and started the same way; `
+        + `${below ? '(c)' : '(b)'} the card, unless the app refused the card itself: start_session with "initiation": "own_initiative"; a refused start_session says nothing of the card. Taken: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": "<the card's task_id>", "push": "$now" } }, with a push notification that the ${closing ? 'session' : 'part'} starts with one click on its card; `
+        + `${below ? '(d)' : '(c)'} with the card refused too, wait for the person: "set" { "status": "waiting", "waiting": { "kind": "start", "part": "${part}", "taskId": null, "push": "$now" } }, with a push notification. When this turn already tried the card and each session, only this wait is left, and nothing once it is written.`,
+    ]),
   ];
-  return liveFirst ? [steps[0], steps[2], steps[1], steps[3]] : steps;
 }
 
 /**
- * The live sessions that may take a part (step 3 of the chain): the session of each part done, the
+ * The live sessions that may take a part (step 2 of the chain): the session of each part done, the
  * last done first, that the state does not know as archived or replaced, and never a `-final` or
  * `-close` one (0.6.0's words). A `-ci` or `-steps` one may take a part, a close step's FIX above all (D-104). Its
  * get_session decides.
@@ -2808,16 +2837,32 @@ function liveCandidates(state) {
 }
 
 /**
+ * The start that this chat cannot ask for at the part's effort (1f, D-114): the current part at work, or the phase's, has no
+ * session yet, and this chat's effort, as the state has it after these events, is below what it starts at. Null otherwise.
+ */
+function startBelowChat(state) {
+  const part = GOES_ON.includes(state.status) ? state.parts.find((p) => p.id === state.current) : null;
+  if (!part || sessionIdOf(part) !== null || isObj(part.subagent)) return null;
+  // One that ran with no session of its own in 0.7 (a subagent, in the foreground) has its start and no `session`.
+  if (phaseOn(state) ? !isObj(part.session) : part.status !== 'working' || (part.startedAt && !isObj(part.session))) return null;
+  const chat = state.coordinator?.effort;
+  return effortRank(chat) !== -1 && effortRank(chat) < effortRank(effortsOf(part).start) ? { part: part.id, below: chat } : null;
+}
+
+/**
  * `startChain` (1a, D-103): what is left of the chain after a write that says the app refused a part's
- * start (`trace.start: "refused"`), or that waits for a start with no card (`waiting.kind: "start"`
- * without `taskId`). Null when a later event of the list starts the part, when the list took a card, or
- * when it escalated something else (a message the app refused, held as `quota` or `blocked`). It also
- * comes out after a wait well written, whose first two steps the state cannot show.
+ * start (`trace.start: "refused"`), that waits for a start with no card (`waiting.kind: "start"`
+ * without `taskId`), or that leaves a part to start with this chat below it, whose first step is not tried
+ * (D-114). Null when a later event of the list starts the part, when the list took a card, or
+ * when it escalated something else (a message the app refused, held as `quota` or `blocked`). With
+ * `subagent-implementer` in the yes a card is no end of it. It also comes out after a wait well written, whose
+ * first two steps the state cannot show.
  */
 function startChainOf(state, events) {
   if (state.version !== 2) return null;
   const waiting = isObj(state.waiting) ? state.waiting : null;
-  if (events.some(writesWaiting) && waiting && (waiting.kind !== 'start' || waiting.taskId)) return null;
+  const carded = Boolean(waiting?.taskId) && !rowDelegated(state, SUBAGENT_IMPLEMENTER);
+  if (events.some(writesWaiting) && waiting && (waiting.kind !== 'start' || carded)) return null;
   const stopped = [];
   events.forEach((ev, n) => {
     if (!isObj(ev) || !isObj(ev.trace) || ev.trace.start !== 'refused') return;
@@ -2826,10 +2871,11 @@ function startChainOf(state, events) {
     if ((state.parts || []).find((p) => p.id === part)?.status !== 'pending') stopped.push({ part, n });
   });
   const wrote = lastStartWait(state, events);
-  if (wrote !== -1 && !waiting.taskId) stopped.push({ part: waiting.part ?? state.current, n: wrote });
+  if (wrote !== -1 && !carded) stopped.push({ part: waiting.part ?? state.current, n: wrote });
   const left = stopped.find(({ part, n }) => !events.slice(n + 1).some((ev) => startsPartOf(ev, part)));
-  if (!left) return null;
-  return { steps: startChainSteps(state, left.part, events), sessions: liveCandidates(state) };
+  const untried = left ? null : startBelowChat(state);
+  if (!left && !untried) return null;
+  return { steps: startChainSteps(state, (left ?? untried).part, events, untried?.below), sessions: liveCandidates(state) };
 }
 
 // `pushDue` (15a, D-103) looks at `waiting` (`paused.waiting` too in a run paused) and not at the status, since two escalations leave the run
@@ -2844,9 +2890,11 @@ const ARCHIVE_DUE = `Due for archiving, and not archived in this state: archive_
  * archived. By session, not by part: a session several parts held is due with the last of them. It trusts
  * what the coordinator wrote down, and never looks at the app.
  *
- * Before the close, a session is due once a part after its last one has started. Not yet: the last part's;
- * the approved plan's last part's, though FIX parts or an addendum's (`added`) come after it; the one of the
- * current part while a phase is on, a partial delivery included; and every one of a `per-plan` run. At
+ * Before the close (1e, D-114), a session is due at its last part's `done` when every part left has its session, or is
+ * done in a subagent. Not yet: while one of them has none, the session of the last part finished, which may have to take
+ * it; the one of the last of the plan's parts that has a session, which does the final review and the close, though FIX
+ * parts or an addendum's (`added`) come after it; the one of the current part with nothing left, while a phase is on, or
+ * before a pause that publishes, since it does that work; and every one of a `per-plan` run. At
  * the close (`closedAt`) all of them are. Never: a session at work, one opened ahead whose part has not
  * started, one refused three times (`archiveTries`) or in use (`archiveInUse`), whose own rules say when they
  * are tried, and none with `archiveSessions` false or in a run of 0.2, which has one session outside its parts.
@@ -2856,7 +2904,11 @@ function archiveDueOf(state) {
   const closed = typeof state.closedAt === 'string';
   if (!closed && state.sessions === 'per-plan') return [];
   const parts = state.parts.filter(isObj);
-  const planLast = parts.findLastIndex((p) => !p.added);
+  const planLast = parts.findLastIndex((p) => !p.added && sessionIdOf(p) !== null);
+  const left = parts.filter((p) => p.status !== 'done');
+  const taker = left.some((p) => sessionIdOf(p) === null && !isObj(p.subagent)) ? liveCandidates(state)[0]?.id : null;
+  const publishes = (p) => p?.status === 'pending' && Array.isArray(p.pauseDeliver) && p.pauseDeliver.length > 0;
+  const currentWorks = !left.length || phaseOn(state) || publishes(left[0]);
   const bySession = new Map();
   parts.forEach((p, n) => {
     if (sessionIdOf(p) !== null) bySession.set(sessionIdOf(p), [...(bySession.get(sessionIdOf(p)) || []), n]);
@@ -2868,12 +2920,66 @@ function archiveDueOf(state) {
     // Its last part done, and none of its parts at work or waiting for its start.
     if (held.some((n) => parts[n].status !== 'done')) continue;
     if (!closed) {
-      if (last === planLast || !parts.slice(last + 1).some((p) => p.startedAt)) continue;
-      if (phaseOn(state) && held.some((n) => parts[n].id === state.current)) continue;
+      if (held.includes(planLast) || id === taker) continue;
+      if (currentWorks && held.some((n) => parts[n].id === state.current)) continue;
     }
     due.push({ part: parts[last].id, id, name: parts[last].session.name ?? null });
   }
   return due;
+}
+
+const OPEN_DUE = `Pending parts with no session that this chat may open, in the plan's order, each with the "effort" its start asks for. First what the person asked for in this turn, and its writes. Then, one at a time: node "${PLUGIN}/scripts/memory.mjs", and with its "fits" above 0, or null, the start and its "session" event with "ahead": true ("The sessions opened ahead" in ${PLUGIN}/skills/event/start.md). A "fits" of 0, or a start the app refuses (written with "trace": { "start": "refused" }), ends the openings of this turn, and nothing is asked: the parts left are named again in the person's next turn, and each starts at its own all the same.`;
+const OPEN_DUE_UNREAD = 'Parts are pending with no session, and this turn has not read this chat\'s effort, above which the app starts none: get_session for "self", and "coordinator": { "sessionId", "model", "effort" } in an "update" of this turn, which prints here the parts to open. A turn that has just been refused a start opens none.';
+
+/**
+ * `openDue` (1d, D-114): in a turn of the person, the pending parts with no session that this chat may open ahead, never
+ * more than `openAhead` leaves. The app starts sessions only in the person's turns, so each of theirs puts back what the
+ * last automated ones used up, or what the memory left out. None above this chat's effort, or on a dearer family, as read
+ * in this turn: the app closes a chat for memory and brings it back in `medium`, and a part opened there would work below
+ * its row. That part goes down the chain at its turn, and `chatBelow` asks for this chat's effort once.
+ */
+function openDueOf(state, events) {
+  if (state.version !== 2 || !personTurn(events) || !['running', 'reopened'].includes(state.status) || phaseOn(state)) return null;
+  if (state.sessions === 'per-plan' || !isCount(state.openAhead) || events.some((ev) => ev?.trace?.start === 'refused')) return null;
+  // First the part at work: until it has started, the turn is its own.
+  const current = state.parts.find((p) => p.id === state.current);
+  if (current?.status !== 'working' || (sessionIdOf(current) === null && !isObj(current.subagent))) return null;
+  const without = state.parts.filter((p) => p.status === 'pending' && sessionIdOf(p) === null);
+  const room = state.openAhead - state.parts.filter(openedAhead).length;
+  if (!without.length || room <= 0) return null;
+  const chat = events.findLast((ev) => isObj(ev?.coordinator) && isText(ev.coordinator.effort))?.coordinator;
+  if (!chat) return { parts: [], why: OPEN_DUE_UNREAD };
+  const over = (rank, wants, has) => rank(has) !== -1 && rank(wants) > rank(has);
+  const parts = without
+    .filter((p) => !over(effortRank, effortsOf(p).start, chat.effort) && !over(familyRank, p.implementer?.model, chat.model))
+    .slice(0, room).map((p) => ({ part: p.id, effort: effortsOf(p).start }));
+  return parts.length ? { parts, why: OPEN_DUE } : null;
+}
+
+const VERSION_RE = /^\d+\.\d+\.\d+$/;
+
+/**
+ * The newest version of this plugin beside the one that runs, or null (19, D-114): the app keeps each in
+ * `<plugin>/<version>/`, and an update leaves the new folder there while a run goes on with the old. Only its name and
+ * whether it holds this script are read. A checkout is in no such folder.
+ */
+export function newerVersion(plugin = PLUGIN) {
+  const here = path.basename(plugin);
+  if (!VERSION_RE.test(here)) return null;
+  const beside = path.dirname(plugin);
+  let names;
+  try { names = fs.readdirSync(beside); } catch { return null; }
+  const version = names
+    .filter((n) => VERSION_RE.test(n) && n !== here && atLeast(n, here) && fs.existsSync(path.join(beside, n, 'scripts', 'state.mjs')))
+    .reduce((top, n) => (top === null || atLeast(n, top) ? n : top), null);
+  return version && { version, path: `${beside}/${version}`.replaceAll('\\', '/') };
+}
+
+/** `newer` (19, D-114), said once for each version (`newerSeen`). A run of 0.2 is never written in another version. */
+function newerDueOf(state) {
+  const newer = state.version === 2 ? newerVersion() : null;
+  if (!newer || state.newerSeen === newer.version) return null;
+  return { ...newer, next: `baton ${newer.version} is installed beside the version this chat runs. Load /baton:event again now with the Skill tool, and read its files and run its scripts from the folder that load names. When that is still the old one, the app has not restarted since the update: the line says, this once, «restart the app to use ${newer.version}», in the person's language, and the run goes on as it is ("An update of baton" in /baton:event).` };
 }
 
 const START_BELOW = `Started below its row and below this chat: the ceiling of a start is this chat's effort, read with get_session in the turn that starts it. Raise it now to its "raiseTo", in any turn, since at or below this chat's effort the app asks no one: set_session_effort with ${LABEL} ("Started" in "The next part's session" of ${PLUGIN}/skills/event/start.md). A row still above that stays there: its raise is made only when the person asks for it. Ask the next start for the lower of its row's effort and this chat's.`;
@@ -3172,6 +3278,8 @@ export function applyFile(stateFile, eventOrList, { now = new Date(), write = tr
     implementer.raiseOffered = stamp;
     delete implementer.raiseAsked;
   }
+  const newer = newerDueOf(next);
+  if (newer) next.newerSeen = newer.version;
   const errors = validateState(next, { now });
   if (errors.length) throw new StateError(`the event would leave ${stateFile} invalid; nothing was written`, errors);
   refuseSilentStartWait(next, events);
@@ -3189,6 +3297,9 @@ export function applyFile(stateFile, eventOrList, { now = new Date(), write = tr
   }
   const chain = startChainOf(next, events);
   if (chain) out.startChain = chain;
+  const open = chain ? null : openDueOf(next, events);
+  if (open) out.openDue = open;
+  if (newer) out.newer = newer;
   if (below.length) out.startBelow = { why: START_BELOW, starts: below };
   if (chatBelow) out.chatBelow = chatBelow;
   if (raise) out.raiseDue = raise;
