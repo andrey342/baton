@@ -650,6 +650,39 @@ test('a subagent that a limit cut goes on at once when the reset is past, and pa
   assert.match(texts['limit.md'], /- \*\*`send`\*\*: the reset is past/);
 });
 
+test('the spend goes in the table by its script, and at each part\'s change nobody is asked (22, D-115)', () => {
+  const run = read('skills/run/SKILL.md');
+  assert.match(run, /`node PLUGIN\/scripts\/spend\.mjs estimate <runsDir>`/);
+  assert.match(run, /the lines of `block` in what `spend\.mjs` prints/);
+  assert.doesNotMatch(run, /quota line|weight line|^Weight: |^Quota: /m);
+  assert.match(read('prompts/models.md'), /Never one that takes out a review or a Critic/);
+  assert.match(texts['done.md'], /"What is left, at a part's change" in `limit\.md`/);
+  const left = texts['limit.md'].split("## What is left, at a part's change")[1].split('\n## ')[0];
+  assert.match(left, /`node "PLUGIN\/scripts\/spend\.mjs" check "<runDir>\/state\.json" --part <X> --reviewer-usage /);
+  // Each answer of the script has its way, and no other is named.
+  assert.deepEqual([...left.matchAll(/^- \*\*`(\w+)`\*\*/gm)].map((m) => m[1]), ['nothing', 'cheaper', 'wait']);
+  assert.match(left, /which asks nobody/);
+  const words = texts['limit.md'].split('## Their words on the spend')[1];
+  for (const [said, field] of [['«espera al reinicio»', '`spend.ifShort: "wait"`'], ['«sigue igual»', '`spend.ifShort: "go-on"`'], ['«paga con créditos»', '`spend.payCredits: true`']]) assert.ok(words.split('\n').some((l) => l.startsWith(`| ${said}`) && l.includes(field)), said);
+  assert.ok(words.split('\n').find((l) => l.startsWith('| «sigue igual»')).includes('it does not choose them'));
+  assert.match(read('prompts/implementer.md'), /\*\*Before each review, Critic or audit round\*\*, `mcp__ccd_session_mgmt__get_usage`[^\n]*once in the part/);
+});
+
+test('the week\'s wake: set at the launch, put back at a part\'s change, cancelled by the delivery and by some words, never by a «¿cómo va?» (22, D-115, D-99)', () => {
+  const limit = texts['limit.md'];
+  assert.match(read('skills/run/SKILL.md'), /with `usage-limit-wake` delegated, "The week's wake" in `skills\/event\/limit\.md`/);
+  const wake = limit.split("## The week's wake")[1].split('\n## ')[0];
+  for (const said of ['`"early": true`', 'in the launch\'s last STATE', 'when `CronList`', 'the STATE that writes `delivered` or `stopped` cancels it']) assert.ok(wake.includes(said), said);
+  assert.equal(texts['deliver.md'].match(/wake cancelled, `limit\.md`|that wake as in step 5/g).length, 2);
+  const cancels = limit.split('\n').find((l) => l.startsWith('- **What cancels it**'));
+  assert.match(cancels, /only their words that stop or pause the run, that take it up before the wake[^\n]*or that say it must not go on alone[^\n]*Any other \(«¿cómo va\?», an answer, a change\) leaves it/);
+  for (const [f, text] of [['answer.md', texts['answer.md']], ['status', read('skills/status/SKILL.md')]]) assert.doesNotMatch(text, /their word cancels it before anything|any word of the person before it cancels it|this word of theirs cancelled it/, f);
+  assert.match(read('skills/status/SKILL.md'), /a report leaves the wake as it is/);
+  // Its turn takes up what the limit cut, a subagent's part too, and leaves what is at work.
+  const turn = limit.split('- **The wake\'s turn**')[1].split('\n## ')[0];
+  assert.match(turn, /a part or a phase with `subagent` and no new result[^\n]*gets the go-on message unless it is at work\. A session at work, its reviews included, and a question that waits for the person are left as they are/);
+});
+
 test('a silent subagent has its own button, whose way takes it out before anything starts (D-109, D-114)', () => {
   const way = texts['stops.md'].split('\n').find((l) => l.includes('- «Stop it and start again»'));
   const at = ['`TaskStop` with its id', 'one STATE takes it out before anything starts', '`"subagent": null`', 'down the chain again from its first step'].map((w) => way.indexOf(w));
