@@ -2,7 +2,7 @@
 // What a run will spend of the account's weekly limit, before it starts and while it runs (22, D-115).
 //
 //   node spend.mjs estimate <runsDir> [--projects <dir>] [--dry-run]            < { "parts", "finalReview", "versions", "usage" }
-//   node spend.mjs check <runDir>/state.json [--part <id>] [--projects <dir>] [--coordinator-title <title> ...]   < get_usage's answer
+//   node spend.mjs check <runDir>/state.json [--part <id> [--reviewer-usage "<the result's line>"]] [--projects <dir>] [--coordinator-title <title> ...]   < get_usage's answer
 //
 // `estimate` reads the table (its parts with `size` and rows), the cheaper versions (`[{ "name", "parts": { "B": {
 // "implementer": { "model", "effort" } } } }]`, only what each one changes) and get_usage's answer, and prints what each
@@ -12,7 +12,8 @@
 //
 // `check`, at a part's change, adds what the part that ended spent, corrects what is left (never below what the launch
 // said) and compares it with the counter, which other chats fill too. It decides nothing out of the state's `ifShort`,
-// and writes nothing: `set` and `parts` in what it prints go in the coordinator's next STATE.
+// and writes nothing: `set` and `parts` in what it prints go in the coordinator's next STATE. --reviewer-usage gives the
+// result's `reviewer_usage` when the state does not hold it yet: its rounds by `claude -p` are in no transcript.
 //
 // The history is <runsDir>/spend.jsonl, one line a run, which report.mjs writes at each delivery. The last finished runs
 // with no line get theirs from their transcripts, once: `usd` is null when those are gone.
@@ -24,7 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { nowIso } from './state.mjs';
+import { StateError, nowIso, parseReviewerUsage } from './state.mjs';
 import { UsageError, usage } from './usage.mjs';
 
 /** USD that 1 % of the week takes, by the plan's name in get_usage: Opus's, Fable's, and Fable's of 1 % of its own limit. */
@@ -518,7 +519,7 @@ export function spentBy(state, part, opts) {
 
 // ---------------------------------------------------------------- the command line
 
-const USAGE = 'usage: node spend.mjs estimate <runsDir> [--projects <dir>] [--dry-run] < {"parts","finalReview","versions","usage"}\n       node spend.mjs check <runDir>/state.json [--part <id>] [--projects <dir>] [--coordinator-title <title> ...] < get_usage\'s answer';
+const USAGE = 'usage: node spend.mjs estimate <runsDir> [--projects <dir>] [--dry-run] < {"parts","finalReview","versions","usage"}\n       node spend.mjs check <runDir>/state.json [--part <id> [--reviewer-usage "<the result\'s line>"]] [--projects <dir>] [--coordinator-title <title> ...] < get_usage\'s answer';
 
 function readInput() {
   const text = fs.readFileSync(0, 'utf8').replace(/^\uFEFF/, '');
@@ -531,7 +532,7 @@ export function main(argv) {
     const [command, target, ...rest] = argv;
     if (!['estimate', 'check'].includes(command) || !target || target.startsWith('--')) throw new UsageError(USAGE);
     const opts = { projects: path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'), coordinatorTitles: [] };
-    let [part, dry] = [null, false];
+    let [part, dry, declared] = [null, false, null];
     for (let i = 0; i < rest.length; i += 1) {
       const k = rest[i];
       if (k === '--dry-run' && command === 'estimate') { dry = true; continue; }
@@ -539,6 +540,7 @@ export function main(argv) {
       if (v === undefined) throw new UsageError(`${k} needs a value\n${USAGE}`);
       if (k === '--projects') opts.projects = v;
       else if (k === '--part' && command === 'check') part = v;
+      else if (k === '--reviewer-usage' && command === 'check') declared = parseReviewerUsage(v);
       else if (k === '--coordinator-title' && command === 'check') opts.coordinatorTitles.push(v);
       else throw new UsageError(`unknown option ${k}\n${USAGE}`);
     }
@@ -556,7 +558,7 @@ export function main(argv) {
       if (part !== null) {
         if (!list(state.parts).some((p) => p.id === part)) throw new UsageError(`--part ${part}: the run has no part ${part}`);
         // It has ended, whether the state says so yet or not: this answer goes in the STATE that does.
-        state.parts = state.parts.map((p) => (p.id === part ? { ...p, status: 'done' } : p));
+        state.parts = state.parts.map((p) => (p.id === part ? { ...p, status: 'done', ...(declared ? { reviewerUsage: declared } : {}) } : p));
         if (isObj(state.spend)) {
           spent = spentBy(state, part, opts);
           if (spent) state.spend = { ...state.spend, parts: { ...state.spend.parts, [part]: spent } };
@@ -570,8 +572,9 @@ export function main(argv) {
     process.stdout.write(`${JSON.stringify(out, null, 1)}\n`);
     return 0;
   } catch (e) {
-    process.stderr.write(`${e instanceof UsageError ? e.message : e.stack || e}\n`);
-    return e instanceof UsageError ? 2 : 1;
+    const said = e instanceof UsageError || e instanceof StateError;
+    process.stderr.write(`${said ? e.message : e.stack || e}\n`);
+    return said ? 2 : 1;
   }
 }
 

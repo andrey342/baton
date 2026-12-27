@@ -90,16 +90,16 @@ Read: 2026-12-27. What `scripts/spend.mjs` estimates a run's share of the week w
 | Plan | Opus, of the week | Fable, of the week | Fable, of its own limit | How it is known |
 |---|---|---|---|---|
 | Pro | 2.9 | — | — | estimated: a tenth of Ultra, by the official 1, 5 and 10; Fable is not in it, only with credits |
-| Max | 13.9 | 6 | 3 | Opus measured: 13.9, 14.1 and 13.6 in three weeks (85, 93 and 93 points); Fable estimated, half of Ultra |
-| Ultra | 29.5 | 12 | 6 | measured: Opus 29.0 and 30.0 (23 and 11 points); Fable, one stretch of 22 points of the week and 43 of its own |
+| Max | 13.9 | 6 | 3 | Opus measured: 13.9, 14.1 and 13.6 in three nearly whole weeks; Fable estimated, half of Ultra |
+| Ultra | 29.5 | 12 | 6 | measured: Opus 29.0 and 30.0, in two stretches; Fable, in one alone |
 
 - **Sonnet and Haiku** count as Opus for each dollar: not measured.
 - **The promotion:** use takes half of the limit until 2027-01-04T00:00Z. Measured since 2026-12-21: Opus 64 to 68 USD for each point on Ultra.
 - **The margin:** what a run really spent is between 0.7 and 1.9 times its estimate. Over the 21 measured runs (`scripts/test/fixtures/spend-runs.json`), 19 have an earlier one of their repo: the median is 1.04, and 14 fall inside; the worst, 2.86.
-- **The pace:** 11.5 USD an hour, the median of 5 runs (9.6 to 23.9), until the repo has 3 of its own.
+- **The pace:** 11.5 USD an hour, the median of 5 runs (9.6 to 23.9, waits included), until the repo has 3 of its own, whose waits are taken out.
 - **The coordinator:** 9 % over the parts (7 to 9 % of a run), until a run of the repo has it measured.
 - **A part with no size written** (a run of before 0.8) counts 3, the mean of the 140 measured: with it in place of every size of the earlier runs, the median is 0.96 and 14 of 19 fall inside, as with the sizes.
-- **What is left of a run** is never put below what the launch said: in 18 of the 21 the first half of the parts spends less for its weight than the rest. Over their 97 part changes, that puts the total below the real one 57 times, the launch's figure 59, and a correction that also goes down 79.
+- **What is left of a run** is never put below what the launch said: in 18 of the 21 the first half of the parts spends less for its weight than the rest. Over the 97 part changes of the 19, that puts the total below the real one 57 times, the launch's figure 59, and a correction that also goes down 79.
 - **Not measured:** the 5-hour limit of Pro and Max, use outside the computer the figures come from, and the final review apart from the part whose session runs it.
 
 How: every `get_usage` answer in one account's transcripts from 2026-11-30 to 2026-12-27 against the API price of the messages between two of them. Official pages, read 2026-12-26, under `support.claude.com/en/articles/`: `11647753` (the limits), `17728952` (Ultra), `11049741` (Max), `15424964` (Fable by plan), `19096155` (the promotion), `12429409` (credits).

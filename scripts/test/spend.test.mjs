@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../own-tmp.mjs';
-import { MARGIN, basisOf, check, correctionOf, countersOf, estimate, hoursOf, lineOf, median, rangeOf, readHistory, spendOf, weightOf, withVersion, writeLine } from '../spend.mjs';
+import { MARGIN, SIZES, SIZE_UNKNOWN, basisOf, check, correctionOf, countersOf, estimate, hoursOf, lineOf, median, rangeOf, readHistory, spendOf, weightOf, withVersion, writeLine } from '../spend.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'spend.mjs');
@@ -56,6 +56,10 @@ test('the 21 measured runs, each estimated with the earlier ones of its repo: th
   assert.ok(mid >= 0.9 && mid <= 1.2, `median ${mid}`);
   assert.ok(inside >= 13, `${inside} inside the range`);
   assert.deepEqual([mid.toFixed(2), inside], ['1.04', 14]); // what model-data.md says
+  // With no size written in the earlier ones, as in every run of before 0.8, the mean in its place does as well.
+  const unsized = (r) => ({ ...r, weight: r.parts.reduce((s, p) => s + (p.w / SIZES[p.size]) * SIZE_UNKNOWN, 0) });
+  const blind = RUNS.map((run, n) => [run, basisOf(RUNS.slice(0, n).filter((r) => r.repo === run.repo).map(unsized))]).filter(([, b]) => b.runs).map(([run, b]) => run.usd / (run.weight * b.usdPerWeight));
+  assert.deepEqual([median(blind).toFixed(2), blind.filter((r) => r >= MARGIN[0] && r <= MARGIN[1]).length], ['0.96', 14]);
 });
 
 test('the correction at each part change of the measured runs leaves the total below the real one no more often than the launch did (22, D-115)', () => {
@@ -453,6 +457,10 @@ test('check on the command line adds what the part that ended spent, and writes 
   // B has ended for it, before the state says so: C alone is left.
   assert.equal(printed.left.usd.mid, Math.round(14.4 * 5 * 1.09));
   assert.equal(fs.readFileSync(l.stateFile, 'utf8'), before_);
+  // The rounds by claude -p that its result declares, before the state has them.
+  const cli = l.run(['check', l.stateFile, '--part', 'B', '--reviewer-usage', 'r1 41200 tokens; a1 14.10 USD (claude -p)'], account());
+  assert.deepEqual(JSON.parse(cli.stdout).set['spend.parts'].B, { usd: 86.1, fableUsd: 48 });
+  assert.equal(l.run(['check', l.stateFile, '--part', 'B', '--reviewer-usage', 'r1 cheap'], account()).status, 2);
   const gone = l.run(['check', l.stateFile, '--part', 'C'], account());
   assert.match(JSON.parse(gone.stdout).notMeasured, /part C's transcript was not found/);
   assert.match(l.run(['check', l.stateFile, '--part', 'Z'], account()).stderr, /no part Z/);
