@@ -725,6 +725,10 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   const words = texts['limit.md'].split('## Their words on the spend')[1];
   const row = (said) => words.split('\n').find((l) => l.startsWith(`| ${said}`)) ?? '';
   assert.match(words, /\*\*both words hold until that reset\*\*/);
+  // With no reset known it is a wait too, or «sigue» would go round (review r3, F-3).
+  assert.match(words, /^\*\*The wait\*\* is a run that `check` paused:[^\n]*or null with `"unknown"` there\.$/m);
+  assert.match(left, /with `reserve: false`, asked, without «Wait for the reset»: with credits on, «Pay with credits»/);
+  assert.ok(left.indexOf('first of all:') < left.indexOf('**A pause before the part'), 'what a launch does first is said first');
   assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`\), with its wake/);
   assert.match(row('«paga con créditos», at any time'), /word `"credits"`[^\n]*never a yes to something else/);
   assert.match(row('a cheaper version'), /holds its rows, whole/);
