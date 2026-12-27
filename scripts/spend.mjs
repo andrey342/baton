@@ -124,7 +124,9 @@ export function countersOf(answer) {
   const of = (re) => {
     const w = list(plan.windows).find((x) => /^weekly\b/i.test(x.label) && re.test(x.label));
     if (!w || !Number.isFinite(w.percentUsed)) return null;
-    return { percent: w.percentUsed, resetsAt: Number.isNaN(Date.parse(w.resetsAt)) ? null : nowIso(new Date(w.resetsAt)) };
+    // The app gives one same reset as 20:59:59.893 and as 21:00:00.000: to the minute, the two are one.
+    const at = Math.round(Date.parse(w.resetsAt) / 60_000) * 60_000;
+    return { percent: w.percentUsed, resetsAt: Number.isNaN(at) ? null : nowIso(new Date(at)) };
   };
   const name = Object.keys(WEEK).find((k) => k.toLowerCase() === String(plan.plan ?? '').trim().toLowerCase());
   return { plan: name ?? (typeof plan.plan === 'string' ? plan.plan : null), known: name !== undefined, all: of(/all models/i), fable: of(/fable/i), credits: plan.extraUsage?.enabled === true };

@@ -431,6 +431,17 @@ test('one push for each counter and each reset (12)', () => {
   assert.equal(at(s, { week: 95, resetsAt: '2027-03-15T21:00:00Z' }).push.length, 1);
 });
 
+test('one same reset read a moment apart is one: no second push, and the wake of the launch still matches (review r1, F-3)', () => {
+  const early = '2027-03-08T20:59:59.893Z';
+  assert.deepEqual([early, '2027-03-08T21:00:00.000Z', '2027-03-08T21:00:00.107Z'].map((resetsAt) => countersOf(account({ resetsAt })).all.resetsAt), [RESET, RESET, RESET]);
+  assert.equal(countersOf(account({ resetsAt: null })).all.resetsAt, null);
+  const s = running({ ifShort: 'wait' });
+  const first = at(s, { week: 95, resetsAt: early });
+  assert.deepEqual([first.push.length, first.resumeAt], [1, RESET]);
+  s.spend.warnedAt = { all: first.set['spend.warnedAt.all'] };
+  assert.equal(at(s, { week: 96 }).push, undefined);
+});
+
 test('holdBefore: the run waits at that part until the reset the launch saw, and goes on after it', () => {
   const s = running({ holdBefore: 'B' });
   const r = at(s, { week: 45 });
