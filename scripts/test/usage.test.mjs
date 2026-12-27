@@ -119,6 +119,31 @@ test('usage gives the cost by role and by part, work subagents apart, each messa
   cents(u.total, 12 + 24 * 3 + 24 + 48 + 0.501 + 24 + 24 + 12);
 });
 
+test('a part done in subagents of the coordinating chat has their cost, by its `subagentIds`, and the chat keeps the rest (1f, D-114)', () => {
+  const { projects, state } = lab();
+  const subs = path.join(projects, 'C--repo', 'co', 'subagents');
+  const sub = (id, meta, m) => {
+    fs.writeFileSync(path.join(subs, `agent-${id}.jsonl`), jsonl([m]));
+    fs.writeFileSync(path.join(subs, `agent-${id}.meta.json`), JSON.stringify(meta));
+  };
+  sub('w9', { agentType: 'general-purpose', description: 'Part C' }, msg('w9', 'claude-opus-5-5'));
+  sub('r9', { agentType: 'baton:reviewer', description: 'Review part C round 1' }, msg('r9', 'claude-sonnet-5-5'));
+  sub('c9', { agentType: 'baton:reviewer', description: 'Critic part C round 1' }, msg('c9', 'claude-fable-5-2'));
+  state.parts[2].subagentIds = ['w9', 'agent-r9', 'c9'];
+  const u = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(u.parts.C.implementer.usd, 24);
+  cents(u.parts.C.reviewer.usd, 12);
+  cents(u.parts.C.critic.usd, 48);
+  cents(u.roles.coordinatorSubagents.usd, 12); // agent-k, of no part
+  cents(u.roles.implementer.usd, 12 + 24 + 24 + 24 + 24);
+  assert.deepEqual(u.partsWithoutTranscript, [], 'part C has no session, and its cost was found');
+  // The same transcripts with no ids kept, as 0.7 wrote them: the chat's.
+  delete state.parts[2].subagentIds;
+  const old = usage(state, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(old.roles.coordinatorSubagents.usd, 12 + 24 + 12 + 48);
+  cents(old.total, u.total);
+});
+
 test('the rounds run by claude -p are added from the parts\' reviewerUsage, the Agent tool\'s are not (D-91)', () => {
   const { projects, state, stateFile } = lab();
   state.parts[0].reviewerUsage = [

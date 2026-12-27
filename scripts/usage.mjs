@@ -23,7 +23,9 @@
 // though its title names the first (D-111). The coordinator's chats are found by their
 // title (--coordinator-title, one per chat that led the run, as get_session "self" gives it).
 // --transcript adds any other file by hand. A subagent is in
-// <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind.
+// <id>/subagents/agent-*.jsonl next to its session's transcript, and its .meta.json says its kind. One of the
+// coordinator's whose id a part holds in `subagentIds` did that part, or its phase, with no session (D-114): it counts
+// in the part, its work as the implementer's.
 // A review or Critic round run by `claude -p` on an exact model (D-91) is a process of its own, in none of
 // those transcripts: its USD, from the run's JSON, come from the part's `reviewerUsage` in the state, the
 // entries tagged `cli` (`r2 4.61 USD (claude -p)`), added to the reviewer's or the Critic's role as declared.
@@ -326,6 +328,8 @@ export function usage(state, opts = {}) {
       for (const d of rows.slice(x.from, t.stretches[n + 1]?.from)) count(into, d);
     });
   }
+  const inChat = new Map((Array.isArray(state.parts) ? state.parts : []).flatMap((p) => (Array.isArray(p?.subagentIds) ? p.subagentIds : []).map((id) => [String(id).replace(/^agent-/, ''), p.id])));
+  const doneInChat = new Set();
   for (const t of transcripts) {
     const dir = path.join(path.dirname(t.file), path.basename(t.file, '.jsonl'), 'subagents');
     if (!fs.existsSync(dir)) continue;
@@ -333,8 +337,15 @@ export function usage(state, opts = {}) {
       const metaFile = path.join(dir, f.replace(/\.jsonl$/, '.meta.json'));
       let meta = {};
       try { meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')); } catch { /* no meta: work */ }
-      const kind = t.role === 'coordinator' ? 'coordinatorSubagents' : subagentKind(meta);
+      const ofPart = t.role === 'coordinator' ? inChat.get(f.replace(/^agent-|\.jsonl$/g, '')) : undefined;
+      const own = subagentKind(meta);
+      const kind = ofPart ? (own === 'work' ? 'implementer' : own) : t.role === 'coordinator' ? 'coordinatorSubagents' : own;
       const rows = [...lines(path.join(dir, f))];
+      if (ofPart) {
+        doneInChat.add(ofPart);
+        for (const d of rows) count([roles[kind], partBucket(ofPart, kind)], d);
+        continue;
+      }
       // A subagent is of the part at work when it started.
       const at = Date.parse(rows.find((d) => d.timestamp)?.timestamp ?? '');
       const { part } = t.stretches.findLast((x) => x.ms <= at) ?? t.stretches[0];
@@ -358,7 +369,7 @@ export function usage(state, opts = {}) {
   }
   const round = (b) => ({ ...b, usd: Math.round(b.usd * 100) / 100 });
   const missing = (Array.isArray(state.parts) ? state.parts : [])
-    .filter((p) => p && p.status !== 'pending' && !(parts[p.id]?.transcripts))
+    .filter((p) => p && p.status !== 'pending' && !(parts[p.id]?.transcripts) && !doneInChat.has(p.id))
     .map((p) => p.id);
   const total = Object.values(roles).reduce((s, b) => s + b.usd, 0);
   return {
