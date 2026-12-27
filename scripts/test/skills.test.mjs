@@ -30,9 +30,10 @@ const MAP = {
   'start.md': {
     headings: ['The next part\'s session'],
     bold: ['A session opened ahead', 'The cwd', 'The folder\'s sentences', 'A replacement', 'When the app will not start it',
-      'A session for the close\'s work', 'The machine check before a part', 'A prep pause', 'The account\'s usage limit'],
+      'A session for the close\'s work', 'The machine check before a part', 'A prep pause'],
     points: ['Started', 'Failed on its own arguments', 'Ahead of time'],
   },
+  'limit.md': { headings: [], bold: ['The account\'s usage limit'], points: ['Whose limit it is', 'With a phase on', 'What stays unseen until this chat\'s next turn'] },
   'stops.md': {
     headings: ['A part stopped without a result', 'A question, a block or a failure'],
     bold: ['A file missing from workerRunDir'],
@@ -294,12 +295,12 @@ test('whose turn an end is goes by `closing.phase`, never by the status `closing
   assert.match(texts['deliver.md'].split('## A phase\'s result')[1], /^\s+While a phase is on [^\n]*whatever the run's status[^\n]*the session of `current`, or of one started for the phase[^\n]*one opened ahead that ends `blocked` during a partial delivery is no failed step/);
   // A run paused holds it, a `done` too, before the cases of a part's result (round 5).
   assert.match(skill, /\*\*any result while the run is `paused`\*\*[^\n]*\n  - \*\*a phase's\*\* \(step 1\), a `done` too, first: nothing is checked or sent\. `paused\.held` keeps it/);
-  assert.match(texts['deliver.md'], /goes by `closing\.phase` \(D-107\)[^\n]*Two cases go first: only a run `paused` holds the result[^\n]*"The account's usage limit" in `start\.md`/);
+  assert.match(texts['deliver.md'], /goes by `closing\.phase` \(D-107\)[^\n]*Two cases go first: only a run `paused` holds the result[^\n]*"The account's usage limit" in `limit\.md`/);
 });
 
 test("whether a session stopped on the usage limit is `limit.mjs`'s to say, never a `tail` of a path nobody has (the Critic of part 5, round 2, D-107)", () => {
   for (const [f, text] of Object.entries(texts)) assert.doesNotMatch(text, /\btail -n|last lines of its transcript/, f);
-  const rule = texts['start.md'].split("**The account's usage limit** (36")[1].split('- **The pause\'s writes:**')[0];
+  const rule = texts['limit.md'].split("**The account's usage limit** (36")[1].split('- **The pause\'s writes:**')[0];
   assert.match(rule, /`node "PLUGIN\/scripts\/limit\.mjs" "<runDir>\/state\.json" --part <X>`[^\n]*`\{ found, transcript, limit, at, resetsAt, words, error, result, decide \}`/);
   for (const flag of ['--app-continue', '--person', '--session <id>', '--result <path>', '--said <']) assert.ok(rule.includes(`\`${flag}`), flag);
   // The script decides (round 11), and the text says what each answer is, all six and no other.
@@ -317,7 +318,7 @@ test("whether a session stopped on the usage limit is `limit.mjs`'s to say, neve
   }
   assert.match(answers, /\*\*`stop`\*\* \(a limit with no reset known[^\n]*`stalled` and its escalation included\. The app's `words`, or its `error`[^\n]*quoted in the line and in that escalation/);
   assert.match(rule, /\*\*When it is called:\*\* a result `paused`, `blocked` or `failed` whose `reason` is the usage limit[^\n]*the watchdog's stopped part[^\n]*the phase's own session that ended with no new result[^\n]*before «end your turn with the baton-result block»/);
-  assert.match(texts['SKILL.md'], /\*\*paused\*\* at a run that is not `paused`, or \*\*blocked\*\* or \*\*failed\*\*, with the usage limit as its `reason`: "The account's usage limit" in `start\.md`/);
+  assert.match(texts['SKILL.md'], /\*\*paused\*\* at a run that is not `paused`, or \*\*blocked\*\* or \*\*failed\*\*, with the usage limit as its `reason`: "The account's usage limit" in `limit\.md`/);
   assert.match(texts['resume.md'], /One that stopped on the usage limit goes by `limit\.mjs --person`/);
   assert.match(texts['resume.md'], /But `limit\.mjs --person` goes first[^\n]*its `pause` or its `send` takes the place of that message\. At `none` this is the watchdog's check/);
   assert.match(texts['resume.md'], /The app's own continue runs them the same way when `limit\.mjs --app-continue` prints `resume`/);
@@ -333,7 +334,7 @@ test("whether a session stopped on the usage limit is `limit.mjs`'s to say, neve
   assert.match(rule, /\*\*`hold`\*\*[^\n]*nothing goes into `paused\.held` but Fable's limit, above/);
   // Step 1 makes the call for a part, and "Reconciling" sends a phase's session to its rule (F-2).
   assert.match(texts['SKILL.md'], /when the current part is `working` and the event is not a turn end of its own session[^\n]*`node "PLUGIN\/scripts\/limit\.mjs" "<runDir>\/state\.json" --part <current>`/);
-  assert.match(texts['SKILL.md'], /\*\*while a phase is on, its session:\*\*[^\n]*none new: "With a phase on" in `start\.md`/);
+  assert.match(texts['SKILL.md'], /\*\*while a phase is on, its session:\*\*[^\n]*none new: "With a phase on" in `limit\.md`/);
   // The phase's message after a `paused` result names what that session left written, a new session's prompt too (F-3).
   const again = texts['resume.md'].split('**During the delivery or the close**')[1].split('\n## ')[0];
   assert.match(again, /After a result that came back `paused`, or with `decide\.pauseFile`, that ending adds «Read `pause-<current>\.md` in the run folder first, if it exists\.»/);
@@ -341,10 +342,10 @@ test("whether a session stopped on the usage limit is `limit.mjs`'s to say, neve
 });
 
 test('what a limit of the whole account stops is said where the row `usage-limit-wake` is written, offered and explained (the Critic of part 5, round 3, D-107)', () => {
-  const unseen = texts['start.md'].split('**What stays unseen until this chat\'s next turn**')[1]?.split('\n')[0] ?? '';
+  const unseen = texts['limit.md'].split('**What stays unseen until this chat\'s next turn**')[1]?.split('\n')[0] ?? '';
   assert.match(unseen, /do not count on it to wake it[^\n]*a limit of the whole account \(session, 5-hour, weekly\) stops this chat too: nothing is written, pushed or scheduled/);
   assert.match(unseen, /the app's, not a word of the person[^\n]*`wake: true` and no `person`/);
-  assert.match(texts['answer.md'], /The message the app writes by itself after a usage limit's reset[^\n]*is not theirs: "The account's usage limit" in `start\.md`, with `limit\.mjs --app-continue`\. It ends no `waiting`, answers no question/);
+  assert.match(texts['answer.md'], /The message the app writes by itself after a usage limit's reset[^\n]*is not theirs: "The account's usage limit" in `limit\.md`, with `limit\.mjs --app-continue`\. It ends no `waiting`, answers no question/);
   const run = read('skills/run/SKILL.md');
   // The yes says it with both of its conditions (D-113).
   assert.match(run, /`usage-limit-wake`, «retomarlo solo cuando se reinicie tu límite, si lo alcanza y la app sigue abierta»/);
@@ -388,12 +389,12 @@ test('no turn raises above this chat on its own but the yes to a table that says
 });
 
 test('a usage limit in a phase pauses the phase, not the part, and its own message goes again (the Critic of part 5, F-1, D-107)', () => {
-  const limit = texts['start.md'].split('**With a phase on**')[1].split('- **Without the row')[0];
+  const limit = texts['limit.md'].split('**With a phase on**')[1].split('- **Without the row')[0];
   for (const said of ['`"parts": []` and `"from": "closing"`', 'leaves `closing.phase` as it is', 'it stays `done`', 'the phase\'s own message goes again']) assert.ok(limit.includes(said), said);
   // A question of another part stands through the pause; and a turn the limit cut leaves no block, so `limit.mjs` reads the transcript first (round 7 and the Critic's second).
   // The question of `current` too (the Critic's round 4, F-1).
   assert.match(limit, /the run's `waiting` goes whole in `paused\.waiting`, whichever part it names: that question still stands\. Null only for one of `current` with `noResult`, or of kind `start`/);
-  assert.match(texts['start.md'], /\*\*Not a `none` with `by: "waiting"`\*\*[^\n]*the quiet row alone, nothing sent or counted, the question stands, and the line adds `decide\.say`/);
+  assert.match(texts['limit.md'], /\*\*Not a `none` with `by: "waiting"`\*\*[^\n]*the quiet row alone, nothing sent or counted, the question stands, and the line adds `decide\.say`/);
   assert.match(texts['stops.md'], /with `by: "waiting"`, nothing: its question stands/);
   // A pause goes on: a new result and a session at work are looked at first, and its own question is asked, never passed (review round 12, F-5).
   const goesOn = texts['resume.md'].split('## Resuming a paused run')[1];
@@ -402,11 +403,11 @@ test('a usage limit in a phase pauses the phase, not the part, and its own messa
   assert.match(goesOn, /`paused\.waiting` is its own question\*\*[^\n]*nothing is sent/);
   assert.match(limit, /at `stop`, which no one else would tell, escalates as "Still stopped" in `stops\.md`, with the app's words/);
   assert.match(texts['resume.md'], /A `paused\.waiting` of another part[^\n]*asked again beside that message/);
-  assert.match(texts['deliver.md'].split('## A phase\'s result')[1].split('\n## ')[0], /ends with no new result\*\*[^\n]*Before the message that asks for the block, `limit\.mjs` decides: "The account's usage limit" in `start\.md`/);
+  assert.match(texts['deliver.md'].split('## A phase\'s result')[1].split('\n## ')[0], /ends with no new result\*\*[^\n]*Before the message that asks for the block, `limit\.mjs` decides: "The account's usage limit" in `limit\.md`/);
   assert.match(limit, /"Reconciling"[^\n]*makes the same call and does what it prints, but at `none` does nothing more/);
   // The limit is looked at before D-109's count of the turn ends with no result, for a part and for a phase: only a `stop` or a `none` is counted (the join, D-111).
-  assert.match(texts['SKILL.md'], /the file is stale\. \*\*First, `limit\.mjs`\*\* \("The account's usage limit" in `start\.md`, a phase's turn too\): with a `decide` other than `stop` or `none`, or `by: "waiting"`, the turn goes by that section, and nothing below counts it\. Otherwise STATE `update` with `part`, `"noBlock": true`/);
-  assert.match(texts['start.md'], /\*\*Only these two are counted in `noBlock`\*\*[^\n]*in a run `paused` in `paused\.waiting`: with a reset known, the limit is why that session was silent/);
+  assert.match(texts['SKILL.md'], /the file is stale\. \*\*First, `limit\.mjs`\*\* \("The account's usage limit" in `limit\.md`, a phase's turn too\): with a `decide` other than `stop` or `none`, or `by: "waiting"`, the turn goes by that section, and nothing below counts it\. Otherwise STATE `update` with `part`, `"noBlock": true`/);
+  assert.match(texts['limit.md'], /\*\*Only these two are counted in `noBlock`\*\*[^\n]*in a run `paused` in `paused\.waiting`: with a reset known, the limit is why that session was silent/);
   assert.match(texts['resume.md'], /\*\*alive and idle\*\*, when `limit\.mjs --person` prints `pause`[^\n]*is paused for the limit, and nothing is sent/);
   const [again, paused] = [texts['resume.md'].split('**During the delivery or the close**')[1], texts['resume.md'].split('## Resuming a paused run')[1]];
   for (const [phase, message] of [['review', 'final review'], ['deliver', 'entrega'], ['local-ci', 'local ci'], ['steps', 'close step'], ['close', 'close']]) assert.match(again, new RegExp(`- \`${phase}\`: \`baton · ${message}: `), phase);
@@ -459,16 +460,16 @@ test('each button a question of the event skill offers is in answer.md\'s table 
 });
 
 test("what the usage limit's texts say and no other test held (review round 13 of part 5, F-3 and F-6)", () => {
-  const start = texts['start.md'], answer = texts['answer.md'], skill = texts['SKILL.md'];
+  const start = texts['limit.md'], answer = texts['answer.md'], skill = texts['SKILL.md'];
   assert.match(start, /At this or a `pause`, their words that ask to go on now \(«ya»\), that say they lifted the limit, or «sigue» once more after this answer, go on: `resume`, or `send`'s message\./);
   assert.match(start, /One of the limit's own \(`decide\.paused`\) gets its wake now, as the rows below say, unless a word of theirs cancelled one in this pause\./);
   assert.match(start, /a call that fails, or prints no `decide`, is a `none` too/);
   assert.match(answer, /at a run already `paused` for the usage limit too, which makes the pause theirs \(`paused\.reason: "person"`\)/);
   assert.match(answer, /With `by: "waiting"` their answer goes out all the same, and the line adds `decide\.say`; an answer that goes to no session[^\n]*`limit\.mjs` is called again after its STATE/);
-  assert.match(skill, /\| any with the usage limit as `reason`; [^|]*\| `start\.md`, with those of its status \|/);
+  assert.match(skill, /\| any with the usage limit as `reason` \| `limit\.md`, with those of its status \|/);
   // The route of the words the limit cut, whole: the row for the app's continue, the file it opens, its sentence, and the section that one names.
   const row = /^\|[^|]*the app's own «I hit my usage limit…» \|([^|]*)\|$/m.exec(skill)?.[1] ?? '';
-  assert.match(row, /for the last two, `start\.md` in its place \(it says when `answer\.md` too\)/);
+  assert.match(row, /for the last two, `limit\.md` in its place \(it says when `answer\.md` too\)/);
   const [, file, section] = /no `person` \(\*\*but with words of theirs just before it that no STATE handled\*\*, those are their answer: Read `([^`]+)`, "([^"]+)"\)/.exec(start) ?? [];
   const named = (texts[file] ?? '').split(/^## /m).find((s) => s.startsWith(`${section}\n`)) ?? '';
   assert.match(named, /\*\*Words of theirs that the limit cut before this chat handled them\*\*[^\n]*are still their answer: the app's continue handles them as theirs, `person` and all/);

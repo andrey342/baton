@@ -2037,7 +2037,7 @@ function actualOf(given, now) {
 
 /** A part whose `done` was checked: nothing reopens it. What is found later is a part of its own, a `FIX-<n>` (D-107). */
 const endedPart = (p) => isObj(p) && typeof p.doneAt === 'string' && isObj(p.verified);
-const STAYS_DONE = 'the work of a phase ("closing.phase") is its session\'s, not the part\'s. Leave the part\'s status alone; a pause while a phase is on has "paused.parts": [] and keeps "closing.phase", and on «continúa» the phase\'s own message goes again ("The account\'s usage limit" in skills/event/start.md, "Resuming a paused run" in skills/event/resume.md; D-107)'.replaceAll('skills/', `${PLUGIN}/skills/`);
+const STAYS_DONE = 'the work of a phase ("closing.phase") is its session\'s, not the part\'s. Leave the part\'s status alone; a pause while a phase is on has "paused.parts": [] and keeps "closing.phase", and on «continúa» the phase\'s own message goes again ("The account\'s usage limit" in skills/event/limit.md, "Resuming a paused run" in skills/event/resume.md; D-107)'.replaceAll('skills/', `${PLUGIN}/skills/`);
 
 /** A part ended that a version before 0.7.0 left "paused" or "working" (a usage limit in a phase) is `done` again, and out of the pause. */
 function keepDone(s) {
