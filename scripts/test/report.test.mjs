@@ -90,6 +90,24 @@ test('a reopening and its redelivery: the FIX in the cost, the header up to date
   assert.equal(still(l.read()), still(text));
 });
 
+test("each delivery leaves the run's line in the runs' spend.jsonl, one a run, and a report of a run at work leaves none (22, D-115)", () => {
+  const l = lab();
+  const file = path.join(path.dirname(l.runDir), 'spend.jsonl');
+  const lines = () => fs.readFileSync(file, 'utf8').trim().split('\n').map((x) => JSON.parse(x));
+  const rows = { size: 'M', implementer: { model: 'opus', effort: 'high' }, reviewer: { model: 'opus', effort: 'high' }, critic: null };
+  l.state.parts = l.state.parts.map((p, n) => ({ ...p, ...rows, startedAt: p.doneAt.replace(/T(\d\d):\d\d/, `T0${9 - n}:00`) }));
+  l.write('state.json', JSON.stringify({ ...l.state, status: 'running' }));
+  assert.equal(l.run().out.spend, undefined);
+  assert.equal(fs.existsSync(file), false);
+  l.write('state.json', JSON.stringify(l.state));
+  const { out } = l.run();
+  assert.deepEqual(lines(), [out.spend]);
+  assert.deepEqual([out.spend.run, out.spend.at, out.spend.weight, out.spend.restUsd > 0], ['demo', '2026-12-04T09:40:00Z', 21.6, true]);
+  assert.equal(out.spend.usd + out.spend.restUsd, out.total);
+  l.run();
+  assert.equal(lines().length, 1);
+});
+
 test('an audit run by `claude -p` is shown apart, and a run with none has no such line (14, D-115)', () => {
   const l = lab();
   l.run();
