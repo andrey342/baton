@@ -19,6 +19,7 @@ Options on the `baton:` line, all optional, space-separated `key=value`:
   scope=40 | scope=backend:300,frontend:30   the files you expect to deliver, per repo: a first delivery that grows past it asks before publishing
   reviewRounds=4   the review rounds of each part (the profile's reviewRounds otherwise, 3 by default)
   criticRounds=2   the Critic rounds of a part and the review rounds they open (the profile's criticRoundLimit otherwise, 3 by default)
+  auditRounds=2   the rounds of a part's audit by batches (the profile's auditRoundLimit otherwise, 3 by default)
   snapshot=backend,frontend   the repos the profile's snapshot hook records, its snapshotRepos marker (default: the run's repos other than the root)
 A plan in another format can stay as it is: /baton:plan --adapt <plan> writes a map baton uses instead.
 -->
@@ -53,7 +54,7 @@ What to do, in plain words: the files, the behaviour, what is already decided.
 
 **Acceptance**
 - A check a reviewer can run or read (a test passes, a command prints something).
-- Another one.
+- «No X anywhere» names the sweep that proves it: a test, a script or a `grep` over every element, which fails when one X appears.
 
 <!--
 A part that needs something only one session may use at a time, one of the resources in .claude/baton.json, names it on a line of its own:

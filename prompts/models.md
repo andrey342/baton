@@ -54,6 +54,7 @@ Each row comes from the part's own work on the five axes, never from its kind al
   - **A Critic with a condition** (12, D-110): when only the work can show whether the part needs one («if the diff touches the public API», «if the review needed more than one round»), the row carries it in `when`, and the cell says it. It must be something the diff or the reviews show once the review is OK, never an opinion («if it is delicate»). The part's session runs the Critic when it holds or cannot be told, and says why when it does not. A contract the part's text already names needs no condition: that is a Critic.
   - **Haiku** costs a twentieth of Sonnet on short prompts, and five times more once a prompt passes 100K tokens ("Weight"): a part that copies or formats, with a gate that proves every line, may be worth it; one that must judge is not.
 - **The reviewer's skills**: always the `reviewSkills` of each repo of the part, and those of its `reviewSkillsByPath` that the part's files match, as "The reviewer's skills" in `/baton:run` says; the Critic's too.
+- **A part with a «no X» criterion** (D-116), one that says that something happens nowhere («no copy in inclusive wording», «no secret in a log»): the sweep that proves it (a test, a script or a `grep`, one case for each element, which fails when one X appears) before more effort. Reading finds some of them each round, on any model. When the plan does not name the sweep, the row's reason says that the part writes it before its first review.
 
 ## The table's columns and the notes under it (D-97)
 

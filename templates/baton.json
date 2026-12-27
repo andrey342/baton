@@ -7,7 +7,7 @@
   "branch": { "name": null, "createdBy": "baton" },
   "repoRunId": "{{yyyymmdd}}-{{run}}",
   "repos": [],
-  "$repos": "The run's repos, e.g. { \"name\": \"backend\", \"path\": \"backend\", \"base\": \"develop\", \"rules\": [\"AGENTS.md\"], \"reviewSkills\": [], \"reviewSkillsByPath\": [{ \"paths\": [\"Templates/**\"], \"skills\": [\"template-review\"] }], \"gates\": [{ \"run\": \"dotnet test\", \"ci\": true }] }, the root with \"path\": \".\". reviewSkills: the skills every review of a part in that repo loads. reviewSkillsByPath (optional; D-111): the skills a review loads only when a file the plan or the proposal names for the part matches one of its globs, written from that repo's folder; the proposal adds them to the part's reviewer and Critic rows. gates (optional; mejora 7 of 0.3, D-93): that repo's own gates, in the shape of the top-level gates, run from its folder; a part runs the gates of its repos, and the final review those of each repo it reviews. The top-level gates are the root's when its entry has none. A profile where no repo but the root has gates is read as in 0.4: every part runs the root's gates. skills/run/SKILL.md, Filling the brief.",
+  "$repos": "The run's repos, e.g. { \"name\": \"backend\", \"path\": \"backend\", \"base\": \"develop\", \"rules\": [\"AGENTS.md\"], \"reviewSkills\": [], \"reviewSkillsByPath\": [{ \"paths\": [\"Templates/**\"], \"skills\": [\"template-review\"] }], \"gates\": [{ \"run\": \"dotnet test\", \"ci\": true }] }, the root with \"path\": \".\". reviewSkills: the skills every review of a part in that repo loads. reviewSkillsByPath (optional; D-111): the skills a review loads only when a file the plan or the proposal names for the part matches one of its globs, written from that repo's folder; the proposal adds them to the part's reviewer and Critic rows. A glob: * and ? within a folder, ** across folders, {a,b}; one with no / matches at any depth. The row keeps the globs, so a review round after the first loads a skill again only when a file of it changed (D-116). gates (optional; mejora 7 of 0.3, D-93): that repo's own gates, in the shape of the top-level gates, run from its folder; a part runs the gates of its repos, and the final review those of each repo it reviews. The top-level gates are the root's when its entry has none. A profile where no repo but the root has gates is read as in 0.4: every part runs the root's gates. skills/run/SKILL.md, Filling the brief.",
   "runsDir": ".baton/runs",
   "untrackedPolicy": "stop",
   "hooks": {
@@ -60,6 +60,8 @@
   "reviewRounds": 3,
   "criticRoundLimit": 3,
   "$criticRoundLimit": "The most Critic rounds a part runs (per set of rounds: the brief's, then a replan's), 3 by default. The review rounds after a part's first Critic round (the check of a FAIL's fixes or of a PASS's P3 notes, and each round a NO sends back after it) count apart from reviewRounds, against this limit (L13, D-88). In a run, one part may be granted more without a replan (extraCriticRounds, D-110). prompts/implementer.md, The review loop, step 5.",
+  "auditRoundLimit": 3,
+  "$auditRoundLimit": "The most rounds of a part's audit by batches, 3 by default (D-116); a plan's auditRounds= wins, a replan gives them again, and one part may be granted more in a run (extraAuditRounds). The final review's own audit does not count here. prompts/implementer.md, The review loop, step 8.",
   "models": {
     "start": {
       "implementer": { "model": null, "effort": null },
