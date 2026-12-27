@@ -527,16 +527,27 @@ test('a subagent of this chat is a session without a window: one call per piece 
   for (const step of SUBAGENT_STEPS) assert.match(field, new RegExp(`\`${step}[\` ]`), step);
   assert.doesNotMatch(text, /"step"/);
   assert.match(call, /`"subagent": \{\}`, whose `step`[^\n]*the script writes/);
-  const at = ['1. **The STATE first**, in one message with the call', '2. **The Agent call**', '`run_in_background: true`', '3. **After it**, STATE `"subagent": { "id":', 'A call that the app refuses is made once more'].map((w) => call.indexOf(w));
+  const at = ['1. **Its rules and the STATE first**, in one message with the call', '2. **The Agent call**', '`run_in_background: true`', '3. **After it**, STATE `"subagent": { "id":', 'A call that the app refuses is made once more'].map((w) => call.indexOf(w));
   assert.ok(at.every((n, k) => n > (at[k - 1] ?? -1)), `in their order: ${at}`);
-  // Its prompt is a session's and what changes with no window: how it is reached, and that its turn's end is its work's.
-  assert.match(call, /Its `prompt` is the one its session would have started with, whole[^\n]*with the folder's sentences[^\n]*You have no inbox \(rule 13\): its messages reach you between two calls\. The end of your turn is the end of this work[^\n]*in the foreground, and never end with `reviewing`, `waiting-start` or the `waiting-monitor` line\.[^\n]*Without the Agent tool[^\n]*"By `claude -p`" in `implementer\.md`/);
+  // Its prompt is a session's, with the file of what changes, which it reads again after a compaction: a summary would lose
+  // the rules, and rule 5 of implementer.md, on disk, says the opposite of one. The call puts the file there, so a run
+  // launched by an earlier version has it too, and the rules are nowhere else.
+  assert.match(call, /Its `prompt` is the one its session would have started with, whole[^\n]*with the folder's sentences[^\n]*What that changes is in `<workerRunDir>\/subagent-rules\.md`, which wins over `implementer\.md` and the brief: read it whole before your first command, and the three again after any compaction/);
+  assert.ok(call.indexOf('`cp "PLUGIN/prompts/subagent-rules.md" "<workerRunDir>/subagent-rules.md"`') < call.indexOf('Then STATE'));
+  assert.doesNotMatch(text, /goes back to that chat's folder|waiting-monitor/);
+  assert.match(read('skills/run/SKILL.md'), /`subagent-rules\.md` \(a copy, at each call of a subagent/);
+  const rules = read('prompts/subagent-rules.md');
+  assert.match(rules, /After a compaction of your context, read the three again/);
+  assert.match(rules, /\*\*You have no inbox\*\* \(rule 13 of `implementer\.md`\)/);
+  assert.match(rules, /The end of your turn is the end of this work[^\n]*in the foreground, and never end with `reviewing`, `waiting-start` or the `waiting-monitor` line/);
+  assert.match(rules, /\*\*Without the Agent tool\*\*[^\n]*"By `claude -p`" in `implementer\.md`/);
   assert.match(read('prompts/implementer.md'), /^13\. \*\*Your inbox\*\*/m);
   // Its shell keeps no folder, which rule 5 counts on: the exception, for its own gates and for those of its reviewers.
-  assert.match(call, /Your shell goes back to that chat's folder after every call\. So, an exception to rule 5, each gate, install, step or `claude -p`, those of your own folder too, runs as `cd "<its folder>" && <the command>`, in one call[^\n]*the prompt of each reviewer, Critic and auditor of yours gives every gate with its folder/);
+  assert.match(rules, /Your shell goes back to that chat's folder after every call[^\n]*an exception to rule 5, each gate, install, step or `claude -p`, those of your own folder too, runs in one call with it:\n[^\n]*`cd "<its folder>" && <the command>`\n[^\n]*`Set-Location "<its folder>" -ErrorAction Stop; <the command>`/);
+  assert.match(rules, /Your reviewers, Critics and auditors start in that chat's folder too[^\n]*The prompt of each gives every gate with its folder/);
   assert.match(read('prompts/implementer.md'), /do not join the `cd` to the gate, end with `status: question`/);
   // The app tells a subagent to write no report file, and baton reads nothing else.
-  assert.match(call, /The files that `implementer\.md` names \(results, reviews\) are the work itself, which that chat reads from disk, not a report to it: write them/);
+  assert.match(rules, /The files that `implementer\.md` names are the work itself\*\*[^\n]*which that chat reads from disk, not a report to it: write them/);
   const notice = text.split('## Its notice and its messages')[1].split('\n## ')[0];
   for (const said of ['by `done.md` whole', 'Any other is no subagent of the run, or one whose work is decided: the quiet writes', '**With a word of the person in the same turn**, what they ask goes first', '`noBlock: true`', 'waits for that review to return']) assert.ok(notice.includes(said), said);
   // The quiet path is decided before `subagent.md` is read, so it says itself that a subagent has none.
