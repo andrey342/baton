@@ -144,6 +144,15 @@ test('a part done in subagents of the coordinating chat has their cost, by its `
   cents(old.total, u.total);
 });
 
+test("the coordinating chat's spend since the run began is apart from what it spent before (22, D-115)", () => {
+  const { projects, state } = lab();
+  const file = path.join(projects, 'C--repo', 'co.jsonl');
+  fs.appendFileSync(file, jsonl([{ ...msg('k0', 'claude-opus-5-5'), timestamp: '2026-12-01T09:00:00Z' }]));
+  const u = usage({ ...state, startedAt: '2026-12-02T00:00:00Z' }, { projects, coordinatorTitles: ['Lanza el plan demo'] });
+  cents(u.roles.coordinator.usd, 48);
+  cents(u.coordinatorSinceStart, 24 + 12); // k1 and its subagent's k2, not k0
+});
+
 test('the rounds run by claude -p are added from the parts\' reviewerUsage, the Agent tool\'s are not (D-91)', () => {
   const { projects, state, stateFile } = lab();
   state.parts[0].reviewerUsage = [
