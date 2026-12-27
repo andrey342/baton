@@ -403,7 +403,7 @@ function checkAddedRow(p, label, errors) {
 }
 
 /** Whether step 0 of deliver.md runs for this run's deliveries: a `finalReview` row or a `ci` gate, and a delivery that publishes. */
-function needsFinalReview(state) {
+export function needsFinalReview(state) {
   const mode = isObj(state.delivery) ? state.delivery.mode : null;
   if (mode === 'branch' || mode === 'none') return false;
   const ci = (gates) => Array.isArray(gates) && gates.some((g) => isObj(g) && g.ci === true);
@@ -3179,13 +3179,13 @@ function openDueOf(state, events) {
 /**
  * `wakeDue` (D-115): the run waits for a reset of the limit still ahead, its row is delegated, and no wake is scheduled for
  * it. The pause is written before its wake, so a turn cut in between leaves it so. Null once a word of theirs cancelled
- * one in this pause; one cancelled by the pause itself, to give its place, does not count.
+ * one in this pause; one cancelled by the pause itself, or one of another reset that no «para» cancelled, does not count.
  */
 function wakeDueOf(state, now) {
   const p = state.paused;
   if (state.version !== 2 || state.status !== 'paused' || !isObj(p) || p.reason !== 'usage-limit' || !(Date.parse(p.resumeAt) > now) || !rowDelegated(state, USAGE_LIMIT_WAKE)) return null;
   const w = state.scheduledWake;
-  if (isObj(w) && (w.status === 'scheduled' || (w.status === 'cancelled' && Date.parse(w.endedAt) > Date.parse(p.at)))) return null;
+  if (isObj(w) && (w.status === 'scheduled' || (w.status === 'cancelled' && (w.why === 'pause' || Date.parse(w.resumeAt) === Date.parse(p.resumeAt)) && Date.parse(w.endedAt) > Date.parse(p.at)))) return null;
   return `The run waits for the reset at ${p.resumeAt} and no wake is scheduled for it: CronCreate, then "scheduledWake" in a STATE, then the push and the line ("With the row delegated" in ${PLUGIN}/skills/event/limit.md). A chat with no CronCreate, or whose call was refused, leaves it: the run waits for the person's word.`;
 }
 

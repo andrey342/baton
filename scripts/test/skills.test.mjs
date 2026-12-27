@@ -766,7 +766,7 @@ test('the spend goes in the table by its script, and at each part\'s change nobo
   assert.match(words, /^\*\*The wait\*\* is a run that `check` paused:[^\n]*or null with `"unknown"` there\.$/m);
   assert.match(left, /with `reserve: false`, asked; with credits on, «Pay with credits» is one more answer, in place of «Wait for the reset» on a plan without Fable/);
   assert.ok(left.indexOf('first of all:') < left.indexOf('**A pause before the part'), 'what a launch does first is said first');
-  assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on, or not read, it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*«mis créditos están apagados»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`\), with its wake/);
+  assert.match(row('«sigue», «continúa»'), /word `"limit"`[^\n]*With credits on, or not read, it does not choose them[^\n]*«sigue, y paga con créditos»[^\n]*«mis créditos están apagados»[^\n]*after a «para» of theirs the pause is the limit's again \(`paused\.reason: "usage-limit"`, `paused\.at: "\$now"`\), with its wake \(`early`\)/);
   assert.match(row('«paga con créditos», at any time'), /word `"credits"`[^\n]*never a yes to something else/);
   assert.match(row('a cheaper version'), /holds its rows, whole/);
   // The rule for a word before the reset has the same exception where a pause is taken up (review r1, F-2).

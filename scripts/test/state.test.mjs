@@ -3746,6 +3746,13 @@ test('wakeDue: a wait for the limit\'s reset with its row and no wake is said, u
   // «no lo retomes solo», later in the same pause.
   const paused = applyEvent(s, { event: 'update', set: { ...wait(), scheduledWake: WAKE() } }, { now: NOW });
   assert.equal(applyTo(paused, { event: 'update', set: { scheduledWake: over({ status: 'cancelled', endedAt: LATER, why: 'no lo retomes solo' }) } }, LATER).wakeDue, undefined);
+  // One of another reset, taken out where the pause learns a new one, settles nothing; nor does that of their «para», once the pause is the limit's again (final review 4, F-2).
+  const gone = { scheduledWake: over({ status: 'cancelled', endedAt: LATER, why: 'its turn was cut' }) };
+  assert.ok(applyTo(paused, { event: 'update', set: { ...gone, 'paused.resumeAt': '2999-01-08T03:00:00Z' } }, LATER).wakeDue);
+  const stopped = { scheduledWake: over({ status: 'cancelled', endedAt: LATER, why: 'pause' }) };
+  assert.equal(applyTo(paused, { event: 'update', set: { ...stopped, 'paused.resumeAt': '2999-01-08T03:00:00Z' } }, LATER).wakeDue, undefined);
+  const para = applyEvent(paused, { event: 'update', set: { ...gone, 'paused.reason': 'person' } }, { now: LATER });
+  assert.ok(applyTo(para, { event: 'update', set: { 'paused.reason': 'usage-limit', 'paused.at': '$now' } }, LATER2).wakeDue);
 });
 
 test('openDue: in a turn of the person, the parts with no session this chat may open, and never in another (1d, D-114)', () => {
