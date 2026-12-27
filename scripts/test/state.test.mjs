@@ -4653,21 +4653,20 @@ test('the state keeps the spend the table said, a part its size, and a wrong fie
     at: NOW, plan: 'Ultra', basis: { runs: 5, usdPerWeight: 4.2, rest: 0.09, pace: 11.5 }, estimate: null,
     counters: { all: { percent: 40, resetsAt: '2999-01-01T03:00:00Z' }, fable: null },
     versions: [{ name: 'cheaper 1', parts: { B: { implementer: { model: 'opus', effort: 'medium' } } } }],
-    accept: null, parts: {}, warnedAt: {},
+    accept: null, warnedAt: {},
   };
   const s = runningState();
   s.parts[0].size = 'M';
   s.spend = spend;
   assert.deepEqual(validateState(s), []);
   // What a part's change writes: the reset it warned of is ahead.
-  const later = applyEvent(s, { event: 'update', set: { 'spend.accept': 'limit', 'spend.parts': { A: { usd: 12.5, fableUsd: 0 } }, 'spend.warnedAt.all': '2999-01-01T03:00:00Z' } }, { now: NOW });
+  const later = applyEvent(s, { event: 'update', set: { 'spend.accept': { word: 'limit', resetsAt: '2999-01-01T03:00:00Z' }, 'spend.warnedAt.all': '2999-01-01T03:00:00Z' } }, { now: NOW });
   assert.deepEqual(validateState(later), []);
   assert.equal(later.spend.warnedAt.all, '2999-01-01T03:00:00Z');
   const wrong = (change, re) => { const e = validateState({ ...s, spend: { ...spend, ...change } }); assert.ok(e.length === 1 && re.test(e[0]), JSON.stringify(e)); };
-  wrong({ accept: 'yes' }, /^spend\.accept: null, .*"limit".*"credits"/);
+  for (const accept of ['credits', { word: 'yes', resetsAt: null }, { word: 'limit' }]) wrong({ accept }, /^spend\.accept: null, .*"limit" \| "credits", "resetsAt"/);
   wrong({ accept: undefined }, /^spend\.accept/);
   wrong({ versions: [{ name: 'cheaper 1', parts: { Z: {} } }] }, /"Z" is not a part/);
-  wrong({ parts: { A: 12 } }, /^spend\.parts\.A/);
   wrong({ warnedAt: { all: 'today' } }, /^spend\.warnedAt/);
   wrong({ basis: { runs: 5 } }, /^spend\.basis/);
   wrong({ counters: { all: { percent: 40, resetsAt: 'Monday' } } }, /^spend\.counters/);

@@ -96,9 +96,7 @@
     "counters": {"all": {"percent": 51, "resetsAt": "2026-11-02T21:00:00Z"}, "fable": {"percent": 54, "resetsAt": "2026-11-02T21:00:00Z"}},
     "versions": [{"name": "cheaper 1", "parts": {"P2": {"critic": {"model": "opus", "effort": "high", "skills": [], "reason": "cheaper version: P2's Critic on Opus"}}}, "estimate": {"usd": {"low": 89, "mid": 127, "high": 241}, "week": {"low": 2, "mid": 2, "high": 4}, "fable": null, "verdict": "fits"}}],
     "accept": null,
-    "parts": {"P1": {"usd": 9.8, "fableUsd": 0}},
-    "warnedAt": {},
-    "notes": ["estimated: Sonnet and Haiku are taken as Opus for each dollar"]
+    "warnedAt": {}
   },
   "current": "P2",
   "humanBeforePublish": "ask-once",

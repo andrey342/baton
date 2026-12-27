@@ -297,17 +297,11 @@ const zero = () => ({ usd: 0, fable: 0, messages: 0, models: {} });
 const ofFable = (model) => /fable|mythos/i.test(String(model ?? ''));
 
 /**
- * The cost of a run by role and by part, from the transcripts found. With `only`, a part's id, just the transcripts
- * that hold its work are read, and its entry of `parts` is the one that is whole (scripts/spend.mjs, D-115). `until` ends
- * `coordinatorSinceStart`: when the chat began to lead another run.
+ * The cost of a run by role and by part, from the transcripts found. `until` ends `coordinatorSinceStart`: when the chat
+ * began to lead another run (D-115).
  */
 export function usage(state, opts = {}) {
-  let transcripts = findTranscripts(state, opts);
-  if (opts.only) {
-    const inChatOf = (Array.isArray(state.parts) ? state.parts : []).find((p) => p?.id === opts.only)?.subagentIds?.length > 0;
-    // A session that took several parts is found by its first one: the start of this one is in its text.
-    transcripts = transcripts.filter((t) => (t.role === 'coordinator' ? inChatOf : t.part === opts.only || fs.readFileSync(t.file).includes(`part ${opts.only} `)));
-  }
+  const transcripts = findTranscripts(state, opts);
   const roles = Object.fromEntries(ROLES.map((r) => [r, zero()]));
   const parts = {};
   const ids = new Set();

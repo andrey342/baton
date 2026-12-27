@@ -830,9 +830,9 @@ function checkScheduledWake(state, errors) {
 }
 
 /**
- * `spend` (22, D-115), what `spend.mjs estimate` printed at the proposal and what `spend.mjs check` adds at each part's
- * change: the figures the correction starts from (`basis`), the counters at the launch, the cheaper versions, what each
- * ended part spent (`parts`), the person's word on a part that does not fit (`accept`), and the counters already warned of.
+ * `spend` (22, D-115), what `spend.mjs estimate` printed at the proposal: the figures `spend.mjs check` measures the next
+ * part by (`basis`), the counters then, the cheaper versions, the person's word on a part that does not fit, with the
+ * reset it holds until (`accept`), and the counters already warned of.
  */
 function checkSpend(state, ids, errors) {
   const sp = state.spend;
@@ -845,11 +845,10 @@ function checkSpend(state, ids, errors) {
   if (!isObj(b) || !isCount(b.runs) || !(b.usdPerWeight === null || positive(b.usdPerWeight)) || !(Number.isFinite(b.rest) && b.rest >= 0) || !positive(b.pace)) errors.push(`spend.basis: { runs, usdPerWeight, rest, pace }, ${from}; "usdPerWeight" null in a repo with no earlier run`);
   const time = (x) => x === undefined || x === null || (typeof x === 'string' && TIME_RE.test(x));
   if (!['all', 'fable'].every((k) => time(sp.counters?.[k]?.resetsAt))) errors.push(`spend.counters: { "all", "fable" }, each { "percent", "resetsAt" } with the reset in UTC, or null, ${from}`);
-  if (sp.accept !== null && !SPEND_ACCEPTS.includes(sp.accept)) errors.push(`spend.accept: null, or what the person said to the wait: "limit", go on until it, or "credits", which only the words that name them write; got ${JSON.stringify(sp.accept ?? null)}`);
+  const a = sp.accept;
+  if (a !== null && !(isObj(a) && SPEND_ACCEPTS.includes(a.word) && a.resetsAt !== undefined && time(a.resetsAt))) errors.push(`spend.accept: null, or what the person said to a part that does not fit, with the week's reset it holds until: { "word": "limit" | "credits", "resetsAt" }, "credits" only by the words that name them; got ${JSON.stringify(a ?? null)}`);
   if (!Array.isArray(sp.versions) || !sp.versions.every((v) => isObj(v) && isText(v.name) && isObj(v.parts))) errors.push('spend.versions: [{ "name", "parts": { "<part>": { "<role>": <its whole row> } }, "estimate" }], the cheaper versions, or an empty list');
   else for (const v of sp.versions) for (const id of Object.keys(v.parts)) if (!known.has(id)) errors.push(`spend.versions, ${v.name}: "${id}" is not a part`);
-  for (const [id, x] of Object.entries(isObj(sp.parts) ? sp.parts : {})) if (!known.has(id) || !isObj(x) || !(Number.isFinite(x.usd) && x.usd >= 0)) errors.push(`spend.parts.${id}: { "usd", "fableUsd" } of a part of the run, as \`spend.mjs check\` prints it`);
-  if (sp.parts !== undefined && !isObj(sp.parts)) errors.push('spend.parts: { "<part>": { "usd", "fableUsd" } }, what each ended part spent');
   if (sp.warnedAt !== undefined && (!isObj(sp.warnedAt) || !Object.entries(sp.warnedAt).every(([k, t]) => ['all', 'fable'].includes(k) && (t === 'unknown' || (typeof t === 'string' && TIME_RE.test(t)))))) errors.push('spend.warnedAt: { "all", "fable" }, each the reset of the counter a push warned of, or "unknown"');
 }
 
