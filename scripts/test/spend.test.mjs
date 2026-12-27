@@ -414,6 +414,41 @@ test('check with the credits on, nobody having chosen them: the high end of the 
   assert.equal(at(running({ history: [] }), { ...on, week: 95 }).do, 'nothing');
 });
 
+test('with nothing left of the week and credits that may pay, a part waits with no figure too, and the block and the push say so with no USD (critic of 0.8, F-1)', () => {
+  const none = (week, plan = 'Ultra') => { const u = account({ week, plan }); delete u.plan.extraUsage; return u; };
+  const on = (week, plan = 'Ultra') => account({ week, plan, credits: true });
+  // No earlier run, and a plan with no figure.
+  for (const [history, plan] of [[[], 'Ultra'], [[], 'Pro'], [past(5), 'Team'], [[], 'Team']]) for (const usage of [on, none]) {
+    const { r, s } = launching({ usage: usage(100, plan) }, history);
+    const c = check(s, usage(100, plan), { now: NOW });
+    assert.deepEqual([c.do, c.next, c.resumeAt, c.push.length], ['wait', 'A', RESET, 1]);
+    assert.match(c.why, /nothing is left of the week, and part A has no figure, and nobody chose to pay with credits/);
+    assert.match(c.push[0], /^Your week is at 100 %, and part A would go past the limit, which your credits would pay(, if they are on)?\. .*To start it now, say «go on, and pay with credits», which holds until that reset; I cannot estimate how much\.$/);
+    assert.doesNotMatch(c.push[0], /USD|NaN|undefined/);
+    assert.match(r.block[0], /You are at 100 % of the week; it resets on Mon/);
+    assert.match(r.block.at(-1), /^As it is: A waits for the reset, and I start it by myself on Mon \d\d:05\. Or «pay with credits»(, if they are on,)? until that reset; or a saved limit reset/);
+    // Short of it, it starts, and the block says no more than before.
+    const under = launching({ usage: usage(99, plan) }, history);
+    assert.deepEqual([check(under.s, usage(99, plan), { now: NOW }).do, /^As it is/.test(under.r.block.at(-1))], ['nothing', false]);
+    // At a part's change too; with their word it starts, and the push says that it is past the limit.
+    const later = running({ history, usage: usage(40, plan) });
+    assert.equal(check(later, usage(100, plan), { now: NOW }).do, 'wait');
+    later.spend.accept = { word: 'credits', resetsAt: RESET };
+    const goes = check(later, usage(100, plan), { now: NOW });
+    assert.equal(goes.do, 'nothing');
+    assert.match(goes.push[0], /Part B starts past the limit, and it spends your credits/);
+  }
+  // Credits off: the launch starts, and the limit is what stops it.
+  const off = launching({ usage: account({ week: 100 }) }, []);
+  assert.deepEqual([check(off.s, account({ week: 100 }), { now: NOW }).do, off.r.block.some((l) => l.startsWith('As it is'))], ['nothing', false]);
+  // A FIX goes, and says it; so do the final review and what follows.
+  const fix = running({ history: [], usage: on(40), status: ['done', 'done', 'done'] });
+  assert.match(check(fix, on(100), { now: NOW }).push[0], /From here the final review, the delivery and the close go on past the limit, paid by your credits\./);
+  fix.parts.push({ ...part('FIX-1'), status: 'working', startedAt: null });
+  const goes = check(fix, on(100), { now: NOW });
+  assert.deepEqual([goes.do, goes.push], ['nothing', ['Your week is at 100 %, and FIX-1 starts all the same: it goes past the limit, which your credits would pay. To stop it, say «pause».']]);
+});
+
 /** The launch: the first part `working`, its session not started. An addendum's has the run's own parts before it. */
 const launching = (input, history, now, earlier = []) => { const r = propose(input, history, now); return { r, s: { parts: [...earlier, ...(input.parts ?? TABLE).map((p, n) => ({ ...p, status: n ? 'pending' : 'working', startedAt: null, session: null }))], spend: r.spend } }; };
 
@@ -435,6 +470,13 @@ test('at the launch, a table that says that it fits never waits, and its line sa
   }
   assert.match(propose({ parts: large, versions: [], usage: account({ plan: 'Pro', week: 90, credits: true }) }, past(5), before(144)).block.at(-1), /^As it is: A waits for the reset, and I start it by myself on Mon \d\d:05; from there I do what fits each week and go on by myself after each reset\. Or/);
   assert.ok(fits > 500 && waits > 5, `${fits} ${waits}`);
+  // With no earlier run, or on a plan with no figure, the line and the check agree too (critic of 0.8, F-1).
+  for (const [history, plan] of [[[], 'Ultra'], [[], 'Pro'], [past(5), 'Team']]) for (const credits of [true, false]) for (const hours of [1, 144]) for (let week = 0; week <= 100; week += 1) {
+    const usage = account({ week, credits, plan });
+    const { r, s } = launching({ parts: small, versions: [], usage }, history, before(hours));
+    const c = check(s, usage, { now: before(hours) });
+    assert.deepEqual([c.do === 'wait', / A waits for the reset, /.test(r.block.at(-1))], [credits && week === 100, credits && week === 100], `${plan} ${week} % ${credits}`);
+  }
 });
 
 test('a first part that waited is looked at again as it is taken up, and a FIX never waits (review r3, F-1)', () => {
@@ -642,7 +684,7 @@ test('credits turned on after the table said otherwise are said once, and a run 
 test('a FIX never waits, and with credits on it says each time that it may spend them (final review, F-3)', () => {
   const s = (credits) => { const r = running({ usage: account({ credits }), status: ['done', 'done', 'done'], warnedAt: { all: RESET } }); return { ...r, parts: [...r.parts, { ...part('FIX-1'), status: 'working', startedAt: null }] }; };
   const says = at(s(true), { week: 100, credits: true });
-  assert.deepEqual([says.do, says.push], ['nothing', ['Your week is at 100 %, and FIX-1 starts all the same: it might go past the limit, which your credits would pay. To stop it, say «pause».']]);
+  assert.deepEqual([says.do, says.push], ['nothing', ['Your week is at 100 %, and FIX-1 starts all the same: it goes past the limit, which your credits would pay. To stop it, say «pause».']]);
   assert.deepEqual([at(s(true), { week: 40, credits: true }).push, at(s(false), { week: 100 }).push], [undefined, undefined]);
 });
 

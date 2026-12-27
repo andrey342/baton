@@ -3730,6 +3730,24 @@ test('a session opened ahead that the machine check frees leaves its part to sta
   assert.deepEqual(validateState(s, { now: new Date(NOW) }), []);
 });
 
+test('wakeDue: a wait for the limit\'s reset with its row and no wake is said, until one is scheduled or a word of theirs took it out (critic of 0.8, F-7)', () => {
+  const s = runningState();
+  s.authority = { allow: [], delegated: [{ row: 'usage-limit-wake', scope: 'this run', at: NOW, words: 'sí' }] };
+  const reset = '2999-01-01T03:00:00Z';
+  const wait = (resumeAt = reset, reason = 'usage-limit') => ({ status: 'paused', paused: { at: '$now', from: 'running', parts: [], next: 'B', held: [], waiting: null, reason, resumeAt } });
+  const due = (set, state = s) => applyTo(state, { event: 'update', set, trace: { origin: 'session' } }, NOW).wakeDue;
+  assert.match(due(wait()), /waits for the reset at 2999-01-01T03:00:00Z and no wake is scheduled for it: CronCreate/);
+  const over = (more) => WAKE({ endedAt: NOW, ...more });
+  assert.ok(due({ ...wait(), scheduledWake: over({ status: 'fired' }) }));
+  assert.ok(due({ ...wait(), scheduledWake: over({ status: 'cancelled', why: "the pause's own takes its place" }) }));
+  // With its wake, early or not; with none known; past; without the row; paused by them; at work.
+  for (const early of [undefined, true]) assert.equal(due({ ...wait(), scheduledWake: WAKE(early ? { early } : {}) }), undefined);
+  assert.deepEqual([due(wait(null)), due(wait('2026-12-01T00:00:00Z')), due(wait(), runningState()), due(wait(reset, 'person')), due({ 'spend': null })], [undefined, undefined, undefined, undefined, undefined]);
+  // «no lo retomes solo», later in the same pause.
+  const paused = applyEvent(s, { event: 'update', set: { ...wait(), scheduledWake: WAKE() } }, { now: NOW });
+  assert.equal(applyTo(paused, { event: 'update', set: { scheduledWake: over({ status: 'cancelled', endedAt: LATER, why: 'no lo retomes solo' }) } }, LATER).wakeDue, undefined);
+});
+
 test('openDue: in a turn of the person, the parts with no session this chat may open, and never in another (1d, D-114)', () => {
   const chat = (effort, model = 'opus') => ({ ...COORD, model, effort });
   // Six parts, A at work; all their rows at high, but as `rows` says.

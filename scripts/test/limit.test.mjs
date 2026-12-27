@@ -293,6 +293,13 @@ test('decide at a run already paused: nothing is sent inside a pause, and only t
   for (const status of ['scheduled', 'cancelled']) for (const [a, b] of [[PAST, short(PAST)], [short(PAST), PAST]]) {
     assert.equal(played({ more: { ...own, paused: { ...own.paused, resumeAt: a }, scheduledWake: { id: 'c', status, resumeAt: b, scheduledAt: T(1) } }, args: ['--app-continue'] }).do, 'hold', `${status} ${a}`);
   }
+  // One still scheduled after its time had its own turn cut by a limit: the app's continue takes the run up, and no other turn does (critic of 0.8, F-5).
+  const cutWake = (wakeAt) => ({ ...own, paused: { ...own.paused, resumeAt: PAST }, scheduledWake: { id: 'c', status: 'scheduled', resumeAt: PAST, wakeAt, scheduledAt: T(1) } });
+  const gone = Object.values(openers).map((args) => played({ more: cutWake(PAST), args }).do);
+  assert.deepEqual(gone, ['hold', 'resume', 'resume']);
+  assert.equal(played({ more: cutWake(AHEAD), args: ['--app-continue'] }).do, 'hold');
+  // With another reset ahead, that continue learns it; an automated turn, which may be the wake's own, does not.
+  assert.deepEqual(['app-continue', 'automated'].map((o) => played({ rows: [cutBy(T(6), AHEAD)], part: { status: 'paused' }, more: cutWake(PAST), args: openers[o] }).do), ['pause', 'hold']);
   // Their word against the wake holds for the whole pause, whatever reset it learns later; one of an earlier pause does not.
   const learnt = (scheduledAt) => ({ ...own, scheduledWake: { id: 'c', status: 'cancelled', resumeAt: T(9), scheduledAt } });
   assert.deepEqual([T(9), T(8), T(7)].map((at) => played({ more: learnt(at), args: ['--app-continue'] }).do), ['hold', 'hold', 'resume']);

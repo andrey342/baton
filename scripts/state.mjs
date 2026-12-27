@@ -3145,7 +3145,7 @@ function archiveDueOf(state) {
   return due;
 }
 
-const OPEN_DUE = `Pending parts with no session that this chat may open, in the plan's order, each with the "effort" its start asks for. First what the person asked for in this turn, and its writes. Then, one at a time: node "${PLUGIN}/scripts/memory.mjs", and with its "fits" above 0, or null, the start and its "session" event with "ahead": true ("The sessions opened ahead" in ${PLUGIN}/skills/event/start.md). A "fits" of 0, or a start the app refuses (written with "trace": { "start": "refused" }), ends the openings of this turn, and nothing is asked: the parts left are named again in the person's next turn, and each starts at its own all the same.`;
+const OPEN_DUE = `Pending parts with no session that this chat may open, in the plan's order, each with the "effort" its start asks for. First what the person asked for in this turn, and its writes. Then, node "${PLUGIN}/scripts/memory.mjs" once, and as many as its "fits" says (null: all of them), one at a time: the start and its "session" event with "ahead": true ("The sessions opened ahead" in ${PLUGIN}/skills/event/start.md). A "fits" of 0, or a start the app refuses (written with "trace": { "start": "refused" }), ends the openings of this turn, and nothing is asked: the parts left are named again in the person's next turn, and each starts at its own all the same.`;
 const OPEN_DUE_UNREAD = 'Parts are pending with no session, and this turn has not read this chat\'s effort, above which the app starts none: get_session for "self", and "coordinator": { "sessionId", "model", "effort" } in an "update" of this turn, which prints here the parts to open. A turn that has just been refused a start opens none.';
 
 /**
@@ -3174,6 +3174,19 @@ function openDueOf(state, events) {
     .filter((p) => !over(effortRank, effortsOf(p).start, chat.effort) && !over(familyRank, p.implementer?.model, chat.model))
     .slice(0, room).map((p) => ({ part: p.id, effort: effortsOf(p).start }));
   return parts.length ? { parts, why: OPEN_DUE } : null;
+}
+
+/**
+ * `wakeDue` (D-115): the run waits for a reset of the limit still ahead, its row is delegated, and no wake is scheduled for
+ * it. The pause is written before its wake, so a turn cut in between leaves it so. Null once a word of theirs cancelled
+ * one in this pause; one cancelled by the pause itself, to give its place, does not count.
+ */
+function wakeDueOf(state, now) {
+  const p = state.paused;
+  if (state.version !== 2 || state.status !== 'paused' || !isObj(p) || p.reason !== 'usage-limit' || !(Date.parse(p.resumeAt) > now) || !rowDelegated(state, USAGE_LIMIT_WAKE)) return null;
+  const w = state.scheduledWake;
+  if (isObj(w) && (w.status === 'scheduled' || (w.status === 'cancelled' && Date.parse(w.endedAt) > Date.parse(p.at)))) return null;
+  return `The run waits for the reset at ${p.resumeAt} and no wake is scheduled for it: CronCreate, then "scheduledWake" in a STATE, then the push and the line ("With the row delegated" in ${PLUGIN}/skills/event/limit.md). A chat with no CronCreate, or whose call was refused, leaves it: the run waits for the person's word.`;
 }
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
@@ -3535,6 +3548,8 @@ export function applyFile(stateFile, eventOrList, { now = new Date(), write = tr
   if (chain) out.startChain = chain;
   const open = chain ? null : openDueOf(next, events);
   if (open) out.openDue = open;
+  const wakeDue = wakeDueOf(next, Date.parse(stamp));
+  if (wakeDue) out.wakeDue = wakeDue;
   if (newer) out.newer = newer;
   if (below.length) out.startBelow = { why: START_BELOW, starts: below };
   if (chatBelow) out.chatBelow = chatBelow;
