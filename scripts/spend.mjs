@@ -216,8 +216,8 @@ const endOf = (state) => list(state.parts).map((p) => p.doneAt).filter(Boolean).
 
 /**
  * A run's line of the history, from its state and what usage() measured: `usd` is its parts' (the final review and the
- * close included, which run in a part's session), `restUsd` the coordinating chat's since the run began, null when its
- * transcript was not found. A run with a part not measured has no `usd`: half of a run against its whole weight would lie.
+ * close included, which run in a part's session), `restUsd` the coordinating chat's on this run (`nextRunAt` ends it),
+ * null when its transcript was not found. A run with a part not measured has no `usd`: half of a run against its whole weight would lie.
  */
 export function lineOf(state, u, { events = [] } = {}) {
   const parts = list(state.parts).filter((p) => p.status === 'done');
@@ -238,14 +238,27 @@ export function lineOf(state, u, { events = [] } = {}) {
   };
 }
 
+/** Each run under a folder of runs, `[{ dir, state }]`; one with no state, or a broken one, is left out. */
+function runsIn(runsDir) {
+  if (!fs.existsSync(runsDir)) return [];
+  return fs.readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).flatMap((d) => {
+    const dir = path.join(runsDir, d.name);
+    try { const state = JSON.parse(readText(path.join(dir, 'state.json'))); return isObj(state) && state.run ? [{ dir, state }] : []; } catch { return []; }
+  });
+}
+
+/** When the chat that led this run last began the next one it led, so that what it spends on that one is not this one's. */
+export function nextRunAt(state, runsDir) {
+  const chat = state.coordinator?.sessionId;
+  if (!chat) return null;
+  return runsIn(runsDir).map((r) => r.state).filter((s) => String(s.run) !== String(state.run) && Date.parse(s.startedAt) > Date.parse(state.startedAt)
+    && [s.coordinator, ...list(s.coordinators)].some((c) => c?.sessionId === chat)).map((s) => s.startedAt).sort()[0] ?? null;
+}
+
 /** The lines of the last finished runs that have none, from their transcripts. */
 export function missingLines(runsDir, { projects = null, history = readHistory(runsDir) } = {}) {
-  if (!fs.existsSync(runsDir)) return [];
-  const runs = fs.readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).flatMap((d) => {
-    const dir = path.join(runsDir, d.name);
-    let state = null;
-    try { state = JSON.parse(readText(path.join(dir, 'state.json'))); } catch { /* no state, or a broken one */ }
-    if (!isObj(state) || state.version !== 2 || !state.run || !(state.closedAt || ['delivered', 'closed'].includes(state.status))) return [];
+  const runs = runsIn(runsDir).flatMap(({ dir, state }) => {
+    if (state.version !== 2 || !(state.closedAt || ['delivered', 'closed'].includes(state.status))) return [];
     const at = endOf(state) ?? state.updatedAt ?? state.startedAt;
     return Number.isNaN(Date.parse(at)) ? [] : [{ dir, state, at }];
   });

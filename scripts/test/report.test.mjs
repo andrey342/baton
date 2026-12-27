@@ -104,8 +104,16 @@ test("each delivery leaves the run's line in the runs' spend.jsonl, one a run, a
   assert.deepEqual(lines(), [out.spend]);
   assert.deepEqual([out.spend.run, out.spend.at, out.spend.weight, out.spend.restUsd > 0], ['demo', '2026-12-04T09:40:00Z', 21.6, true]);
   assert.equal(out.spend.usd + out.spend.restUsd, out.total);
+  // The chat led another run later: its report rebuilt, this one keeps only what went before that one began.
+  const next = path.join(path.dirname(l.runDir), 'later');
+  fs.mkdirSync(next);
+  const other = (coordinator, startedAt) => fs.writeFileSync(path.join(next, 'state.json'), JSON.stringify({ version: 2, run: 'later', startedAt, coordinator }));
+  other({ sessionId: 'local_c' }, '2026-12-03T11:00:00Z'); // the chat's one message is of 12:00
   l.run();
-  assert.equal(lines().length, 1);
+  assert.deepEqual(lines().map((x) => [x.run, x.restUsd]), [['demo', 0]]);
+  other({ sessionId: 'local_other' }, '2026-12-03T11:00:00Z');
+  l.run();
+  assert.equal(lines()[0].restUsd, out.spend.restUsd);
 });
 
 test('an audit run by `claude -p` is shown apart, and a run with none has no such line (14, D-115)', () => {

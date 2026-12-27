@@ -298,7 +298,8 @@ const ofFable = (model) => /fable|mythos/i.test(String(model ?? ''));
 
 /**
  * The cost of a run by role and by part, from the transcripts found. With `only`, a part's id, just the transcripts
- * that hold its work are read, and its entry of `parts` is the one that is whole (scripts/spend.mjs, D-115).
+ * that hold its work are read, and its entry of `parts` is the one that is whole (scripts/spend.mjs, D-115). `until` ends
+ * `coordinatorSinceStart`: when the chat began to lead another run.
  */
 export function usage(state, opts = {}) {
   let transcripts = findTranscripts(state, opts);
@@ -310,14 +311,14 @@ export function usage(state, opts = {}) {
   const roles = Object.fromEntries(ROLES.map((r) => [r, zero()]));
   const parts = {};
   const ids = new Set();
-  // A chat may have led other runs before this one: what it spent since this one began is apart (22, D-115).
+  // A chat may have led other runs before this one, and after it: what it spent on this one is apart (22, D-115).
   let sinceStart = 0;
   const count = (bucket, d, chat = false) => {
     const m = d.message || {};
     if (d.type !== 'assistant' || !m.usage || !m.id || ids.has(m.id)) return;
     ids.add(m.id);
     const usd = messageCost(m.usage, m.model);
-    if (chat && !(Date.parse(d.timestamp) < Date.parse(state.startedAt))) sinceStart += usd;
+    if (chat && !(Date.parse(d.timestamp) < Date.parse(state.startedAt)) && !(Date.parse(d.timestamp) >= Date.parse(opts.until))) sinceStart += usd;
     for (const b of bucket) {
       b.usd += usd;
       if (ofFable(m.model)) b.fable += usd;

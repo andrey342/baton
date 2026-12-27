@@ -38,7 +38,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkoutOf, cleanText, rootsOf } from './clean.mjs';
 import { nowIso } from './decisions.mjs';
-import { lineOf, writeLine } from './spend.mjs';
+import { lineOf, nextRunAt, writeLine } from './spend.mjs';
 import { UsageError, usage } from './usage.mjs';
 
 /** The report's sections, in the template's order; the script's own, by the name of their comments. */
@@ -491,7 +491,7 @@ export function report(stateFile, { projects = null, coordinatorTitles = [], ext
   const clean = (t) => cleanText(t, { roots: rootsOf(state) });
   const branches = branchesOf(state);
   const idle = Object.keys(branches).filter((n) => branches[n].head === state.repos[n].baseSha);
-  const u = usage(state, { projects, coordinatorTitles, extra });
+  const u = usage(state, { projects, coordinatorTitles, extra, until: nextRunAt(state, path.dirname(dir)) });
   const chats = u.transcripts.filter((t) => t.role === 'coordinator').map((t) => t.file);
   const messages = personMessages(chats.flatMap((f) => jsonLines(readText(f))));
   const compared = chats.length ? comparePresses(list(state.presses).filter(isObj), messages, state.closedAt ?? null) : null;
