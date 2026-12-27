@@ -3504,6 +3504,11 @@ test('subagent: the part whole in one call, its id kept, no session beside it, a
   // The app does not know the id: another takes the work, and both are kept for the cost.
   r.on({ subagent: { gone: 'No agent a1 found' } });
   assert.equal(r.b().subagent.id, null);
+  // Its result does not close the part before the state has its id: the cost of its work would be lost.
+  const over = { event: 'done', part: 'B', inventory: INVENTORY, endSha: { root: SHA('c') }, rounds: 2, reviewerUsage: USAGE(2), wake: true };
+  const list = (first) => applyTo(JSON.parse(fs.readFileSync(r.file, 'utf8')), [...first, over], LATER);
+  assert.throws(() => list([]), /part B: its work was a subagent's of this chat whose id the state lacks.*"subagent": \{ "id": "<the id of its notice>" \}.*`cli-review\.mjs calls` gives it.*"subagent": null/);
+  for (const subagent of [{ id: 'a2' }, null]) assert.equal(list([{ event: 'update', part: 'B', subagent }]).part.status, 'done', JSON.stringify(subagent));
   r.on({ subagent: { id: 'a2' } });
   // The person's word is attended meanwhile, and leaves it as it is.
   r.on({ person: '¿cómo va?', trace: { origin: 'person', turn: LATER } });
@@ -3534,6 +3539,8 @@ test('subagent of a phase: one for what each message asks, in the part already d
   const b = () => partOf(read(), 'B');
   const was = b().startedAt;
   on({ subagent: {} });
+  // Nor does its result move the phase on.
+  assert.throws(() => on({ set: { 'closing.phase': 'deliver' } }), /whose id the state lacks/);
   on({ subagent: { id: 'x1' } });
   assert.deepEqual([b().subagent.step, b().subagentIds, b().startedAt], ['review', ['x1'], was]);
   const session = { event: 'session', part: 'B', session: { id: 'local_x', name: 'baton-demo-final' } };
@@ -3553,6 +3560,7 @@ test('subagent of a phase: one for what each message asks, in the part already d
   on({ subagent: { id: 'x3' } });
   on([{ event: 'update', closeStep: { step: 'clientTests', status: 'done' } }, { event: 'update', part: 'B', closeStep: { step: 'qaMatrix', status: 'working' }, subagent: {} }]);
   assert.deepEqual([b().subagent, b().subagentIds], [{ id: null, step: 'steps qaMatrix', at: LATER2 }, ['x1', 'x2', 'x3']]);
+  on({ subagent: { id: 'x4' } });
   on({ closeStep: { step: 'qaMatrix', status: 'done' }, set: { status: 'running', 'closing.phase': null } });
   assert.equal(b().subagent, undefined);
   assert.deepEqual(validateFile(file), []);

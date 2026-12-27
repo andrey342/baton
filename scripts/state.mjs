@@ -1595,7 +1595,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
   }
 
   // The work of a phase that is over leaves with its subagent: what follows may find a session (D-114).
-  if (phaseMoves(state, ev)) for (const p of s.parts) if (isObj(p) && p.id === state.current) delete p.subagent;
+  if (phaseMoves(state, ev)) for (const p of s.parts) if (isObj(p) && p.id === state.current) { needsItsId(p); delete p.subagent; }
 
   if (ev.event === 'session') {
     const part = findPart(s, ev.part, 'session');
@@ -1701,6 +1701,7 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     let usage = null;
     if (ev.reviewerUsage !== undefined) usage = parseReviewerUsage(ev.reviewerUsage, { rounds: ev.rounds, criticRounds: isCount(ev.criticRounds) ? ev.criticRounds : 0 });
     else if (isV05(s)) throw new StateError('"done" needs "reviewerUsage": the result\'s reviewer_usage line, r<n> <USD> USD | <tokens> tokens | ?, and c<n> for the Critic\'s rounds (D-86)');
+    needsItsId(part);
     // What the coordinator's own two calls of batches.mjs answered (11, D-103), required from 0.6.1 on.
     const checks = checkDoneChecks(ev, part.id, atLeast(s.pluginVersion, '0.6.1'));
     newPartFields(part);
@@ -2030,6 +2031,11 @@ function subagentStep(state, part) {
   if (part?.status !== 'done') return 'part';
   const { phase, steps } = state.closing ?? {};
   return phase === 'steps' ? `steps ${(Array.isArray(steps) ? steps : []).find((x) => isObj(x) && x.status === 'working')?.step}` : phase;
+}
+
+/** The work of a subagent is not over while the state lacks its id: `usage.mjs` would count it as this chat's own (D-114). */
+function needsItsId(part) {
+  if (isObj(part.subagent) && part.subagent.id === null) throw new StateError(`part ${part.id}: its work was a subagent's of this chat whose id the state lacks, and its cost would be this chat's. First in this list, an "update" with "part": "${part.id}" and "subagent": { "id": "<the id of its notice>" }; with no notice at hand, \`cli-review.mjs calls\` gives it, and when it finds none, "subagent": null ("After a cut" in ${PLUGIN}/skills/event/subagent.md)`);
 }
 
 /** Why no session takes a part, or is about to: a subagent of this chat has it (D-114). */
