@@ -3,7 +3,8 @@
 // (proposals 24, 32, 38 and 41, D-91).
 //
 //   node cli-review.mjs subagent <agent id | its .jsonl> --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]
-//   node cli-review.mjs calls <state.json> --part <id> | --worker [--session <id>] [--projects <dir>]
+//   node cli-review.mjs calls <state.json> --part <id> [--session <id>] [--projects <dir>]
+//   node cli-review.mjs worker <state.json> [--session <id>] [--projects <dir>]
 //   node cli-review.mjs check <round>.json --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]
 //   node cli-review.mjs agent <baton's root>/agents/reviewer.md --out <run folder>/reviewer-agent.json
 //
@@ -16,12 +17,16 @@
 // subagent has not ended exits 3, with what it is on in `atWork`: wait and check again. When its transcript has been
 // quiet too long (10 minutes after a turn it closed with no verdict, else 20), it exits 4: one message to the
 // subagent, before the round is taken as lost. One that waits for a subagent of its own is as quiet as that one (D-114).
-// Neither writes anything.
+// It exits 4 at once when the process of its chat started after its last line: it died with the one before, the app closed
+// say. Neither writes anything.
 // `calls` says whether the call of the subagent that does a part, or its phase's work, went out when the state has no id
 // of it (`subagent.id` null, D-114): a compaction may have hidden it from the chat, and a second one would commit beside
 // the first. It lists the subagents that this chat ($CLAUDE_CODE_SESSION_ID, or --session) launched since `subagent.at`
 // and no part holds; never one that a subagent started. Exit 0, with `calls` and what to do in `next`; 2, when it
-// could not look. With --worker in place of --part, the pause worker's, launched since `pauseWorker.call.at`.
+// could not look.
+// `worker` settles the pause worker's call that the state awaits (`pauseWorker.call`, D-114), its id looked for the same
+// way when it is null, and says what to do in `next`: 0, answered, with the `answer`; 3, at work; 1, the call is made
+// again, or a usage limit cut it (`limit`); 2, when it could not look.
 // `check` reads the JSON that `claude -p --output-format json` wrote at its end, and the run's own transcript
 // (<projects>/<folder>/<session_id>.jsonl; by default the projects folder of $CLAUDE_CONFIG_DIR, else of
 // ~/.claude), and exits 0 only when the round can
@@ -90,6 +95,7 @@ export function subagentFile(ref, projects) {
  * it closed with no verdict, to wait for a command in the background: the 11 that did it had their command over within 8.2.
  */
 export const QUIET_MINUTES = { call: 20, closed: 10 };
+const CLOSED = 'a turn it closed with no verdict';
 
 /** The minutes since a transcript's last line: the later of its last timestamp and the file's own time. */
 export function silentMinutes(transcript, fileTime = 0, now = Date.now()) {
@@ -98,13 +104,33 @@ export function silentMinutes(transcript, fileTime = 0, now = Date.now()) {
 }
 
 /**
+ * Whether the process of its chat started after a subagent's last line, so it died with the one before: Claude Code keeps
+ * a file for each process at work, `<config>/sessions/<pid>.json`, with its session and its start. Without that file,
+ * false: only its silence tells.
+ */
+function diedWithItsChat(file, projects) {
+  const [folder, session] = [path.join(path.dirname(projects), 'sessions'), path.basename(path.dirname(path.dirname(file)))];
+  const starts = (fs.existsSync(folder) ? fs.readdirSync(folder) : []).filter((n) => n.endsWith('.json')).flatMap((n) => {
+    try { const d = JSON.parse(fs.readFileSync(path.join(folder, n), 'utf8')); return d.sessionId === session && Number.isFinite(d.startedAt) && process.kill(d.pid, 0) ? [d.startedAt] : []; } catch { return []; /* torn, or of a process that is gone */ }
+  });
+  return starts.length > 0 && Math.min(...starts) > lastWritten(file);
+}
+
+/** `checkSubagent` of a transcript on disk, with how long it has been silent. */
+const readSubagent = (file, projects, row) => {
+  const text = fs.readFileSync(file, 'utf8');
+  return checkSubagent(text, { ...row, silent: silentMinutes(text, lastWritten(file)), died: diedWithItsChat(file, projects) });
+};
+
+/**
  * Checks the transcript of a round run by the Agent tool against the row (D-110): the fields of `checkRun`, with
  * `answers` per model, `limit` and `atWork`. A subagent has ended when it handed its answer back, when its last
  * answer closed the turn, or when the app wrote an error or an interruption in its place; and a message sent to it
  * after that has it at work again (D-114), its last hand-back still its answer. Until then `atWork` says
- * what it is on, and nothing else is judged; `quiet` in it, that it has been quiet for QUIET_MINUTES.
+ * what it is on, and nothing else is judged; `quiet` in it, that it has been quiet for QUIET_MINUTES, or that it `died`
+ * with its chat's process.
  */
-export function checkSubagent(transcript, { model, effort = null, silent = 0 } = {}) {
+export function checkSubagent(transcript, { model, effort = null, silent = 0, died = false } = {}) {
   if (!model) throw new UsageError('subagent needs --model <the row\'s model id>');
   const problems = [];
   const answers = new Map(); // a message's id → its model: one answer is a line per block
@@ -156,12 +182,12 @@ export function checkSubagent(transcript, { model, effort = null, silent = 0 } =
   const head = answerHead(out.text);
   // A turn closed with no verdict may go on: a subagent waits so for a command it left in the background.
   const closed = !on && !cut && handback === null && !head.verdict;
-  if (closed) on = 'a turn it closed with no verdict';
-  const quiet = silent >= (closed ? QUIET_MINUTES.closed : QUIET_MINUTES.call);
+  if (closed) on = CLOSED;
+  const quiet = died || silent >= (closed ? QUIET_MINUTES.closed : QUIET_MINUTES.call);
   if (on && !(quiet && head.verdict)) {
     out.atWork = { on, silentMinutes: silent, quiet };
     problems.push(quiet
-      ? `quiet for ${silent} min, on ${on}: send it one message by its id and wait again; quiet after that message too, the round is not taken ("By the Agent tool" in implementer.md)`
+      ? `${died ? 'its chat\'s process started again after its last line, so it stopped with the one before' : `quiet for ${silent} min`}, on ${on}: send it one message by its id and wait again; quiet after that message too, the round is not taken ("By the Agent tool" in implementer.md)`
       : `still at work, on ${on}, its transcript's last line ${silent} min ago: wait and check again; this is no failed round`);
     return out;
   }
@@ -269,27 +295,19 @@ const WORKER = 'baton:worker';
 const NO_PART = [WORKER, 'baton:explorer', 'Explore'];
 
 /**
- * The calls of `session`, this chat, that may be the subagent of `partId` whose id the state lacks (D-114), the latest
- * first: `{ part, step, since, session, calls: [{ id, at, type, description }], next }`. A chat keeps its id when the app
- * opens again. With no `partId`, those that may be the pause worker's, `{ worker, since, … }`.
+ * The subagents that `session`, this chat, launched since `at`, that no part holds and whose type `takes` accepts, the
+ * latest first: `[{ id, at, type, description }]`. A chat keeps its id when the app opens again.
  */
-export function callsOf(state, partId, { projects, session = null }) {
-  const parts = Array.isArray(state?.parts) ? state.parts : [];
-  const part = parts.find((p) => p?.id === partId);
-  if (partId !== null && !part) throw new UsageError(`part "${partId}" is not in the state`);
-  const sub = part ? part.subagent : state?.pauseWorker?.call;
-  if (!sub) throw new UsageError(part ? `part ${partId} has no subagent in the state` : 'no call of the pause worker is awaited in the state ("pauseWorker.call")');
-  const said = part ? { part: partId, step: sub.step, since: sub.at, session } : { worker: true, since: sub.at, session };
-  if (sub.id) return { ...said, calls: [], next: `the state has its id, ${sub.id}: nothing to look for` };
+function launchedSince(state, at, takes, { projects, session }) {
   if (!session) throw new UsageError('which chat is this? CLAUDE_CODE_SESSION_ID is not set: give --session');
   // Of a chat with no transcript here, «none» would say that the call never went out.
   // A chat that changed its folder has one in each.
-  const own = projects && fs.existsSync(projects) ? fs.readdirSync(projects).map((d) => path.join(projects, d, session)).filter((at) => fs.existsSync(`${at}.jsonl`)) : [];
+  const own = projects && fs.existsSync(projects) ? fs.readdirSync(projects).map((d) => path.join(projects, d, session)).filter((dir) => fs.existsSync(`${dir}.jsonl`)) : [];
   if (!own.length) throw new UsageError(`no transcript of this chat, ${session}, under ${projects}`);
-  const since = Date.parse(sub.at);
-  const held = new Set(parts.flatMap((p) => p?.subagentIds ?? []).map((id) => String(id).replace(/^agent-/, '')));
+  const since = Date.parse(at);
+  const held = new Set((Array.isArray(state.parts) ? state.parts : []).flatMap((p) => p?.subagentIds ?? []).map((id) => String(id).replace(/^agent-/, '')));
   const calls = [];
-  for (const [folder, name] of own.map((at) => path.join(at, 'subagents')).flatMap((at) => (fs.existsSync(at) ? fs.readdirSync(at).map((n) => [at, n]) : []))) {
+  for (const [folder, name] of own.map((dir) => path.join(dir, 'subagents')).flatMap((dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).map((n) => [dir, n]) : []))) {
     const id = /^agent-(.+)\.jsonl$/.exec(name)?.[1];
     // A file not touched since then holds nothing later.
     if (!id || held.has(id) || mtime(path.join(folder, name)) < since) continue;
@@ -297,20 +315,55 @@ export function callsOf(state, partId, { projects, session = null }) {
     if (!first || Date.parse(first.timestamp) < since) continue;
     const meta = metaOf(folder, id);
     // One with a parent is a subagent's own: a reviewer, say.
-    if ((part ? NO_PART.includes(meta.agentType) : meta.agentType !== WORKER) || meta.parentAgentId || meta.spawnDepth > 1) continue;
+    if (!takes(meta.agentType) || meta.parentAgentId || meta.spawnDepth > 1) continue;
     calls.push({ id, at: first.timestamp, type: meta.agentType ?? null, description: meta.description ?? null });
   }
-  calls.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return calls.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/**
+ * The calls that may be the subagent of `partId` whose id the state lacks (D-114):
+ * `{ part, step, since, session, calls, next }`.
+ */
+export function callsOf(state, partId, { projects, session = null }) {
+  const part = (Array.isArray(state?.parts) ? state.parts : []).find((p) => p?.id === partId);
+  if (!part) throw new UsageError(`part "${partId}" is not in the state`);
+  const sub = part.subagent;
+  if (!sub) throw new UsageError(`part ${partId} has no subagent in the state`);
+  const said = { part: partId, step: sub.step, since: sub.at, session };
+  if (sub.id) return { ...said, calls: [], next: `the state has its id, ${sub.id}: nothing to look for` };
+  const calls = launchedSince(state, sub.at, (type) => !NO_PART.includes(type), { projects, session });
   return {
     ...said, calls,
     next: calls.length
-      ? `its call went out: STATE ${part ? `"subagent": { "id": "${calls[0].id}" }` : `"set": { "pauseWorker.call.id": "${calls[0].id}" }`}${calls.length > 1 ? `, or another of these when its type and words are that work's and those are not` : ''}, then go on as for one with its id (${part ? '"After a cut" in subagent.md' : '"The pause worker\'s call" in stops.md'}). It is not made again`
+      ? `its call went out: STATE "subagent": { "id": "${calls[0].id}" }${calls.length > 1 ? `, or another of these when its type and words are that work's and those are not` : ''}, then go on as for one with its id ("After a cut" in subagent.md). It is not made again`
       : `no subagent was launched since ${sub.at}: the call never went out, and is made now`,
   };
 }
 
+/**
+ * What became of the pause worker's call that the state awaits (D-114): `{ id, at, part, for, answer, atWork, limit, next }`,
+ * with one thing to do in `next`. An answer already given is never asked for again.
+ */
+export function workerOf(state, { projects, session = null }) {
+  const call = state?.pauseWorker?.call;
+  if (!call) throw new UsageError('no call of the pause worker is awaited in the state ("pauseWorker.call")');
+  const id = call.id ?? launchedSince(state, call.at, (type) => type === WORKER, { projects, session })[0]?.id ?? null;
+  const said = { ...call, id, answer: null, atWork: null, limit: null };
+  if (!id) return { ...said, next: `no worker was launched since ${call.at}: the call never went out, and is made now, with the state as it is` };
+  const again = `"set": { "pauseWorker.call": { "id": null, "at": "$now", "part": ${JSON.stringify(call.part ?? null)}, "for": <the same>, "replaces": "${id}" } }, and the call, its prompt ending "Another worker left this work half way: look first at what is done, and run nothing again that already ran."`;
+  const file = subagentFile(id, projects);
+  if (!file) return { ...said, next: `${id} has no transcript here, so the call is made again: STATE ${again}` };
+  const { text, atWork, limit } = readSubagent(file, projects, { model: state.pauseWorker.model });
+  if (/^Worker: /m.test(text ?? '') && (!atWork || atWork.on === CLOSED)) return { ...said, answer: text, next: 'answered: it is decided in this turn, and what "for" names goes on. That write has "set": { "pauseWorker.call": null } and gives the resources back. In a run paused, at «continúa»' };
+  if (limit) return { ...said, limit, next: `a usage limit cut it: "After a cut" in subagent.md decides the limit, and once it is past the call is made again: STATE ${again}` };
+  if (atWork && !atWork.quiet) return { ...said, atWork, next: `at work: nothing is done for it, and nothing goes to the part that waits${call.id ? '' : `; STATE "set": { "pauseWorker.call.id": "${id}" }`}` };
+  return { ...said, atWork, next: `it stopped with no answer: TaskStop with its id, then the call is made again: STATE ${again}` };
+}
+
 const USAGE = 'usage: node cli-review.mjs subagent <agent id | its .jsonl> --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]\n'
-  + '       node cli-review.mjs calls <state.json> --part <id> | --worker [--session <id>] [--projects <dir>]\n'
+  + '       node cli-review.mjs calls <state.json> --part <id> [--session <id>] [--projects <dir>]\n'
+  + '       node cli-review.mjs worker <state.json> [--session <id>] [--projects <dir>]\n'
   + '       node cli-review.mjs check <round>.json --model <id> [--effort <effort>] [--out <round>.md] [--projects <dir>]\n'
   + '       node cli-review.mjs agent <baton\'s root>/agents/reviewer.md --out <run folder>/reviewer-agent.json';
 
@@ -330,15 +383,16 @@ export function main(argv) {
     const [cmd, file, ...rest] = argv;
     if (!cmd || !file) throw new UsageError(USAGE);
     const projectsOf = (o) => o.projects ?? path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
-    if (cmd === 'calls') {
-      const worker = rest.includes('--worker');
-      const o = options(rest.filter((k) => k !== '--worker'), ['--part', '--session', '--projects']);
-      if (worker === Boolean(o.part)) throw new UsageError(`calls needs --part <id> or --worker, one of them\n${USAGE}`);
+    if (cmd === 'calls' || cmd === 'worker') {
+      const o = options(rest, [...(cmd === 'calls' ? ['--part'] : []), '--session', '--projects']);
+      if (cmd === 'calls' && !o.part) throw new UsageError(`calls needs --part\n${USAGE}`);
       if (!fs.existsSync(file)) throw new UsageError(`${file} does not exist`);
       let state;
       try { state = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new UsageError(`${file} is not JSON: ${e.message}`); }
-      process.stdout.write(`${JSON.stringify(callsOf(state, o.part ?? null, { projects: projectsOf(o), session: o.session ?? process.env.CLAUDE_CODE_SESSION_ID ?? null }), null, 1)}\n`);
-      return 0;
+      const where = { projects: projectsOf(o), session: o.session ?? process.env.CLAUDE_CODE_SESSION_ID ?? null };
+      const r = cmd === 'calls' ? callsOf(state, o.part, where) : workerOf(state, where);
+      process.stdout.write(`${JSON.stringify(r, null, 1)}\n`);
+      return cmd === 'calls' || r.answer ? 0 : r.atWork && !r.atWork.quiet ? 3 : 1;
     }
     if (cmd === 'check' || cmd === 'subagent') {
       const o = options(rest, ['--model', '--effort', '--out', '--projects']);
@@ -348,8 +402,7 @@ export function main(argv) {
       if (!fs.existsSync(source)) throw new UsageError(`${source} does not exist`);
       if (o.out && fs.existsSync(o.out)) throw new UsageError(`${o.out} exists: a review file is never written over`);
       const row = { model: o.model, effort: o.effort ?? null };
-      const text0 = fs.readFileSync(source, 'utf8');
-      const r = cmd === 'check' ? checkRun(text0, { ...row, projects }) : { transcript: source, ...checkSubagent(text0, { ...row, silent: silentMinutes(text0, lastWritten(source)) }) };
+      const r = cmd === 'check' ? checkRun(fs.readFileSync(source, 'utf8'), { ...row, projects }) : { transcript: source, ...readSubagent(source, projects, row) };
       const { text, ...shown } = r;
       if (r.ok && o.out) fs.writeFileSync(o.out, text.endsWith('\n') ? text : `${text}\n`, { flag: 'wx' });
       process.stdout.write(`${JSON.stringify({ ...shown, written: r.ok && o.out ? o.out : null }, null, 1)}\n`);

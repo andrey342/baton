@@ -154,7 +154,12 @@ test("a cheaper version that saves nothing of the week is not shown, and the lin
   assert.equal(pro.versions[0].fableUsd, 0);
   assert.match(pro.block[0], / Pro does not include Fable: its rows run on their reserve\. The 5-hour/);
   assert.equal(pro.block[0].match(/reserve/g).length, 1);
-  assert.match(propose({ parts, versions, usage: account({ plan: 'Pro', credits: true }) }).block[0], /on their reserve, unless you pay with credits, about 42 USD for them\. /);
+  assert.match(propose({ parts, versions, usage: account({ plan: 'Pro', credits: true }) }).block[0], /on their reserve, unless you pay with credits, about 42 USD\. /);
+  // A row whose reserve the person refused is asked, not moved (review r3, F-4).
+  const refused = (id) => ({ ...part(id, 'M', opus('high'), { ...FABLE, reserve: false }) });
+  const onPro = (input) => propose({ versions: [], usage: account({ plan: 'Pro', fable: null }), ...input }).block[0];
+  assert.match(onPro({ parts: [refused('A')] }), /does not include Fable: I stop and ask you at part A, with no reserve\. /);
+  assert.match(onPro({ parts: [refused('A'), part('B', 'M', opus('high'), FABLE)], finalReview: { ...FABLE, reserve: false } }), /: its rows run on their reserve, and I stop and ask you at part A and the final review, with no reserve\. /);
   const ultra = propose({ parts, versions });
   assert.match(ultra.block[2], /^Cheaper 2 · the Critic on Opus too: \d+ % of your week and nothing of Fable's limit\. It may lose a little\.$/);
   // One that only trades a row on Fable: nothing saved, nothing shown, and it is said.
@@ -182,7 +187,7 @@ test('Fable counts in the week and in its own limit, by the weight of its rows; 
   assert.deepEqual([short.versions[0].verdict, short.versions[0].fable.verdict], ['fits', 'no']);
   // Its range, only then.
   assert.match(short.block[0], /and 7 % of Fable's limit \(between 4 and 13\), other/);
-  assert.match(short.block[0], /It fits\. Fable's own limit does not reach: its rows then run on their reserve\.$/);
+  assert.match(short.block[0], /It fits\. Fable's own limit does not reach: then its rows run on their reserve\.$/);
   assert.equal(propose({ parts, versions: [], usage: account({ fable: 100 }) }).versions[0].fableUsd, 0);
 });
 
@@ -237,6 +242,8 @@ test('the block: a line for the spend and one for each cheaper version when it f
   const long = propose({ usage: account({ plan: 'Pro', fable: null }) }, past(5, 9), before(100));
   assert.match(long.block[0], /\. It is more than a week of your limit: this one and about 2 more, going on after each reset\./);
   assert.match(long.block.at(-1), /^As it is: I do what fits each week and go on alone after each reset, the next one on Mon/);
+  // What this week still has room for is not in the weeks more (review r3, F-5).
+  assert.match(propose({ usage: account({ plan: 'Pro', fable: null, week: 20 }) }, past(5, 9), before(100)).block[0], /this one and about 1 more, /);
   // Its split at the reset, over a whole week, would say nothing.
   assert.doesNotMatch(propose({ usage: account({ plan: 'Pro', fable: null, week: 20 }) }, past(5, 9), before(30)).block[0], /Before the reset/);
   // With no wake in the yes, or no reset to set one for, nothing goes on alone.
@@ -316,15 +323,17 @@ test('check with the credits on, nobody having chosen them: the high end of the 
   assert.equal(at(running({ history: [] }), { ...on, week: 95 }).do, 'nothing');
 });
 
-/** The launch: the first part `working`, its session not started. */
-const launching = (input, history, now) => { const r = propose(input, history, now); return { r, s: { parts: (input.parts ?? TABLE).map((p, n) => ({ ...p, status: n ? 'pending' : 'working', startedAt: null, session: null })), spend: r.spend } }; };
+/** The launch: the first part `working`, its session not started. An addendum's has the run's own parts before it. */
+const launching = (input, history, now, earlier = []) => { const r = propose(input, history, now); return { r, s: { parts: [...earlier, ...(input.parts ?? TABLE).map((p, n) => ({ ...p, status: n ? 'pending' : 'working', startedAt: null, session: null }))], spend: r.spend } }; };
 
 test('at the launch, a table that says that it fits never waits, and its line says what the first part does (review r2, F-1)', () => {
   const small = [part('A', 'S'), part('B', 'S'), part('C', 'M')];
+  const large = ['A', 'B', 'C', 'D', 'E', 'F'].map((id) => part(id, 'L', opus('xhigh'))); // more than a week of Pro (review r3, F-2)
   let [fits, waits] = [0, 0];
-  for (const parts of [small, TABLE]) for (const credits of [true, false]) for (const hours of [1, 6, 30, 144]) for (let week = 0; week <= 100; week += 1) {
-    const usage = account({ week, credits });
-    const { r, s } = launching({ parts, versions: [], usage }, past(5), before(hours));
+  const ran = [{ ...part('Z', 'M'), status: 'done', startedAt: '2027-03-01T00:00:00Z' }];
+  for (const [parts, plan] of [[small, 'Ultra'], [TABLE, 'Ultra'], [large, 'Pro']]) for (const earlier of [[], ran]) for (const credits of [true, false]) for (const hours of [1, 6, 30, 144]) for (let week = 0; week <= 100; week += 1) {
+    const usage = account({ week, credits, plan });
+    const { r, s } = launching({ parts, versions: [], usage }, past(5), before(hours), earlier);
     const c = check(s, usage, { now: before(hours) });
     assert.equal(c.next, 'A');
     if (/It fits/.test(r.block[0])) { fits += 1; assert.equal(c.do, 'nothing', `${week} % ${credits} ${hours} h`); }
@@ -333,7 +342,22 @@ test('at the launch, a table that says that it fits never waits, and its line sa
     if (c.do === 'wait') waits += 1;
     assert.equal(c.do === 'wait', / A waits for the reset, and I start it alone /.test(r.block.at(-1)), `${week} % ${credits} ${hours} h: ${r.block.at(-1)}`);
   }
+  assert.match(propose({ parts: large, versions: [], usage: account({ plan: 'Pro', week: 90, credits: true }) }, past(5), before(144)).block.at(-1), /^As it is: A waits for the reset, and I start it alone on Mon \d\d:05; from there I do what fits each week and go on alone after each reset\. Or/);
   assert.ok(fits > 500 && waits > 5, `${fits} ${waits}`);
+});
+
+test('a first part that waited is looked at again as it is taken up, and a FIX never waits (review r3, F-1)', () => {
+  const on = account({ week: 98, credits: true });
+  const { s } = launching({ usage: on });
+  assert.equal(check(s, on, { now: NOW }).do, 'wait');
+  // Taken up: still short with the credits on; with them turned off, or in the new week, it starts.
+  const NEXT = '2027-03-15T21:00:00Z';
+  assert.deepEqual([at(s, { week: 98, credits: true }).do, at(s, { week: 98 }).do, at(s, { week: 1, credits: true, resetsAt: NEXT }, Date.parse(RESET) + 300_000).do], ['wait', 'nothing', 'nothing']);
+  const done = TABLE.map((p) => ({ ...p, status: 'done', startedAt: '2027-03-01T00:00:00Z' }));
+  for (const status of ['working', 'pending']) for (const credits of [true, false]) {
+    const fix = at({ ...s, parts: [...done, { ...part('FIX-1', undefined), status, startedAt: null }] }, { week: 100, credits });
+    assert.deepEqual([fix.do, fix.next], ['nothing', 'FIX-1']);
+  }
 });
 
 test('their word on a part that does not fit holds until the reset it was said for, both words alike; «go on» never chooses the credits (review r1, F-2; critic r2, F-2)', () => {
@@ -396,6 +420,8 @@ test("Fable's counter alone never holds the run: at 90 % it warns, and at 100 % 
   assert.equal(r.reserve, undefined);
   const pro = { plan: 'Pro', fable: null, credits: true, week: 0 };
   assert.deepEqual([at(s, pro).reserve, at({ ...s, spend: { ...s.spend, accept: { word: 'credits', resetsAt: RESET } } }, pro).reserve], [true, undefined]);
+  // The credits turned off after the word: nothing pays them (review r3, F-5).
+  assert.equal(at({ ...s, spend: { ...s.spend, accept: { word: 'credits', resetsAt: RESET } } }, { ...pro, credits: false }).reserve, true);
   const over = { ...s, parts: s.parts.map((p) => ({ ...p, status: 'done' })) };
   assert.deepEqual([at(over, pro).reserve, at({ ...over, finalReview: { ...opus('high'), firstRound: FABLE } }, pro).reserve], [undefined, true]);
   // With no row on it left, nobody is told.

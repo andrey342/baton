@@ -38,27 +38,29 @@ Read by the coordinator from `/baton:event` when the usage limit stopped a sessi
 
 ## The week's wake
 
-(22, D-115.) A limit of the week stops this chat too, which can then schedule nothing, and the app does not take it up after that reset. So a run with the row `usage-limit-wake` holds, while it is at work, one wake for that reset: **`resumeAt` is the `resetsAt` of `get_usage`'s «Weekly · all models»**, as last read (at the launch, `state.spend.counters.all`), scheduled as "With the row delegated" above says, with `"early": true` and no pause, push or line: the table said it. No reset given, or no `CronCreate`: none.
-- **When:** in the launch's last STATE; in the turn that takes up a paused run or reopens a delivered one; after its own turn, while the run goes on; and at a part's change that read another reset.
-- **A wake dies with the app.** `CronList` goes with the reads of each part's change and, with a wake `scheduled`, of any turn of the person, a report too: one it does not show is set again, with a new `id` and `scheduledAt`. With its `wakeAt` past, the line says that «continúa» goes on.
+(22, D-115.) A limit of the week stops this chat too, so nothing can be scheduled then, and the app does not take it up after. So a run with the row `usage-limit-wake` holds, while it is at work, one wake for that reset: **`resumeAt` is the `resetsAt` of `get_usage`'s «Weekly · all models»**, as last read (at the launch, `state.spend.counters.all`), scheduled as "With the row delegated" above says, with `"early": true` and no pause, push or line: the table said it.
+- **When:** in the launch's last STATE; in the turn that takes up a paused run or reopens a delivered one; after its own turn, while the run goes on; and at a part's change that reads another reset.
+- **A wake dies with the app.** `CronList` goes with the reads of each part's change and, with a wake `scheduled`, of any turn of the person, a report too: one it does not show is set again, with a new `id` and `scheduledAt`; its `wakeAt` past, the line says that «continúa» goes on.
 - **It ends with the run**: the STATE that writes `delivered` or `stopped` cancels it.
 
 ## What is left, before a part's start
 
-(12, 22, D-115.) **The run does what fits, waits for the reset and goes on alone**; it lowers no row by itself, and asks nobody. With `spend` in the state, the last thing before a part starts, the launch's first too, and after the last part's `done`: `get_usage`, then `node "PLUGIN/scripts/spend.mjs" check "<runDir>/state.json"` in the foreground, with its answer as JSON on its standard input (`{}` when it was not read). Its `set` goes in this turn's STATE, each line of `push` is a push notification in the person's language, and its `why` goes in the `obs: usage` row. An exit 2 is an `obs` row with its words, and the run goes on.
-- **A pause before the part comes first**: until it is answered, by the person or by the pause worker (`pauseWorker.call`), nothing is checked or pushed.
+(12, 22, D-115.) **The run does what fits, waits for the reset and goes on alone**; it lowers no row by itself, and asks nobody. With `spend` in the state, the last thing before a part starts, the launch's first too, and after the last part's `done`: `get_usage`, then `node "PLUGIN/scripts/spend.mjs" check "<runDir>/state.json"` in the foreground, with that answer as JSON on stdin (`{}` when not read). Its `set` goes in this turn's STATE, each line of `push` is a push notification in the person's language, and its `why` is for the `obs: usage` row. Exit 2: its words there, and the run goes on.
+- **At a launch with the reset of `spend.counters.all` past, first of all:** `spend.mjs estimate` again with the same table, its `spend` in an `update`. Nobody is asked: a new week leaves more; their word went with its reset.
+- **A pause before the part comes first**: until the person or the pause worker (`pauseWorker.call`) answers it, nothing is checked or pushed.
 - **`do: "nothing"`**: the part starts. A `FIX`, the final review and the delivery start with no check.
-- **`do: "wait"`**: the part does not fit in what is left, or might spend credits nobody chose. The pause's writes above, as for a start in "A Fable row and its meter" of `start.md` (`from: "running"`, `parts: []`, `next` the part, `pauseAnswered` when it had a pause), with `resumeAt` its `resumeAt`, and its wake; the push and the line are its `push`. Taken up, `next` is checked again.
-- **`reserve: true`**: the plan does not include Fable, and the part's rows on it (the final review's, with no part left) go on their `reserve` as at 100 %, by that same section; a `false` is asked, with «Pay with credits», when they are on, in place of the wait.
-- **At the launch with the reset of `spend.counters.all` past**, first `spend.mjs estimate` again with the same table, its `spend` in an `update`, and nobody asked: a new week leaves more, and their word went with its reset.
+- **`do: "wait"`**: the part does not fit in what is left, or might spend credits nobody chose. STATE `set` `status: paused` and `paused: { "at": "$now", "from": "running", "parts": [], "next": "<the part>", "held": [], "waiting": null, "reason": "usage-limit", "resumeAt": <its resumeAt> }` (`"pauseAnswered": true` when it had a pause); its row and its wake, as in any pause above; the push and the line are its `push`. Taken up, `next` is checked again.
+- **`reserve: true`**: the plan does not include Fable. The part's rows on it (the final review's, with no part left) go as at 100 % in "A Fable row and its meter" of `start.md`: on their `reserve`, or, with `reserve: false`, asked, without «Wait for the reset»: with credits on, «Pay with credits».
 
 ## Their words on the spend
 
-(22, D-115.) In the STATE of their turn. `spend.accept` is `{ "word", "resetsAt" }`: **both words hold until that reset**, the week's as last read (`spend.counters.all` at the table, `paused.resumeAt` in the wait, else `get_usage` now). **The wait** is a run that `check` paused, its reset still ahead: `paused.next` a part, and `paused.resumeAt` in `spend.warnedAt.all`.
+(22, D-115.) In the STATE of their turn. `spend.accept` is `{ "word", "resetsAt" }`: **both words hold until that reset**, the week's (`spend.counters.all` at the table, `paused.resumeAt` in the wait, else `get_usage` now).
+
+**The wait** is a run that `check` paused: `paused.next` a part, and `paused.resumeAt` the reset in `spend.warnedAt.all`, still ahead, or null with `"unknown"` there.
 
 | They say | What it does |
 |---|---|
 | a cheaper version, by its button or its name | `spend.versions` holds its rows, whole. At the table, `revise` with its `parts`, and `set` `spend.estimate` to its `estimate`. Later, its `parts` that have not started, as "What the yes to a raise writes" in `models.md` says; in the wait, then, `check` |
 | «sigue», «continúa» or «ya», in the wait | word `"limit"`, and the part starts now, as "Resuming a paused run" in `resume.md` says. **With credits on it does not choose them**: the run stays paused, and the line gives the words, «sigue, y paga con créditos»; after a «para» of theirs the pause is the limit's again (`paused.reason: "usage-limit"`), with its wake |
-| «paga con créditos», at any time | word `"credits"`, and in the wait the part starts now; the line says until when. It takes the word itself, never a yes to something else |
-| that the week has room again (a saved reset spent, the credits turned off), in the wait | `check`, with a new `get_usage`: its `nothing` takes the run up |
+| «paga con créditos», at any time | word `"credits"`, and in the wait the part starts now; the line says until when. By the word itself, never a yes to something else |
+| that there is room (a saved reset spent, credits off), in the wait | `check`, with a new `get_usage`: its `nothing` takes the run up |
