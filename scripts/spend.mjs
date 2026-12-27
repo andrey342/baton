@@ -49,6 +49,8 @@ const LAST_RUNS = 5;
 const ENOUGH_RUNS = 3;
 /** The counter that warns, and that holds a part nobody approved to pay. */
 export const FULL = 90;
+/** A counter up to here has just been emptied: another reset would leave a part hardly more room. */
+const EMPTIED = 10;
 
 export const SIZES = { S: 1, M: 2, L: 4 };
 /** A part whose size nobody wrote down (a run of before 0.8, a FIX): the mean of the 140 measured. */
@@ -360,7 +362,7 @@ function lineFor(s, counters, basis, screen) {
   const own = s.fable ? ` and ${span(s.fable.total)} of Fable's limit` : '';
   const split = s.week.before && s.week.after && s.week.total.high > s.week.before.free ? ` Before the reset, ${span(s.week.before)}, with ${s.week.before.free} % left; after it, ${span(s.week.after)} of a new week.` : '';
   const ownShort = s.fable?.short && s.verdict !== 'no' ? ` Fable's own limit ${s.fable.short}: its rows then run on their reserve.` : '';
-  return `Spend: ${span(s.week.total)} of your week on ${counters.plan}${own}, other chats not counted.${at}${split} ${FITS[s.week.verdict === 'fits' ? 'fits' : s.verdict]}${few}.${ownShort}${end}`;
+  return `Spend: ${span(s.week.total)} of your week on ${counters.plan}${own}, other chats not counted.${at}${split} ${FITS[s.week.verdict === 'fits' ? 'fits' : s.verdict]}${few}.${s.week.total.mid > 100 ? ' It is more than a week of your limit: it goes on after each reset.' : ''}${ownShort}${end}`;
 }
 
 /** What the person reads of the spend under the table, a line each, in English: the spend, each cheaper version, how to make it fit, and the credits. */
@@ -385,9 +387,9 @@ function blockFor(input, all, options, counters, basis, screen) {
       ...(options.credits ? [`«launch, and pay with credits», ${options.credits.usd.mid > 0 ? `about ${options.credits.usd.mid} USD (up to ${options.credits.usd.high})` : `up to ${options.credits.usd.high} USD`}`] : []),
       options.savedReset,
     ];
-    out.push(`To make it fit: ${ways.join('; ')}.${first.verdict === 'no' && !credits ? ' Launched as it is, the limit stops it on the way and it goes on after the reset.' : ''}`);
+    out.push(`To make it fit: ${ways.join('; ')}.${first.verdict === 'no' && !credits && first.week.total.mid <= 100 ? ' Launched as it is, the limit stops it on the way and it goes on after the reset.' : ''}`);
   }
-  if (credits) out.push(`${basis.usdPerWeight !== null && first.week ? `If it stops fitting half way, ${cheaper.length ? 'the parts left take a cheaper version that fits; if none does, or at' : 'or at'} ${FULL} % of the week` : `At ${FULL} % of the week`}, I wait for the reset before starting another part. The one at work finishes, and past the limit the app charges credits.`);
+  if (credits) out.push(`${basis.usdPerWeight !== null && first.week ? `If it stops fitting half way, ${cheaper.length ? 'the parts left take a cheaper version that fits; if none does, a part' : 'a part'} that does not fit in what is left of the week, or any at ${FULL} %, waits for the reset` : `At ${FULL} % of the week, the next part waits for the reset`}. The one at work finishes, and past the limit the app charges credits.`);
   return out;
 }
 
@@ -506,18 +508,25 @@ export function check(state, answer, { now = Date.now() } = {}) {
 
   // The run's own word of the launch: some parts now, the rest after the reset that the launch saw.
   const next = pending[0]?.id ?? null;
+  // A wait looks at the next part alone, never at all that is left: so each week starts at least one, and a run of more than a week goes on.
+  const partOf = (rows) => (out.left && week ? spendOf(weightOf([rows[0]], { fableFull }), { ...basis, pace: 1e9 }, counters, now).week.total : null);
+  const isShort = (p) => p !== null && (week.percent >= FULL || (p.high > 100 - week.percent && week.percent > EMPTIED));
+  const part = partOf(pending);
+  const nextShort = isShort(part);
+  const short = part && `part ${next} may take up to ${part.high} % of the week, and ${Math.max(0, 100 - week.percent)} % is left`;
+  const starts = part && (week.percent <= EMPTIED && part.high > 100 - week.percent ? `part ${next} would fit no better after another reset: it starts` : `part ${next} fits in what is left of the week: it starts`);
   const heldTo = spend?.counters?.all?.resetsAt ?? null;
   const hold = next !== null && spend?.holdBefore === next;
   const unpaid = counters?.credits === true && spend?.payCredits !== true;
-  const beforeNo = out.left?.week?.before?.verdict === 'no';
   if (!spend || next === null) out.why = spend ? 'nothing is left to start' : 'the state has no "spend": a run proposed before 0.8, or with no estimate';
   else if (hold && heldTo && Date.parse(heldTo) > now) { wait('holdBefore: the parts of now are done, and the rest go after the reset'); out.resumeAt = heldTo; }
   else if (unpaid && week && week.percent >= FULL) wait(`the week is at ${week.percent} %, and nobody chose to pay with credits`);
   else if (verdict === null) out.why = !counters ? 'the counters could not be read' : basis ? 'no figure for this plan or its counter' : 'no earlier run to estimate with';
-  else if (verdict !== 'no') out.why = verdict === 'fits' ? 'it fits' : 'it is tight, and it goes on';
+  // Credits that nobody chose hold a part that may reach them even when the middle of what is left fits.
+  else if (verdict !== 'no' && !(unpaid && nextShort)) out.why = verdict === 'fits' ? 'it fits' : 'it is tight, and it goes on';
   else if (spend.ifShort === 'wait') {
-    if (beforeNo) wait('it does not fit, and the person chose to wait for the reset');
-    else out.why = 'what is left before the reset fits; the rest does not fit in a week, and waiting now would not change it';
+    if (nextShort) wait(`${short}, and the person chose to wait for the reset`);
+    else out.why = `not all that is left fits, but ${starts}`;
   } else if (spend.ifShort === 'cheaper') {
     const now_ = weightOf(pending, { fableFull }).total;
     for (const v of list(spend.versions)) {
@@ -526,19 +535,20 @@ export function check(state, answer, { now = Date.now() } = {}) {
       const rows = withVersion(pending, v, kept);
       if (weightOf(rows, { fableFull }).total >= now_) continue;
       const left = spendWith(rows);
-      if (left.verdict === 'no') continue;
+      if (left.verdict === 'no' || (unpaid && isShort(partOf(rows)))) continue;
       const changed = rows.filter((p, n) => p !== pending[n]);
-      Object.assign(out, { do: 'cheaper', why: `it does not fit, and with ${v.name} it ${left.verdict === 'fits' ? 'does' : 'may'}`, version: v.name, left, kept });
+      Object.assign(out, { do: 'cheaper', why: `it ${verdict === 'no' ? 'does' : 'may'} not fit, and with ${v.name} it ${left.verdict === 'fits' ? 'does' : 'may'}`, version: v.name, left, kept });
       out.parts = Object.fromEntries(changed.map((p) => [p.id, Object.fromEntries(ROLES.filter((r) => isObj(v.parts[p.id][r]) && isObj(p[r])).map((r) => [r, { ...p[r], reason: `${v.name}: what is left did not fit in the week` }]))]));
       out.sessions = changed.filter((p) => p.session && isObj(v.parts[p.id].implementer)).map((p) => ({ part: p.id, session: p.session.id ?? null, model: p.implementer.model, effort: p.implementer.effort }));
       out.set['spend.version'] = v.name;
       break;
     }
     if (out.do === 'nothing') {
-      if (unpaid && beforeNo) wait('no cheaper version fits, and nobody chose to pay with credits');
+      if (unpaid && nextShort) wait(`no cheaper version fits, ${short}, and nobody chose to pay with credits`);
+      else if (unpaid) out.why = `not all that is left fits, but ${starts}`;
       else out.why = 'it does not fit, and no cheaper version does: lowering a row would lose quality and the limit would cut all the same';
     }
-  } else if (unpaid && beforeNo) wait('it does not fit, and «go on» does not choose credits: the person has to name them');
+  } else if (unpaid && nextShort) wait(`${short}, and «go on» does not choose credits: the person has to name them`);
   else out.why = 'it does not fit, and the person chose to go on';
   if (hold && out.do !== 'wait') out.set['spend.holdBefore'] = null;
 

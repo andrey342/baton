@@ -154,7 +154,7 @@ test('what is estimated is called so: Max, Pro, Sonnet; the 5-hour limit; the cr
   const max = propose({ parts: [part('A', 'M'), part('B', 'L', opus('xhigh'), FABLE), part('C', 'L', opus('xhigh'))], usage: account({ plan: 'max', credits: true }) });
   assert.match(max.spend.notes[0], /Fable's share on Max/);
   assert.match(max.block[0], /5-hour/);
-  assert.match(max.block.at(-1), /if none does, or at 90 % of the week, I wait for the reset before starting another part\. .* the app charges credits\.$/);
+  assert.match(max.block.at(-1), /if none does, a part that does not fit in what is left of the week, or any at 90 %, waits for the reset\. .* the app charges credits\.$/);
   const pro = propose({ parts: [part('A', 'M', { model: 'sonnet', effort: 'high' }), part('B', 'L', opus('xhigh'), FABLE), part('C', 'L', opus('xhigh'))], usage: account({ plan: 'Pro', fable: null }) });
   assert.match(pro.spend.notes.join('; '), /the week of Pro.*Sonnet and Haiku/);
   assert.match(pro.block[0], /does not include Fable/);
@@ -250,10 +250,10 @@ test('the block: a line for the spend and one for each cheaper version when it f
   assert.match(propose({ usage: account({ week: 88 }) }).block[3], /^To make it fit: «cheaper 2» \(it fits\);/);
   const paid = propose({ usage: account({ week: 97, credits: true }) }, past(5), before(100)).block;
   assert.match(paid[3], /«launch, and pay with credits», about \d+ USD \(up to \d+\)/);
-  assert.match(paid[4], /^If it stops fitting half way, the parts left take a cheaper version that fits; if none does, or at 90 % of the week, I wait/);
+  assert.match(paid[4], /^If it stops fitting half way, the parts left take a cheaper version that fits; if none does, a part that does not fit/);
   assert.match(propose({ usage: account({ week: 88, credits: true }) }).block[3], /«launch, and pay with credits», up to \d+ USD;/);
   // With nothing to estimate by, 90 % still holds what nobody approved to pay.
-  assert.match(propose({ usage: account({ credits: true }) }, []).block.at(-1), /^At 90 % of the week, I wait for the reset/);
+  assert.match(propose({ usage: account({ credits: true }) }, []).block.at(-1), /^At 90 % of the week, the next part waits for the reset\./);
 });
 
 test('what the table cannot mean is refused, and says which row', () => {
@@ -346,6 +346,45 @@ test('check with «wait» and with «go-on»', () => {
   const long = running({ ifShort: 'wait', history: past(5, 80) });
   const after = at(long, { week: 0 }, before(1));
   assert.deepEqual([after.left.week.before.verdict, after.left.week.after.verdict, after.do], ['fits', 'no', 'nothing']);
+});
+
+test('a run of more than a week goes on week by week, each with a part at least, and spends no credits without their word', () => {
+  // Four parts of some 50 % of a Pro week each (95 % at the high end): more than two weeks of it.
+  const parts = ['A', 'B', 'C', 'D', 'E'].map((id) => part(id, 'L'));
+  const pro = (week, resetsAt, credits) => account({ plan: 'Pro', fable: null, week, resetsAt, credits });
+  const WEEK_MS = 7 * 24 * 3600_000;
+  const first = propose({ parts, versions: [], usage: pro(1, RESET, true) }, past(5, 9), before(150));
+  assert.ok(first.versions[0].week.total.mid > 200, JSON.stringify(first.versions[0].week.total));
+  assert.match(first.block[0], /It does not fit\. It is more than a week of your limit: it goes on after each reset\./);
+  assert.doesNotMatch(propose({ usage: account({ week: 97 }) }).block.join(), /more than a week/);
+  for (const [credits, ifShort] of [[true, 'cheaper'], [true, 'go-on'], [false, 'wait']]) {
+    const s = { coordinator: { model: 'opus', effort: 'high' }, parts: parts.map((p, n) => ({ ...p, status: n ? 'pending' : 'done', session: null })), spend: { ...first.spend, ifShort, parts: { A: { usd: 129.6, fableUsd: 0 } } } };
+    let [used, reset, now] = [60, Date.parse(RESET), before(100)];
+    const started = [];
+    for (let turn = 0; turn < 20 && s.parts.some((p) => p.status !== 'done'); turn += 1) {
+      const next = s.parts.find((p) => p.status !== 'done');
+      const r = check(s, pro(used, new Date(reset).toISOString(), credits), { now });
+      if (r.do === 'wait') {
+        assert.equal(Date.parse(r.resumeAt), reset);
+        [used, now, reset] = [1, reset + 300_000, reset + WEEK_MS];
+        started.push('|');
+        continue;
+      }
+      assert.equal(r.do, 'nothing', r.why);
+      next.status = 'done';
+      s.spend.parts[next.id] = { usd: 129.6, fableUsd: 0 };
+      used += 50;
+      if (credits) assert.ok(used <= 100, 'no credits spent');
+      started.push(next.id);
+    }
+    // Without credits to spend, a last part whose middle fits is tried.
+    assert.equal(started.join(''), credits ? '|B|C|D|E' : '|B|C|DE', `${credits} ${ifShort}`);
+  }
+  // A part of more than a week by itself waits for no third reset.
+  const huge = { ...first.spend, basis: { ...first.spend.basis, usdPerWeight: 40 }, parts: {} };
+  const run = { coordinator: { model: 'opus', effort: 'high' }, parts: [{ ...part('B', 'L'), status: 'pending', session: null }], spend: huge };
+  assert.deepEqual([40, 2, 8].map((w) => check(run, pro(w, RESET, true), { now: before(100) }).do), ['wait', 'nothing', 'nothing']);
+  assert.match(check(run, pro(2, RESET, true), { now: before(100) }).why, /would fit no better after another reset/);
 });
 
 test('check after a launch that was known not to fit goes on', () => {
