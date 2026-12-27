@@ -1926,7 +1926,7 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
   const outside = on(called, { 'pauseWorker.call.id': 'w1' });
   assert.deepEqual(v(outside), []);
   assert.deepEqual([outside.pauseWorker.model, summary(outside).pauseWorkerCall.id, summary(outside).pauseWorkerCall.for], ['opus', 'w1', 'the plan-pause before B: its check, then B']);
-  assert.match(summary(outside).pauseWorkerCall.next, /part B waits for it\. Every turn settles it first: node "[^"]*cli-review\.mjs" worker/);
+  assert.match(summary(outside).pauseWorkerCall.next, /part B waits for it\. Every turn but «para», «stop» and the quiet ones settles it first: node "[^"]*cli-review\.mjs" worker/);
   const decided = on(outside, { 'pauseWorker.call': null });
   assert.deepEqual([v(decided), summary(decided).pauseWorkerCall], [[], undefined]);
   for (const call of ['w1', { id: 'w1' }, { id: '', at: NOW, part: 'B', for: 'x' }, { id: null, at: 'today', part: 'B', for: 'x' }, { id: null, at: NOW, part: 'B' }, { id: null, at: NOW, for: 'x' }, { id: null, at: NOW, part: 'Z', for: 'x' }]) {
@@ -1937,6 +1937,9 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
   const inside = on(runningState(), { 'pauseWorker.call': { id: 'w1', at: NOW, part: 'A', for: 'the pause A.2' } });
   const bySub = structuredClone(inside);
   Object.assign(bySub.parts[0], { session: { id: null, name: null }, subagent: { id: 'a1', step: 'part', at: NOW } });
+  // Nor does a new session take its place: only one opened ahead, which waits for its own start.
+  const session = { event: 'session', part: 'A', session: { id: 'local_new', name: 'baton-demo-a-2' }, coordinator: { sessionId: 'local_c', model: 'opus', effort: 'high' }, trace: { origin: 'notification', start: 'start_session' } };
+  assert.throws(() => step(inside, { ...session, sent: 1 }), /part A waits for the pause worker's answer/);
   for (const [state, ev] of [[inside, { part: 'A', sent: 1 }], [inside, { sent: 1 }], [bySub, { part: 'A', subagent: { gone: 'No task found' } }]]) assert.throws(() => step(state, { event: 'update', ...ev }), /part A waits for the pause worker's answer \("the pause A\.2"\).*nothing is sent to it.*at a «para» or a «continúa» either/, JSON.stringify(ev));
   assert.throws(() => step({ ...outside, parts: outside.parts.map((p) => (p.id === 'A' ? { ...p, status: 'done' } : p)) }, { event: 'next', part: 'B', startSha: { root: SHA('b') } }), /part B waits for the pause worker's answer/);
   assert.equal(step(inside, { event: 'update', part: 'B', sent: 1 }).messagesSinceUser, inside.messagesSinceUser + 1);
@@ -3639,7 +3642,7 @@ test('a subagent that ends with no result is asked by its id, and its silence ha
   assert.match(first.next, /SendMessage to the subagent that does it \(a1\): "baton · part B: end your turn with the baton-result block and save it as `<the result file's name>`\. Nothing of yours goes on once your turn ends: wait inside it for what still runs\."/);
   on(10, { sent: 1, rows: 1 });
   // The line of a session whose own work runs on would leave this one silent for good: it says nothing here.
-  assert.throws(() => on(11, { wake: true, monitor: true }), /whose turn ends only with its work.*It is "noBlock": true/);
+  assert.throws(() => on(11, { wake: true, monitor: true }), /which writes no such line.*is "noBlock": true/);
   const over = silent(16);
   assert.equal(over.escalate, true);
   // No session and no link, and the button that takes the subagent out first.
