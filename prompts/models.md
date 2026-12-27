@@ -99,7 +99,7 @@ A part's weight is its size times its implementer's factor plus a fifth of its r
 
 ## The spend (22, D-115)
 
-`spend.mjs estimate` says, before the yes, what the plan takes of the week ("The spend" in `/baton:run`). It changes no row: the table stays what you recommend for the work, and the cheaper versions under it are the person's to take. With `usage-limit-wake` out of the yes, or no `CronCreate`, say in its lines that the run waits for their «continúa» where they say that it goes on alone.
+`spend.mjs estimate` says, before the yes, what the plan takes of the week ("The spend" in `/baton:run`). It changes no row: the table stays what you recommend for the work, and the cheaper versions under it are the person's to take.
 
 **Cheaper versions**: one or two, the second on top of the first, chosen for what this plan loses least. Never one that takes out a review or a Critic, and never a step a part's own reason rules out. Look in this order, and skip what does not apply:
 
