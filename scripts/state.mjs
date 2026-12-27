@@ -998,7 +998,7 @@ export function validateState(state, { text = null, now = new Date() } = {}) {
     if (!isObj(w) || typeof w.model !== 'string' || !w.model || typeof w.effort !== 'string' || !w.effort) errors.push('pauseWorker: a 0.5 state holds the pause worker\'s approved row, { model, effort }, the one the table recommended and the proposal wrote (D-89, D-97)');
     // Its call, while the answer is awaited: the app may give it in a later turn, as a notice (D-114).
     const call = isObj(w) ? w.call ?? null : null;
-    if (call !== null && (!isObj(call) || (call.id !== null && !isText(call.id)) || typeof call.at !== 'string' || !TIME_RE.test(call.at) || !isText(call.for))) errors.push('pauseWorker.call: { id, at, for }: the id the Agent call gave (null until it is written), when it was made, in UTC, and what goes on with its answer; null once that is decided (D-114)');
+    if (call !== null && (!isObj(call) || (call.id !== null && !isText(call.id)) || typeof call.at !== 'string' || !TIME_RE.test(call.at) || !isText(call.for) || !(call.part === null || (Array.isArray(state.parts) && state.parts.some((p) => p?.id === call.part))) || (call.replaces !== undefined && !isText(call.replaces)))) errors.push('pauseWorker.call: { id, at, part, for }: the id the Agent call gave (null until it is written), when it was made, in UTC, the part that waits for its answer (null for a check after a wait), and what goes on with it; "replaces", the id of the one that stopped; null once the answer is decided (D-114)');
     if (state.worker !== undefined) errors.push('worker: the one session of a 0.2 state (version 1); the pause worker\'s row is pauseWorker (D-89)');
     checkDelegated(state, errors);
   }
@@ -1853,11 +1853,20 @@ export function applyEvent(state, rawEvent, { now = nowIso(), pluginVersion = lo
     if (left.length) throw new StateError(`the close's steps are not over (${left.join(', ')}): "Merged before the close ended" in close.md says which run and which are skipped`);
   }
   if (s.version === 2 && Array.isArray(s.parts)) s.parts.forEach(newPartFields);
+  // The pause worker's call that is awaited: one at a time, and nothing goes to the part that waits for it (D-114).
+  const [awaited, was] = [s.pauseWorker?.call, state?.pauseWorker?.call];
+  const settles = `("The pause worker's call" in ${PLUGIN}/skills/event/stops.md)`;
+  if (isObj(awaited) && isObj(was) && isObj(ev.set?.['pauseWorker.call']) && !(isText(awaited.replaces) && (was.id === null || awaited.replaces === was.id))) {
+    throw new StateError(`the pause worker is called already (${was.id ?? 'its id not written yet'}), for "${was.for}", and one at a time: this work is added to that "for" ("set": { "pauseWorker.call.for": … }, and its part in "pauseWorker.call.part"), and the write that decides the first answer makes the next call, after an event with "pauseWorker.call": null. One in place of it says "replaces": "${was.id ?? '<its id>'}" ${settles}`);
+  }
+  if (isObj(awaited) && awaited.part !== null && (ev.part ?? s.current) === awaited.part && (ev.event === 'next' || (ev.event === 'update' && (ev.sent > 0 || (isObj(ev.subagent) && ev.subagent.id === undefined))))) {
+    throw new StateError(`part ${awaited.part} waits for the pause worker's answer ("${awaited.for}"): until the write that decides it ("set": { "pauseWorker.call": null }, in this event or before it) nothing is sent to it and it does not start, at a «para» or a «continúa» either ${settles}`);
+  }
   // A message to a session goes out with nothing lent to the worker: the part recovers what it lent
   // before «Go on past» reaches it, in this event at the latest (D-95).
   if (Number.isInteger(ev.sent) && ev.sent > 0) {
     const out = lentOut(s);
-    if (out) throw new StateError(`${out.name} of part ${out.h.holder} is lent to the worker at pause ${out.h.lent.pause}: it is recovered ("lock": { "recover": "${out.name}", "by": "${out.h.holder}" }) before a message goes to a session, «Go on past» included (D-95)`);
+    if (out && out.h.holder !== awaited?.part) throw new StateError(`${out.name} of part ${out.h.holder} is lent to the worker at pause ${out.h.lent.pause}: it is recovered ("lock": { "recover": "${out.name}", "by": "${out.h.holder}" }) before a message goes to a session, «Go on past» included (D-95)`);
   }
   settleSilence(state, s, ev, now);
   // A question asked in a pause does not end it: only «continúa», or the limit's wake, does, with `paused: null` (D-111).
@@ -2704,7 +2713,7 @@ export function summary(state, { pluginVersion = loadedPluginVersion(), at = Dat
     ...(asking ? { noBlock: noBlockOf(state, asking, at) } : {}),
     ...(inboxUnreadOf(state).length ? { inboxUnread: inboxUnreadOf(state) } : {}),
     // The pause worker's call whose answer is not decided yet: it may come in a later turn, as a notice (D-114).
-    ...(isObj(state.pauseWorker?.call) ? { pauseWorkerCall: { ...state.pauseWorker.call, next: `the pause worker's answer is awaited, and nothing that "for" names goes on without it. Its notice is that answer; no second call is made. The write that decides it carries "set": { "pauseWorker.call": null } ("The pause worker's call" in ${PLUGIN}/skills/event/stops.md)` } } : {}),
+    ...(isObj(state.pauseWorker?.call) ? { pauseWorkerCall: { ...state.pauseWorker.call, next: `the pause worker's answer is awaited${state.pauseWorker.call.part ? `, and part ${state.pauseWorker.call.part} waits for it` : ''}. Every turn settles it first: node "${PLUGIN}/scripts/cli-review.mjs" worker "<runDir>/state.json" ("The pause worker's call" in ${PLUGIN}/skills/event/stops.md)` } } : {}),
     // Checks still running at the last look, and red ones the person has not answered (3, D-111).
     ...(ciOf(state, 'pending').length ? { ciPending: { repos: ciOf(state, 'pending'), next: 'the checks of these pull requests were still running: look at them once more, in the reads of the run\'s next event or of the person\'s next word ("What the line says of them", step 4b of deliver.md)' } } : {}),
     ...(ciOf(state, 'red').length ? { ciRed: { repos: ciOf(state, 'red'), next: 'the CI of these pull requests is red and the person has not answered: the line says it and asks «Open FIX-<n>» / «Leave it red» ("A FIX for a red CI" in reopen.md); their answer goes in "ciAnswered", the repos it is for' } } : {}),

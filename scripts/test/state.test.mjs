@@ -1278,7 +1278,7 @@ test('resources and locks: the proposal\'s, a FIX\'s take at its reopen, and eve
   has((x) => { x.locks['docker-stack'][0].lent = { to: 'worker', pause: 'A.2', at: NOW }; x.parts[0].status = 'paused'; }, 'lent while part A is the part at work');
   has((x) => { x.locks['docker-stack'][0].lent = { to: 'worker', pause: 'A.2', at: NOW }; Object.assign(x, { status: 'paused', paused: { at: NOW, from: 'local_coord1', parts: ['A'] } }); }, 'a run "paused" lends nothing');
   // With the worker's answer awaited the loan lasts: a pause of the run, or another question, may come meanwhile (D-114).
-  const lent = (x) => { x.locks['docker-stack'][0].lent = { to: 'worker', pause: 'A.2', at: NOW }; x.pauseWorker.call = { id: 'w1', at: NOW, for: 'the pause A.2' }; };
+  const lent = (x) => { x.locks['docker-stack'][0].lent = { to: 'worker', pause: 'A.2', at: NOW }; x.pauseWorker.call = { id: 'w1', at: NOW, part: 'A', for: 'the pause A.2' }; };
   const loan = (mut) => errs((x) => { lent(x); mut(x); }).filter((e) => e.includes('.lent'));
   assert.deepEqual(loan((x) => { x.status = 'paused'; x.parts[0].status = 'paused'; }), []);
   assert.deepEqual(loan((x) => { x.status = 'waiting'; x.waiting = { kind: 'question', part: 'A', push: NOW }; }), []);
@@ -1921,17 +1921,33 @@ test('the pause worker\'s row is pauseWorker, never worker, and the standing del
   assert.ok(v(withWorker).some((e) => e.startsWith('worker: the one session of a 0.2 state')));
   // Its call, while the answer is awaited, since the app may give it in a later turn: printed at each STATE, null once decided (D-114).
   const on = (state, set) => applyEvent(state, { event: 'update', set }, { now: NOW });
-  const called = on(runningState(), { 'pauseWorker.call': { id: null, at: '$now', for: 'the plan-pause before B: its check, then B' } });
+  const called = on(runningState(), { 'pauseWorker.call': { id: null, at: '$now', part: 'B', for: 'the plan-pause before B: its check, then B' } });
   assert.deepEqual([v(called), called.pauseWorker.call.at], [[], NOW]);
   const outside = on(called, { 'pauseWorker.call.id': 'w1' });
   assert.deepEqual(v(outside), []);
   assert.deepEqual([outside.pauseWorker.model, summary(outside).pauseWorkerCall.id, summary(outside).pauseWorkerCall.for], ['opus', 'w1', 'the plan-pause before B: its check, then B']);
-  assert.match(summary(outside).pauseWorkerCall.next, /nothing that "for" names goes on without it.*no second call is made.*"set": \{ "pauseWorker\.call": null \}/);
+  assert.match(summary(outside).pauseWorkerCall.next, /part B waits for it\. Every turn settles it first: node "[^"]*cli-review\.mjs" worker/);
   const decided = on(outside, { 'pauseWorker.call': null });
   assert.deepEqual([v(decided), summary(decided).pauseWorkerCall], [[], undefined]);
-  for (const call of ['w1', { id: 'w1' }, { id: '', at: NOW, for: 'x' }, { id: null, at: 'today', for: 'x' }, { id: null, at: NOW }]) {
-    assert.ok(v(on(runningState(), { 'pauseWorker.call': call })).some((e) => e.startsWith('pauseWorker.call: { id, at, for }')), JSON.stringify(call));
+  for (const call of ['w1', { id: 'w1' }, { id: '', at: NOW, part: 'B', for: 'x' }, { id: null, at: 'today', part: 'B', for: 'x' }, { id: null, at: NOW, part: 'B' }, { id: null, at: NOW, for: 'x' }, { id: null, at: NOW, part: 'Z', for: 'x' }]) {
+    assert.ok(v(on(runningState(), { 'pauseWorker.call': call })).some((e) => e.startsWith('pauseWorker.call: { id, at, part, for }')), JSON.stringify(call));
   }
+  // The part that waits gets nothing and does not start before the write that decides the answer; another part does.
+  const step = (state, ev) => applyEvent(state, ev, { now: NOW });
+  const inside = on(runningState(), { 'pauseWorker.call': { id: 'w1', at: NOW, part: 'A', for: 'the pause A.2' } });
+  const bySub = structuredClone(inside);
+  Object.assign(bySub.parts[0], { session: { id: null, name: null }, subagent: { id: 'a1', step: 'part', at: NOW } });
+  for (const [state, ev] of [[inside, { part: 'A', sent: 1 }], [inside, { sent: 1 }], [bySub, { part: 'A', subagent: { gone: 'No task found' } }]]) assert.throws(() => step(state, { event: 'update', ...ev }), /part A waits for the pause worker's answer \("the pause A\.2"\).*nothing is sent to it.*at a «para» or a «continúa» either/, JSON.stringify(ev));
+  assert.throws(() => step({ ...outside, parts: outside.parts.map((p) => (p.id === 'A' ? { ...p, status: 'done' } : p)) }, { event: 'next', part: 'B', startSha: { root: SHA('b') } }), /part B waits for the pause worker's answer/);
+  assert.equal(step(inside, { event: 'update', part: 'B', sent: 1 }).messagesSinceUser, inside.messagesSinceUser + 1);
+  assert.equal(step(inside, { event: 'update', part: 'A', sent: 1, set: { 'pauseWorker.call': null } }).pauseWorker.call, null);
+  // One at a time: a second call over one awaited would take its answer for its own. One that replaces it says so.
+  const second = { id: null, at: '$now', part: 'A', for: 'another check' };
+  assert.throws(() => on(inside, { 'pauseWorker.call': second }), /the pause worker is called already \(w1\), for "the pause A\.2", and one at a time/);
+  assert.throws(() => on(inside, { 'pauseWorker.call': { ...second, replaces: 'w0' } }), /one at a time/);
+  assert.equal(on(inside, { 'pauseWorker.call': { ...second, replaces: 'w1' } }).pauseWorker.call.replaces, 'w1');
+  assert.equal(on(inside, { 'pauseWorker.call.for': 'the pause A.2; then another check' }).pauseWorker.call.id, 'w1');
+  assert.equal(on(on(inside, { 'pauseWorker.call': null }), { 'pauseWorker.call': second }).pauseWorker.call.for, 'another check');
   // A state from before 0.5 needs no pauseWorker.
   const old = runningState();
   delete old.coordinatorEvents;
