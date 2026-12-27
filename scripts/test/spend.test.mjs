@@ -242,6 +242,8 @@ test('the block: a line for the spend and one for each cheaper version when it f
   const long = propose({ usage: account({ plan: 'Pro', fable: null }) }, past(5, 9), before(100));
   assert.match(long.block[0], /\. It is more than a week of your limit: this one and about 2 more, going on after each reset\./);
   assert.match(long.block.at(-1), /^As it is: I do what fits each week and go on alone after each reset, the next one on Mon/);
+  // What this week still has room for is not in the weeks more (review r3, F-5).
+  assert.match(propose({ usage: account({ plan: 'Pro', fable: null, week: 20 }) }, past(5, 9), before(100)).block[0], /this one and about 1 more, /);
   // Its split at the reset, over a whole week, would say nothing.
   assert.doesNotMatch(propose({ usage: account({ plan: 'Pro', fable: null, week: 20 }) }, past(5, 9), before(30)).block[0], /Before the reset/);
   // With no wake in the yes, or no reset to set one for, nothing goes on alone.
@@ -418,6 +420,8 @@ test("Fable's counter alone never holds the run: at 90 % it warns, and at 100 % 
   assert.equal(r.reserve, undefined);
   const pro = { plan: 'Pro', fable: null, credits: true, week: 0 };
   assert.deepEqual([at(s, pro).reserve, at({ ...s, spend: { ...s.spend, accept: { word: 'credits', resetsAt: RESET } } }, pro).reserve], [true, undefined]);
+  // The credits turned off after the word: nothing pays them (review r3, F-5).
+  assert.equal(at({ ...s, spend: { ...s.spend, accept: { word: 'credits', resetsAt: RESET } } }, { ...pro, credits: false }).reserve, true);
   const over = { ...s, parts: s.parts.map((p) => ({ ...p, status: 'done' })) };
   assert.deepEqual([at(over, pro).reserve, at({ ...over, finalReview: { ...opus('high'), firstRound: FABLE } }, pro).reserve], [undefined, true]);
   // With no row on it left, nobody is told.
